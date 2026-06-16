@@ -3,20 +3,33 @@ import React from "react";
 import { Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useSettings } from "@/context/SettingsContext";
 import { useFuel } from "@/context/FuelContext";
 import { useColors } from "@/hooks/useColors";
+import {
+  distanceLabel,
+  efficiencyLabel,
+  isHigherBetter,
+  toMpg,
+  fromMpg,
+  volumeLabel,
+} from "@/utils/units";
 
 function MpgBar({
-  mpg,
-  maxMpg,
+  efficiency,
+  referenceEfficiency,
   date,
+  unitSystem,
 }: {
-  mpg: number;
-  maxMpg: number;
+  efficiency: number;
+  referenceEfficiency: number;
   date: string;
+  unitSystem: ReturnType<typeof useSettings>["unitSystem"];
 }) {
   const colors = useColors();
-  const pct = maxMpg > 0 ? mpg / maxMpg : 0;
+  const higher = isHigherBetter(unitSystem);
+  const pct =
+    referenceEfficiency > 0 ? efficiency / referenceEfficiency : 0;
 
   return (
     <View style={styles.barRow}>
@@ -31,150 +44,15 @@ function MpgBar({
           style={[
             styles.barFill,
             {
-              width: `${Math.round(pct * 100)}%` as `${number}%`,
+              width: `${Math.min(Math.round((higher ? pct : 1 - pct + 0.05) * 100), 100)}%` as `${number}%`,
               backgroundColor: colors.primary,
             },
           ]}
         />
       </View>
       <Text style={[styles.barValue, { color: colors.foreground }]}>
-        {mpg.toFixed(1)}
+        {efficiency.toFixed(1)}
       </Text>
-    </View>
-  );
-}
-
-export default function StatsScreen() {
-  const colors = useColors();
-  const insets = useSafeAreaInsets();
-  const { fillUps, stats } = useFuel();
-
-  const mpgEntries = [...fillUps]
-    .filter((f) => f.mpg !== null)
-    .sort((a, b) => a.odometer - b.odometer)
-    .slice(-12);
-
-  const maxMpg =
-    mpgEntries.length > 0 ? Math.max(...mpgEntries.map((f) => f.mpg!)) : 0;
-
-  const topPad = Platform.OS === "web" ? 67 : insets.top;
-
-  return (
-    <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <ScrollView
-        contentContainerStyle={[
-          styles.scroll,
-          {
-            paddingTop: topPad + 16,
-            paddingBottom:
-              Platform.OS === "web" ? 34 + 84 : insets.bottom + 84,
-          },
-        ]}
-        showsVerticalScrollIndicator={false}
-      >
-        {/* Average MPG hero */}
-        <View
-          style={[styles.heroCard, { backgroundColor: colors.card, borderColor: colors.border }]}
-        >
-          <Text style={[styles.heroLabel, { color: colors.mutedForeground }]}>
-            Average MPG
-          </Text>
-          <Text style={[styles.heroValue, { color: colors.primary }]}>
-            {stats.averageMpg !== null ? stats.averageMpg.toFixed(1) : "—"}
-          </Text>
-          {stats.fillUpCount < 2 && (
-            <Text style={[styles.heroHint, { color: colors.mutedForeground }]}>
-              Need 2+ fill-ups to calculate
-            </Text>
-          )}
-        </View>
-
-        {/* 2-col grid */}
-        <View style={styles.grid}>
-          <View style={styles.gridRow}>
-            <StatItem
-              label="Best MPG"
-              value={stats.bestMpg !== null ? stats.bestMpg.toFixed(1) : "—"}
-              icon="trending-up"
-              colors={colors}
-            />
-            <StatItem
-              label="Worst MPG"
-              value={stats.worstMpg !== null ? stats.worstMpg.toFixed(1) : "—"}
-              icon="trending-down"
-              colors={colors}
-            />
-          </View>
-          <View style={styles.gridRow}>
-            <StatItem
-              label="Total Spent"
-              value={`$${stats.totalSpent.toFixed(2)}`}
-              icon="dollar-sign"
-              colors={colors}
-            />
-            <StatItem
-              label="Total Miles"
-              value={stats.totalMiles.toLocaleString()}
-              icon="map"
-              colors={colors}
-            />
-          </View>
-          <View style={styles.gridRow}>
-            <StatItem
-              label="Total Gallons"
-              value={stats.totalGallons.toFixed(1)}
-              icon="droplet"
-              colors={colors}
-            />
-            <StatItem
-              label="Cost / Mile"
-              value={
-                stats.costPerMile !== null
-                  ? `$${stats.costPerMile.toFixed(3)}`
-                  : "—"
-              }
-              icon="navigation"
-              colors={colors}
-            />
-          </View>
-        </View>
-
-        {/* MPG Trend */}
-        {mpgEntries.length >= 2 && (
-          <View
-            style={[
-              styles.trendCard,
-              { backgroundColor: colors.card, borderColor: colors.border },
-            ]}
-          >
-            <Text style={[styles.trendTitle, { color: colors.foreground }]}>
-              MPG Trend
-            </Text>
-            <View style={styles.bars}>
-              {mpgEntries.map((f) => (
-                <MpgBar
-                  key={f.id}
-                  mpg={f.mpg!}
-                  maxMpg={maxMpg}
-                  date={f.date}
-                />
-              ))}
-            </View>
-          </View>
-        )}
-
-        {stats.fillUpCount === 0 && (
-          <View style={styles.empty}>
-            <Feather name="bar-chart-2" size={40} color={colors.mutedForeground} />
-            <Text style={[styles.emptyTitle, { color: colors.foreground }]}>
-              No data yet
-            </Text>
-            <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>
-              Log fill-ups to see your fuel statistics
-            </Text>
-          </View>
-        )}
-      </ScrollView>
     </View>
   );
 }
@@ -208,6 +86,190 @@ function StatItem({
   );
 }
 
+export default function StatsScreen() {
+  const colors = useColors();
+  const insets = useSafeAreaInsets();
+  const { vehicleFillUps, stats } = useFuel();
+  const { unitSystem } = useSettings();
+
+  const topPad = Platform.OS === "web" ? 67 : insets.top;
+  const effLabel = efficiencyLabel(unitSystem);
+  const distLabel = distanceLabel(unitSystem);
+  const volLabel = volumeLabel(unitSystem);
+  const higher = isHigherBetter(unitSystem);
+
+  const trendEntries = [...vehicleFillUps]
+    .filter((f) => f.efficiency !== null)
+    .sort((a, b) => a.odometer - b.odometer)
+    .slice(-12)
+    .map((f) => ({
+      ...f,
+      displayEfficiency: fromMpg(toMpg(f.efficiency!, f.unitSystem), unitSystem),
+    }));
+
+  const maxEff =
+    trendEntries.length > 0
+      ? Math.max(...trendEntries.map((f) => f.displayEfficiency))
+      : 0;
+  const minEff =
+    trendEntries.length > 0
+      ? Math.min(...trendEntries.map((f) => f.displayEfficiency))
+      : 0;
+
+  const referenceForBar = higher ? maxEff : minEff > 0 ? minEff : 1;
+
+  return (
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.scroll,
+          {
+            paddingTop: topPad + 16,
+            paddingBottom:
+              Platform.OS === "web" ? 34 + 84 : insets.bottom + 84,
+          },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Average efficiency hero */}
+        <View
+          style={[
+            styles.heroCard,
+            { backgroundColor: colors.card, borderColor: colors.border },
+          ]}
+        >
+          <Text style={[styles.heroLabel, { color: colors.mutedForeground }]}>
+            {higher ? "Average MPG" : "Avg Consumption"}
+          </Text>
+          <Text style={[styles.heroValue, { color: colors.primary }]}>
+            {stats.averageEfficiency !== null
+              ? stats.averageEfficiency.toFixed(1)
+              : "—"}
+          </Text>
+          <Text style={[styles.heroUnit, { color: colors.mutedForeground }]}>
+            {effLabel}
+          </Text>
+          {stats.fillUpCount < 2 && (
+            <Text style={[styles.heroHint, { color: colors.mutedForeground }]}>
+              Need 2+ fill-ups to calculate
+            </Text>
+          )}
+        </View>
+
+        {/* 2-col grid */}
+        <View style={styles.grid}>
+          <View style={styles.gridRow}>
+            <StatItem
+              label={higher ? "Best MPG" : "Best efficiency"}
+              value={
+                stats.bestEfficiency !== null
+                  ? `${stats.bestEfficiency.toFixed(1)}`
+                  : "—"
+              }
+              icon="trending-up"
+              colors={colors}
+            />
+            <StatItem
+              label={higher ? "Worst MPG" : "Worst efficiency"}
+              value={
+                stats.worstEfficiency !== null
+                  ? `${stats.worstEfficiency.toFixed(1)}`
+                  : "—"
+              }
+              icon="trending-down"
+              colors={colors}
+            />
+          </View>
+          <View style={styles.gridRow}>
+            <StatItem
+              label="Total Spent"
+              value={`$${stats.totalSpent.toFixed(2)}`}
+              icon="dollar-sign"
+              colors={colors}
+            />
+            <StatItem
+              label={`Total ${distLabel}`}
+              value={stats.totalDistance.toLocaleString(undefined, {
+                maximumFractionDigits: 0,
+              })}
+              icon="map"
+              colors={colors}
+            />
+          </View>
+          <View style={styles.gridRow}>
+            <StatItem
+              label={`Total ${volLabel}`}
+              value={stats.totalVolume.toFixed(1)}
+              icon="droplet"
+              colors={colors}
+            />
+            <StatItem
+              label={`Cost / ${distLabel}`}
+              value={
+                stats.costPerDistance !== null
+                  ? `$${stats.costPerDistance.toFixed(3)}`
+                  : "—"
+              }
+              icon="navigation"
+              colors={colors}
+            />
+          </View>
+        </View>
+
+        {/* Efficiency trend */}
+        {trendEntries.length >= 2 && (
+          <View
+            style={[
+              styles.trendCard,
+              { backgroundColor: colors.card, borderColor: colors.border },
+            ]}
+          >
+            <View style={styles.trendHeader}>
+              <Text style={[styles.trendTitle, { color: colors.foreground }]}>
+                {effLabel} Trend
+              </Text>
+              <Text
+                style={[styles.trendUnit, { color: colors.mutedForeground }]}
+              >
+                {higher ? "Higher is better" : "Lower is better"}
+              </Text>
+            </View>
+            <View style={styles.bars}>
+              {trendEntries.map((f) => (
+                <MpgBar
+                  key={f.id}
+                  efficiency={f.displayEfficiency}
+                  referenceEfficiency={referenceForBar}
+                  date={f.date}
+                  unitSystem={unitSystem}
+                />
+              ))}
+            </View>
+          </View>
+        )}
+
+        {stats.fillUpCount === 0 && (
+          <View style={styles.empty}>
+            <Feather
+              name="bar-chart-2"
+              size={40}
+              color={colors.mutedForeground}
+            />
+            <Text style={[styles.emptyTitle, { color: colors.foreground }]}>
+              No data yet
+            </Text>
+            <Text
+              style={[styles.emptyText, { color: colors.mutedForeground }]}
+            >
+              Log fill-ups to see your fuel statistics
+            </Text>
+          </View>
+        )}
+      </ScrollView>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   container: { flex: 1 },
   scroll: { paddingHorizontal: 16, gap: 16 },
@@ -216,7 +278,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     padding: 28,
     alignItems: "center",
-    gap: 6,
+    gap: 4,
   },
   heroLabel: {
     fontSize: 13,
@@ -228,9 +290,14 @@ const styles = StyleSheet.create({
     fontSize: 52,
     fontFamily: "Inter_700Bold",
   },
+  heroUnit: {
+    fontSize: 13,
+    fontFamily: "Inter_500Medium",
+  },
   heroHint: {
     fontSize: 12,
     fontFamily: "Inter_400Regular",
+    marginTop: 4,
   },
   grid: { gap: 10 },
   gridRow: { flexDirection: "row", gap: 10 },
@@ -255,9 +322,18 @@ const styles = StyleSheet.create({
     padding: 16,
     gap: 12,
   },
+  trendHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
   trendTitle: {
     fontSize: 15,
     fontFamily: "Inter_600SemiBold",
+  },
+  trendUnit: {
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
   },
   bars: { gap: 8 },
   barRow: {

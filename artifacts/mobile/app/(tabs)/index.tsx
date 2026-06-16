@@ -13,81 +13,169 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import FillUpCard from "@/components/FillUpCard";
+import { useSettings } from "@/context/SettingsContext";
 import { useFuel } from "@/context/FuelContext";
 import { useColors } from "@/hooks/useColors";
+import {
+  distanceLabel,
+  efficiencyLabel,
+  priceLabel,
+} from "@/utils/units";
 
 export default function DashboardScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { fillUps, stats, deleteFillUp } = useFuel();
+  const { vehicleFillUps, stats, deleteFillUp } = useFuel();
+  const { activeVehicle, vehicles, unitSystem } = useSettings();
 
-  const recent = [...fillUps]
+  const recent = [...vehicleFillUps]
     .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
     .slice(0, 3);
 
+  const topPad = Platform.OS === "web" ? 67 : insets.top;
+  const bottomPad = Platform.OS === "web" ? 34 + 84 : insets.bottom + 84;
+
   function handleAdd() {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    if (!activeVehicle) {
+      router.push("/(tabs)/settings");
+      return;
+    }
     router.push("/log");
   }
 
-  const topPad =
-    Platform.OS === "web" ? 67 : insets.top;
+  const effLabel = efficiencyLabel(unitSystem);
+  const distLabel = distanceLabel(unitSystem);
+  const prLabel = priceLabel(unitSystem);
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <ScrollView
         contentContainerStyle={[
           styles.scroll,
-          {
-            paddingTop: topPad + 16,
-            paddingBottom:
-              Platform.OS === "web" ? 34 + 84 : insets.bottom + 100,
-          },
+          { paddingTop: topPad + 16, paddingBottom: bottomPad + 16 },
         ]}
         showsVerticalScrollIndicator={false}
       >
-        {/* Hero MPG */}
-        <View
-          style={[
-            styles.heroCard,
-            { backgroundColor: colors.primary },
+        {/* Vehicle bar */}
+        <Pressable
+          onPress={() => router.push("/(tabs)/settings")}
+          style={({ pressed }) => [
+            styles.vehicleBar,
+            {
+              backgroundColor: colors.card,
+              borderColor: colors.border,
+              opacity: pressed ? 0.8 : 1,
+            },
           ]}
         >
-          <Text style={[styles.heroLabel, { color: colors.primaryForeground, opacity: 0.75 }]}>
-            Current MPG
+          <Feather name="truck" size={14} color={colors.primary} />
+          <Text
+            style={[styles.vehicleName, { color: colors.foreground }]}
+            numberOfLines={1}
+          >
+            {activeVehicle
+              ? `${activeVehicle.year} ${activeVehicle.make} ${activeVehicle.model}`
+              : vehicles.length === 0
+              ? "Add a vehicle to get started"
+              : "Select a vehicle in Settings"}
           </Text>
-          <Text style={[styles.heroValue, { color: colors.primaryForeground }]}>
-            {stats.lastMpg !== null ? stats.lastMpg.toFixed(1) : "—"}
+          <Feather name="chevron-right" size={14} color={colors.mutedForeground} />
+        </Pressable>
+
+        {/* Hero efficiency */}
+        <View style={[styles.heroCard, { backgroundColor: colors.primary }]}>
+          <Text
+            style={[
+              styles.heroLabel,
+              { color: colors.primaryForeground, opacity: 0.75 },
+            ]}
+          >
+            {unitSystem === "imperial" ? "Current MPG" : "Current Consumption"}
           </Text>
-          <Text style={[styles.heroSub, { color: colors.primaryForeground, opacity: 0.65 }]}>
-            {stats.averageMpg !== null
-              ? `avg ${stats.averageMpg.toFixed(1)} mpg`
-              : "Log your first fill-up"}
+          <Text
+            style={[styles.heroValue, { color: colors.primaryForeground }]}
+          >
+            {stats.lastEfficiency !== null
+              ? stats.lastEfficiency.toFixed(1)
+              : "—"}
           </Text>
+          <Text
+            style={[
+              styles.heroUnit,
+              { color: colors.primaryForeground, opacity: 0.75 },
+            ]}
+          >
+            {effLabel}
+          </Text>
+          {stats.averageEfficiency !== null && (
+            <Text
+              style={[
+                styles.heroSub,
+                { color: colors.primaryForeground, opacity: 0.6 },
+              ]}
+            >
+              avg {stats.averageEfficiency.toFixed(1)} {effLabel}
+            </Text>
+          )}
+          {stats.lastEfficiency === null && (
+            <Text
+              style={[
+                styles.heroSub,
+                { color: colors.primaryForeground, opacity: 0.6 },
+              ]}
+            >
+              {activeVehicle ? "Log your first fill-up" : "No vehicle selected"}
+            </Text>
+          )}
         </View>
 
         {/* Quick stats */}
         <View style={styles.statsRow}>
-          <View style={[styles.statBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <View
+            style={[
+              styles.statBox,
+              {
+                backgroundColor: colors.card,
+                borderColor: colors.border,
+              },
+            ]}
+          >
             <Text style={[styles.statVal, { color: colors.foreground }]}>
               ${stats.totalSpent.toFixed(0)}
             </Text>
-            <Text style={[styles.statLbl, { color: colors.mutedForeground }]}>spent</Text>
+            <Text style={[styles.statLbl, { color: colors.mutedForeground }]}>
+              spent
+            </Text>
           </View>
-          <View style={[styles.statBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <View
+            style={[
+              styles.statBox,
+              { backgroundColor: colors.card, borderColor: colors.border },
+            ]}
+          >
             <Text style={[styles.statVal, { color: colors.foreground }]}>
               {stats.fillUpCount}
             </Text>
-            <Text style={[styles.statLbl, { color: colors.mutedForeground }]}>fill-ups</Text>
+            <Text style={[styles.statLbl, { color: colors.mutedForeground }]}>
+              fill-ups
+            </Text>
           </View>
-          <View style={[styles.statBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <View
+            style={[
+              styles.statBox,
+              { backgroundColor: colors.card, borderColor: colors.border },
+            ]}
+          >
             <Text style={[styles.statVal, { color: colors.foreground }]}>
-              {stats.avgPricePerGallon !== null
-                ? `$${stats.avgPricePerGallon.toFixed(2)}`
+              {stats.avgPricePerUnit !== null
+                ? `$${stats.avgPricePerUnit.toFixed(2)}`
                 : "—"}
             </Text>
-            <Text style={[styles.statLbl, { color: colors.mutedForeground }]}>avg/gal</Text>
+            <Text style={[styles.statLbl, { color: colors.mutedForeground }]}>
+              avg{prLabel}
+            </Text>
           </View>
         </View>
 
@@ -105,10 +193,14 @@ export default function DashboardScreen() {
             >
               <Feather name="droplet" size={32} color={colors.mutedForeground} />
               <Text style={[styles.emptyTitle, { color: colors.foreground }]}>
-                No fill-ups yet
+                {activeVehicle ? "No fill-ups yet" : "No vehicle selected"}
               </Text>
-              <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>
-                Tap the button below to log your first fill-up
+              <Text
+                style={[styles.emptyText, { color: colors.mutedForeground }]}
+              >
+                {activeVehicle
+                  ? "Tap + to log your first fill-up"
+                  : "Go to Settings to add a vehicle"}
               </Text>
             </View>
           ) : (
@@ -119,14 +211,16 @@ export default function DashboardScreen() {
         </View>
       </ScrollView>
 
-      {/* FAB */}
       <Pressable
         onPress={handleAdd}
         style={({ pressed }) => [
           styles.fab,
           {
             backgroundColor: colors.primary,
-            bottom: Platform.OS === "web" ? 34 + 84 + 16 : insets.bottom + 84 + 16,
+            bottom:
+              Platform.OS === "web"
+                ? 34 + 84 + 16
+                : insets.bottom + 84 + 16,
             opacity: pressed ? 0.85 : 1,
             transform: [{ scale: pressed ? 0.95 : 1 }],
           },
@@ -140,27 +234,47 @@ export default function DashboardScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  scroll: { paddingHorizontal: 16, gap: 16 },
+  scroll: { paddingHorizontal: 16, gap: 14 },
+  vehicleBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  vehicleName: {
+    flex: 1,
+    fontSize: 13,
+    fontFamily: "Inter_500Medium",
+  },
   heroCard: {
     borderRadius: 20,
     padding: 24,
     alignItems: "center",
-    gap: 4,
+    gap: 2,
   },
   heroLabel: {
     fontSize: 13,
     fontFamily: "Inter_500Medium",
     textTransform: "uppercase",
     letterSpacing: 1,
+    marginBottom: 4,
   },
   heroValue: {
-    fontSize: 56,
+    fontSize: 52,
     fontFamily: "Inter_700Bold",
-    lineHeight: 64,
+    lineHeight: 60,
+  },
+  heroUnit: {
+    fontSize: 14,
+    fontFamily: "Inter_500Medium",
   },
   heroSub: {
-    fontSize: 14,
+    fontSize: 13,
     fontFamily: "Inter_400Regular",
+    marginTop: 4,
   },
   statsRow: {
     flexDirection: "row",
@@ -175,7 +289,7 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   statVal: {
-    fontSize: 20,
+    fontSize: 18,
     fontFamily: "Inter_700Bold",
   },
   statLbl: {

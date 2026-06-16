@@ -5,6 +5,12 @@ import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
 
 import { FillUp } from "@/context/FuelContext";
 import { useColors } from "@/hooks/useColors";
+import {
+  distanceLabel,
+  efficiencyLabel,
+  priceLabel,
+  volumeLabel,
+} from "@/utils/units";
 
 interface Props {
   fillUp: FillUp;
@@ -12,20 +18,16 @@ interface Props {
 }
 
 function formatDate(iso: string) {
-  const d = new Date(iso);
-  return d.toLocaleDateString(undefined, {
+  return new Date(iso).toLocaleDateString(undefined, {
     month: "short",
     day: "numeric",
     year: "numeric",
   });
 }
 
-function formatCurrency(n: number) {
-  return `$${n.toFixed(2)}`;
-}
-
 export default function FillUpCard({ fillUp, onDelete }: Props) {
   const colors = useColors();
+  const u = fillUp.unitSystem;
 
   function handleLongPress() {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -58,10 +60,10 @@ export default function FillUpCard({ fillUp, onDelete }: Props) {
             {formatDate(fillUp.date)}
           </Text>
         </View>
-        {fillUp.mpg !== null && (
-          <View style={[styles.mpgBadge, { backgroundColor: colors.accent }]}>
-            <Text style={[styles.mpgText, { color: colors.accentForeground }]}>
-              {fillUp.mpg.toFixed(1)} mpg
+        {fillUp.efficiency !== null && (
+          <View style={[styles.badge, { backgroundColor: colors.accent }]}>
+            <Text style={[styles.badgeText, { color: colors.accentForeground }]}>
+              {fillUp.efficiency.toFixed(1)} {efficiencyLabel(u)}
             </Text>
           </View>
         )}
@@ -73,31 +75,31 @@ export default function FillUpCard({ fillUp, onDelete }: Props) {
             {fillUp.odometer.toLocaleString()}
           </Text>
           <Text style={[styles.statLabel, { color: colors.mutedForeground }]}>
-            mi
+            {distanceLabel(u)}
           </Text>
         </View>
         <View style={[styles.divider, { backgroundColor: colors.border }]} />
         <View style={styles.stat}>
           <Text style={[styles.statValue, { color: colors.foreground }]}>
-            {fillUp.gallons.toFixed(2)}
+            {fillUp.volume.toFixed(2)}
           </Text>
           <Text style={[styles.statLabel, { color: colors.mutedForeground }]}>
-            gal
+            {volumeLabel(u)}
           </Text>
         </View>
         <View style={[styles.divider, { backgroundColor: colors.border }]} />
         <View style={styles.stat}>
           <Text style={[styles.statValue, { color: colors.foreground }]}>
-            {formatCurrency(fillUp.pricePerGallon)}
+            ${fillUp.pricePerUnit.toFixed(2)}
           </Text>
           <Text style={[styles.statLabel, { color: colors.mutedForeground }]}>
-            /gal
+            {priceLabel(u)}
           </Text>
         </View>
         <View style={[styles.divider, { backgroundColor: colors.border }]} />
         <View style={styles.stat}>
           <Text style={[styles.statValue, { color: colors.primary }]}>
-            {formatCurrency(fillUp.totalCost)}
+            ${fillUp.totalCost.toFixed(2)}
           </Text>
           <Text style={[styles.statLabel, { color: colors.mutedForeground }]}>
             total
@@ -139,19 +141,18 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontFamily: "Inter_500Medium",
   },
-  mpgBadge: {
+  badge: {
     paddingHorizontal: 10,
     paddingVertical: 3,
     borderRadius: 20,
   },
-  mpgText: {
+  badgeText: {
     fontSize: 12,
     fontFamily: "Inter_700Bold",
   },
   row: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 0,
   },
   stat: {
     flex: 1,

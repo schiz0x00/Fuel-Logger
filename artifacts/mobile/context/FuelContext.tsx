@@ -8,103 +8,142 @@ import React, {
   useState,
 } from "react";
 
-const STORAGE_KEY = "@fuel_tracker_fillups";
+import {
+  UnitSystem,
+  computeEfficiency,
+  convertDistance,
+  convertVolume,
+  fromMpg,
+  toMpg,
+} from "@/utils/units";
+import { useSettings } from "./SettingsContext";
+
+const STORAGE_KEY = "@fuel_tracker_fillups_v2";
+const L_PER_GAL = 3.78541;
 
 export interface FillUp {
   id: string;
+  vehicleId: string;
+  unitSystem: UnitSystem;
   date: string;
   odometer: number;
-  gallons: number;
-  pricePerGallon: number;
+  volume: number;
+  pricePerUnit: number;
   totalCost: number;
   notes: string;
-  mpg: number | null;
+  efficiency: number | null;
 }
 
 export interface FuelStats {
-  averageMpg: number | null;
-  lastMpg: number | null;
-  bestMpg: number | null;
-  worstMpg: number | null;
+  averageEfficiency: number | null;
+  lastEfficiency: number | null;
+  bestEfficiency: number | null;
+  worstEfficiency: number | null;
   totalSpent: number;
-  totalGallons: number;
-  totalMiles: number;
+  totalVolume: number;
+  totalDistance: number;
   fillUpCount: number;
-  avgPricePerGallon: number | null;
-  costPerMile: number | null;
+  avgPricePerUnit: number | null;
+  costPerDistance: number | null;
+}
+
+const EMPTY_STATS: FuelStats = {
+  averageEfficiency: null,
+  lastEfficiency: null,
+  bestEfficiency: null,
+  worstEfficiency: null,
+  totalSpent: 0,
+  totalVolume: 0,
+  totalDistance: 0,
+  fillUpCount: 0,
+  avgPricePerUnit: null,
+  costPerDistance: null,
+};
+
+function computeStats(fillUps: FillUp[], displayUnit: UnitSystem): FuelStats {
+  if (fillUps.length === 0) return EMPTY_STATS;
+
+  const totalSpent = fillUps.reduce((s, f) => s + f.totalCost, 0);
+
+  const totalVolume = fillUps.reduce((s, f) => {
+    return s + convertVolume(f.volume, f.unitSystem, displayUnit);
+  }, 0);
+
+  const odometersInDisplay = fillUps.map((f) =>
+    convertDistance(f.odometer, f.unitSystem, displayUnit)
+  );
+  const totalDistance =
+    fillUps.length >= 2
+      ? Math.max(...odometersInDisplay) - Math.min(...odometersInDisplay)
+      : 0;
+
+  const effInMpg = fillUps
+    .filter((f) => f.efficiency !== null)
+    .map((f) => toMpg(f.efficiency!, f.unitSystem));
+
+  const avgMpg =
+    effInMpg.length > 0
+      ? effInMpg.reduce((a, b) => a + b, 0) / effInMpg.length
+      : null;
+  const bestMpg = effInMpg.length > 0 ? Math.max(...effInMpg) : null;
+  const worstMpg = effInMpg.length > 0 ? Math.min(...effInMpg) : null;
+
+  const sortedByDate = [...fillUps]
+    .filter((f) => f.efficiency !== null)
+    .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+  const lastMpg =
+    sortedByDate.length > 0
+      ? toMpg(
+          sortedByDate[sortedByDate.length - 1].efficiency!,
+          sortedByDate[sortedByDate.length - 1].unitSystem
+        )
+      : null;
+
+  const round1 = (n: number) => Math.round(n * 10) / 10;
+
+  const averageEfficiency = avgMpg !== null ? round1(fromMpg(avgMpg, displayUnit)) : null;
+  const bestEfficiency = bestMpg !== null ? round1(fromMpg(bestMpg, displayUnit)) : null;
+  const worstEfficiency = worstMpg !== null ? round1(fromMpg(worstMpg, displayUnit)) : null;
+  const lastEfficiency = lastMpg !== null ? round1(fromMpg(lastMpg, displayUnit)) : null;
+
+  const pricesConverted = fillUps.map((f) => {
+    if (f.unitSystem === displayUnit) return f.pricePerUnit;
+    return f.unitSystem === "imperial"
+      ? f.pricePerUnit / L_PER_GAL
+      : f.pricePerUnit * L_PER_GAL;
+  });
+  const avgPricePerUnit =
+    pricesConverted.reduce((a, b) => a + b, 0) / pricesConverted.length;
+
+  const costPerDistance = totalDistance > 0 ? totalSpent / totalDistance : null;
+
+  return {
+    averageEfficiency,
+    lastEfficiency,
+    bestEfficiency,
+    worstEfficiency,
+    totalSpent,
+    totalVolume,
+    totalDistance,
+    fillUpCount: fillUps.length,
+    avgPricePerUnit,
+    costPerDistance,
+  };
 }
 
 interface FuelContextType {
   fillUps: FillUp[];
+  vehicleFillUps: FillUp[];
   stats: FuelStats;
-  addFillUp: (data: Omit<FillUp, "id" | "mpg">) => void;
+  addFillUp: (data: Omit<FillUp, "id" | "efficiency" | "vehicleId" | "unitSystem">) => void;
   deleteFillUp: (id: string) => void;
   loading: boolean;
 }
 
 const FuelContext = createContext<FuelContextType | null>(null);
 
-function computeStats(fillUps: FillUp[]): FuelStats {
-  if (fillUps.length === 0) {
-    return {
-      averageMpg: null,
-      lastMpg: null,
-      bestMpg: null,
-      worstMpg: null,
-      totalSpent: 0,
-      totalGallons: 0,
-      totalMiles: 0,
-      fillUpCount: 0,
-      avgPricePerGallon: null,
-      costPerMile: null,
-    };
-  }
-
-  const sorted = [...fillUps].sort((a, b) => a.odometer - b.odometer);
-  const mpgValues = sorted
-    .map((f) => f.mpg)
-    .filter((m): m is number => m !== null);
-
-  const totalSpent = fillUps.reduce((sum, f) => sum + f.totalCost, 0);
-  const totalGallons = fillUps.reduce((sum, f) => sum + f.gallons, 0);
-  const totalMiles =
-    sorted.length >= 2
-      ? sorted[sorted.length - 1].odometer - sorted[0].odometer
-      : 0;
-
-  const averageMpg =
-    mpgValues.length > 0
-      ? mpgValues.reduce((a, b) => a + b, 0) / mpgValues.length
-      : null;
-
-  const lastMpg =
-    mpgValues.length > 0 ? mpgValues[mpgValues.length - 1] : null;
-  const bestMpg = mpgValues.length > 0 ? Math.max(...mpgValues) : null;
-  const worstMpg = mpgValues.length > 0 ? Math.min(...mpgValues) : null;
-
-  const avgPricePerGallon =
-    fillUps.length > 0
-      ? fillUps.reduce((sum, f) => sum + f.pricePerGallon, 0) / fillUps.length
-      : null;
-
-  const costPerMile =
-    totalMiles > 0 ? totalSpent / totalMiles : null;
-
-  return {
-    averageMpg,
-    lastMpg,
-    bestMpg,
-    worstMpg,
-    totalSpent,
-    totalGallons,
-    totalMiles,
-    fillUpCount: fillUps.length,
-    avgPricePerGallon,
-    costPerMile,
-  };
-}
-
 export function FuelProvider({ children }: { children: React.ReactNode }) {
+  const { unitSystem, activeVehicleId } = useSettings();
   const [fillUps, setFillUps] = useState<FillUp[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -121,22 +160,45 @@ export function FuelProvider({ children }: { children: React.ReactNode }) {
     await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
   }, []);
 
+  const vehicleFillUps = useMemo(
+    () => fillUps.filter((f) => f.vehicleId === activeVehicleId),
+    [fillUps, activeVehicleId]
+  );
+
+  const stats = useMemo(
+    () => computeStats(vehicleFillUps, unitSystem),
+    [vehicleFillUps, unitSystem]
+  );
+
   const addFillUp = useCallback(
-    (data: Omit<FillUp, "id" | "mpg">) => {
+    (data: Omit<FillUp, "id" | "efficiency" | "vehicleId" | "unitSystem">) => {
+      if (!activeVehicleId) return;
       setFillUps((prev) => {
-        const sorted = [...prev].sort((a, b) => a.odometer - b.odometer);
-        const prevEntry = sorted.findLast(
-          (f) => f.odometer < data.odometer
+        const vehicleEntries = prev.filter(
+          (f) => f.vehicleId === activeVehicleId && f.unitSystem === unitSystem
         );
-        const mpg =
-          prevEntry != null
-            ? (data.odometer - prevEntry.odometer) / data.gallons
-            : null;
+        const sorted = [...vehicleEntries].sort(
+          (a, b) => a.odometer - b.odometer
+        );
+        const prevEntry = sorted.filter((f) => f.odometer < data.odometer).pop();
+
+        const raw = prevEntry
+          ? computeEfficiency(
+              data.odometer,
+              prevEntry.odometer,
+              data.volume,
+              unitSystem
+            )
+          : null;
 
         const newEntry: FillUp = {
           ...data,
-          id: Date.now().toString() + Math.random().toString(36).slice(2, 9),
-          mpg: mpg !== null ? Math.round(mpg * 10) / 10 : null,
+          id:
+            Date.now().toString() +
+            Math.random().toString(36).slice(2, 9),
+          vehicleId: activeVehicleId,
+          unitSystem,
+          efficiency: raw !== null ? Math.round(raw * 10) / 10 : null,
         };
 
         const updated = [...prev, newEntry];
@@ -144,7 +206,7 @@ export function FuelProvider({ children }: { children: React.ReactNode }) {
         return updated;
       });
     },
-    [persist]
+    [persist, activeVehicleId, unitSystem]
   );
 
   const deleteFillUp = useCallback(
@@ -158,10 +220,10 @@ export function FuelProvider({ children }: { children: React.ReactNode }) {
     [persist]
   );
 
-  const stats = useMemo(() => computeStats(fillUps), [fillUps]);
-
   return (
-    <FuelContext.Provider value={{ fillUps, stats, addFillUp, deleteFillUp, loading }}>
+    <FuelContext.Provider
+      value={{ fillUps, vehicleFillUps, stats, addFillUp, deleteFillUp, loading }}
+    >
       {children}
     </FuelContext.Provider>
   );

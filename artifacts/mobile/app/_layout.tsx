@@ -14,6 +14,7 @@ import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { SettingsProvider } from "@/context/SettingsContext";
 import { FuelProvider } from "@/context/FuelContext";
 
 SplashScreen.preventAutoHideAsync();
@@ -26,11 +27,11 @@ function RootLayoutNav() {
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
       <Stack.Screen
         name="log"
-        options={{
-          title: "Log Fill-Up",
-          presentation: "modal",
-          headerStyle: {},
-        }}
+        options={{ title: "Log Fill-Up", presentation: "modal" }}
+      />
+      <Stack.Screen
+        name="vehicle"
+        options={{ title: "Add Vehicle", presentation: "modal" }}
       />
     </Stack>
   );
@@ -55,15 +56,17 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <ErrorBoundary>
-        <FuelProvider>
-          <QueryClientProvider client={queryClient}>
-            <GestureHandlerRootView>
-              <KeyboardProvider>
-                <RootLayoutNav />
-              </KeyboardProvider>
-            </GestureHandlerRootView>
-          </QueryClientProvider>
-        </FuelProvider>
+        <SettingsProvider>
+          <FuelProvider>
+            <QueryClientProvider client={queryClient}>
+              <GestureHandlerRootView>
+                <KeyboardProvider>
+                  <RootLayoutNav />
+                </KeyboardProvider>
+              </GestureHandlerRootView>
+            </QueryClientProvider>
+          </FuelProvider>
+        </SettingsProvider>
       </ErrorBoundary>
     </SafeAreaProvider>
   );

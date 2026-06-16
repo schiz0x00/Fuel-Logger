@@ -1,0 +1,150 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+
+import { UnitSystem } from "@/utils/units";
+
+const STORAGE_KEY = "@fuel_tracker_settings";
+
+export interface Vehicle {
+  id: string;
+  name: string;
+  make: string;
+  model: string;
+  year: string;
+}
+
+interface PersistedSettings {
+  unitSystem: UnitSystem;
+  vehicles: Vehicle[];
+  activeVehicleId: string | null;
+}
+
+interface SettingsContextType {
+  unitSystem: UnitSystem;
+  vehicles: Vehicle[];
+  activeVehicleId: string | null;
+  activeVehicle: Vehicle | null;
+  setUnitSystem: (u: UnitSystem) => void;
+  addVehicle: (data: Omit<Vehicle, "id">) => Vehicle;
+  deleteVehicle: (id: string) => void;
+  setActiveVehicleId: (id: string | null) => void;
+  loading: boolean;
+}
+
+const SettingsContext = createContext<SettingsContextType | null>(null);
+
+const DEFAULT: PersistedSettings = {
+  unitSystem: "imperial",
+  vehicles: [],
+  activeVehicleId: null,
+};
+
+export function SettingsProvider({ children }: { children: React.ReactNode }) {
+  const [state, setState] = useState<PersistedSettings>(DEFAULT);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    AsyncStorage.getItem(STORAGE_KEY)
+      .then((raw) => {
+        if (raw) {
+          const parsed = JSON.parse(raw) as PersistedSettings;
+          setState(parsed);
+        }
+      })
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  }, []);
+
+  const persist = useCallback((next: PersistedSettings) => {
+    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next)).catch(() => {});
+  }, []);
+
+  const update = useCallback(
+    (patch: Partial<PersistedSettings>) => {
+      setState((prev) => {
+        const next = { ...prev, ...patch };
+        persist(next);
+        return next;
+      });
+    },
+    [persist]
+  );
+
+  const setUnitSystem = useCallback(
+    (u: UnitSystem) => update({ unitSystem: u }),
+    [update]
+  );
+
+  const addVehicle = useCallback(
+    (data: Omit<Vehicle, "id">) => {
+      const newVehicle: Vehicle = {
+        ...data,
+        id: Date.now().toString() + Math.random().toString(36).slice(2, 7),
+      };
+      setState((prev) => {
+        const vehicles = [...prev.vehicles, newVehicle];
+        const activeVehicleId = prev.activeVehicleId ?? newVehicle.id;
+        const next = { ...prev, vehicles, activeVehicleId };
+        persist(next);
+        return next;
+      });
+      return newVehicle;
+    },
+    [persist]
+  );
+
+  const deleteVehicle = useCallback(
+    (id: string) => {
+      setState((prev) => {
+        const vehicles = prev.vehicles.filter((v) => v.id !== id);
+        const activeVehicleId =
+          prev.activeVehicleId === id
+            ? (vehicles[0]?.id ?? null)
+            : prev.activeVehicleId;
+        const next = { ...prev, vehicles, activeVehicleId };
+        persist(next);
+        return next;
+      });
+    },
+    [persist]
+  );
+
+  const setActiveVehicleId = useCallback(
+    (id: string | null) => update({ activeVehicleId: id }),
+    [update]
+  );
+
+  const activeVehicle = useMemo(
+    () => state.vehicles.find((v) => v.id === state.activeVehicleId) ?? null,
+    [state.vehicles, state.activeVehicleId]
+  );
+
+  return (
+    <SettingsContext.Provider
+      value={{
+        ...state,
+        activeVehicle,
+        setUnitSystem,
+        addVehicle,
+        deleteVehicle,
+        setActiveVehicleId,
+        loading,
+      }}
+    >
+      {children}
+    </SettingsContext.Provider>
+  );
+}
+
+export function useSettings() {
+  const ctx = useContext(SettingsContext);
+  if (!ctx) throw new Error("useSettings must be used within SettingsProvider");
+  return ctx;
+}

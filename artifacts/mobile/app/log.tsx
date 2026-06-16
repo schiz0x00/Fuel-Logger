@@ -11,21 +11,18 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { KeyboardAwareScrollViewCompat } from "@/components/KeyboardAwareScrollViewCompat";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { KeyboardAwareScrollViewCompat } from "@/components/KeyboardAwareScrollViewCompat";
+import { useSettings } from "@/context/SettingsContext";
 import { useFuel } from "@/context/FuelContext";
 import { useColors } from "@/hooks/useColors";
-
-interface Field {
-  label: string;
-  value: string;
-  onChange: (v: string) => void;
-  placeholder: string;
-  keyboardType: "numeric" | "decimal-pad" | "default";
-  autoFocus?: boolean;
-  hint?: string;
-}
+import {
+  distanceLabel,
+  priceLabel,
+  volumeLabel,
+  efficiencyLabel,
+} from "@/utils/units";
 
 function InputField({
   label,
@@ -36,7 +33,16 @@ function InputField({
   autoFocus,
   hint,
   nextRef,
-}: Field & { nextRef?: React.RefObject<TextInput> }) {
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  placeholder: string;
+  keyboardType: "numeric" | "decimal-pad" | "default";
+  autoFocus?: boolean;
+  hint?: string;
+  nextRef?: React.RefObject<TextInput>;
+}) {
   const colors = useColors();
   return (
     <View style={styles.fieldWrapper}>
@@ -75,39 +81,46 @@ export default function LogScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { addFillUp, fillUps } = useFuel();
+  const { addFillUp, vehicleFillUps } = useFuel();
+  const { activeVehicle, unitSystem } = useSettings();
 
   const [odometer, setOdometer] = useState("");
-  const [gallons, setGallons] = useState("");
-  const [pricePerGal, setPricePerGal] = useState("");
+  const [volume, setVolume] = useState("");
+  const [pricePerUnit, setPricePerUnit] = useState("");
   const [totalCost, setTotalCost] = useState("");
   const [notes, setNotes] = useState("");
   const [totalEdited, setTotalEdited] = useState(false);
 
-  const gallonsRef = useRef<TextInput>(null);
+  const volumeRef = useRef<TextInput>(null);
   const priceRef = useRef<TextInput>(null);
   const totalRef = useRef<TextInput>(null);
   const notesRef = useRef<TextInput>(null);
 
-  function handleGallonsChange(v: string) {
-    setGallons(v);
+  const distLabel = distanceLabel(unitSystem);
+  const volLabel = volumeLabel(unitSystem);
+  const prLabel = priceLabel(unitSystem);
+  const effLabel = efficiencyLabel(unitSystem);
+
+  const lowestOdometer =
+    vehicleFillUps.length > 0
+      ? Math.min(...vehicleFillUps.map((f) => f.odometer))
+      : null;
+
+  function handleVolumeChange(v: string) {
+    setVolume(v);
     if (!totalEdited) {
       const g = parseFloat(v);
-      const p = parseFloat(pricePerGal);
-      if (!isNaN(g) && !isNaN(p)) {
-        setTotalCost((g * p).toFixed(2));
-      }
+      const p = parseFloat(pricePerUnit);
+      if (!isNaN(g) && !isNaN(p)) setTotalCost((g * p).toFixed(2));
     }
   }
 
   function handlePriceChange(v: string) {
-    setPricePerGal(v);
+    setPricePerUnit(v);
     if (!totalEdited) {
-      const g = parseFloat(gallons);
+      const g = parseFloat(volume);
       const p = parseFloat(v);
-      if (!isNaN(g) && !isNaN(p)) {
-        setTotalCost((g * p).toFixed(2));
-      }
+      if (!isNaN(g) && !isNaN(p)) setTotalCost((g * p).toFixed(2));
     }
   }
 
@@ -116,34 +129,36 @@ export default function LogScreen() {
     setTotalEdited(true);
   }
 
-  const lowestOdometer =
-    fillUps.length > 0 ? Math.min(...fillUps.map((f) => f.odometer)) : null;
-
   function handleSave() {
+    if (!activeVehicle) {
+      Alert.alert("No Vehicle", "Please select a vehicle in Settings first.");
+      return;
+    }
+
     const odo = parseFloat(odometer);
-    const gal = parseFloat(gallons);
-    const ppg = parseFloat(pricePerGal);
+    const vol = parseFloat(volume);
+    const ppu = parseFloat(pricePerUnit);
     const cost = parseFloat(totalCost);
 
     if (isNaN(odo) || odo <= 0) {
       Alert.alert("Invalid odometer", "Please enter a valid odometer reading.");
       return;
     }
-    if (isNaN(gal) || gal <= 0) {
-      Alert.alert("Invalid gallons", "Please enter a valid gallons amount.");
+    if (isNaN(vol) || vol <= 0) {
+      Alert.alert("Invalid volume", `Please enter a valid amount in ${volLabel}.`);
       return;
     }
-    if (isNaN(ppg) || ppg <= 0) {
-      Alert.alert("Invalid price", "Please enter a valid price per gallon.");
+    if (isNaN(ppu) || ppu <= 0) {
+      Alert.alert("Invalid price", `Please enter a valid price ${prLabel}.`);
       return;
     }
-    const finalCost = isNaN(cost) ? gal * ppg : cost;
+    const finalCost = isNaN(cost) ? vol * ppu : cost;
 
     addFillUp({
       date: new Date().toISOString(),
       odometer: odo,
-      gallons: gal,
-      pricePerGallon: ppg,
+      volume: vol,
+      pricePerUnit: ppu,
       totalCost: finalCost,
       notes: notes.trim(),
     });
@@ -154,48 +169,91 @@ export default function LogScreen() {
 
   const bottomPad = Platform.OS === "web" ? 34 : insets.bottom;
 
+  if (!activeVehicle) {
+    return (
+      <View
+        style={[
+          styles.noVehicle,
+          { backgroundColor: colors.background },
+        ]}
+      >
+        <Feather name="truck" size={40} color={colors.mutedForeground} />
+        <Text style={[styles.noVehicleTitle, { color: colors.foreground }]}>
+          No vehicle selected
+        </Text>
+        <Text style={[styles.noVehicleText, { color: colors.mutedForeground }]}>
+          Go to Settings to add and select a vehicle first.
+        </Text>
+        <Pressable
+          onPress={() => {
+            router.back();
+            router.push("/(tabs)/settings");
+          }}
+          style={[styles.settingsBtn, { backgroundColor: colors.primary }]}
+        >
+          <Text style={[styles.settingsBtnText, { color: colors.primaryForeground }]}>
+            Go to Settings
+          </Text>
+        </Pressable>
+      </View>
+    );
+  }
+
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <KeyboardAwareScrollViewCompat
         bottomOffset={16}
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={[styles.scroll, { paddingBottom: bottomPad + 24 }]}
+        contentContainerStyle={[
+          styles.scroll,
+          { paddingBottom: bottomPad + 24 },
+        ]}
         showsVerticalScrollIndicator={false}
       >
+        {/* Vehicle badge */}
+        <View style={[styles.vehicleBadge, { backgroundColor: colors.accent }]}>
+          <Feather name="truck" size={13} color={colors.accentForeground} />
+          <Text style={[styles.vehicleBadgeText, { color: colors.accentForeground }]}>
+            {activeVehicle.year} {activeVehicle.make} {activeVehicle.model} — {effLabel}
+          </Text>
+        </View>
+
         {lowestOdometer !== null && (
-          <View style={[styles.infoBanner, { backgroundColor: colors.accent }]}>
-            <Feather name="info" size={14} color={colors.accentForeground} />
-            <Text style={[styles.infoBannerText, { color: colors.accentForeground }]}>
-              Last lowest odometer: {lowestOdometer.toLocaleString()} mi
+          <View style={[styles.infoBanner, { backgroundColor: colors.muted }]}>
+            <Feather name="info" size={13} color={colors.mutedForeground} />
+            <Text
+              style={[styles.infoBannerText, { color: colors.mutedForeground }]}
+            >
+              Last reading: {lowestOdometer.toLocaleString()} {distLabel}
             </Text>
           </View>
         )}
 
         <InputField
-          label="Odometer (mi)"
+          label={`Odometer (${distLabel})`}
           value={odometer}
           onChange={setOdometer}
-          placeholder="e.g. 42500"
+          placeholder={unitSystem === "imperial" ? "e.g. 42500" : "e.g. 68400"}
           keyboardType="numeric"
           autoFocus
           hint="Current reading on your dashboard"
-          nextRef={gallonsRef}
+          nextRef={volumeRef}
         />
 
         <InputField
-          label="Gallons Filled"
-          value={gallons}
-          onChange={handleGallonsChange}
-          placeholder="e.g. 12.5"
+          label={`Volume (${volLabel})`}
+          value={volume}
+          onChange={handleVolumeChange}
+          placeholder={unitSystem === "imperial" ? "e.g. 12.5" : "e.g. 47.3"}
           keyboardType="decimal-pad"
           nextRef={priceRef}
         />
 
         <InputField
-          label="Price per Gallon ($)"
-          value={pricePerGal}
+          label={`Price ${prLabel} ($)`}
+          value={pricePerUnit}
           onChange={handlePriceChange}
-          placeholder="e.g. 3.49"
+          placeholder={unitSystem === "imperial" ? "e.g. 3.49" : "e.g. 1.52"}
           keyboardType="decimal-pad"
           nextRef={totalRef}
         />
@@ -238,11 +296,16 @@ export default function LogScreen() {
           onPress={handleSave}
           style={({ pressed }) => [
             styles.saveBtn,
-            { backgroundColor: colors.primary, opacity: pressed ? 0.85 : 1 },
+            {
+              backgroundColor: colors.primary,
+              opacity: pressed ? 0.85 : 1,
+            },
           ]}
         >
           <Feather name="check" size={18} color={colors.primaryForeground} />
-          <Text style={[styles.saveBtnText, { color: colors.primaryForeground }]}>
+          <Text
+            style={[styles.saveBtnText, { color: colors.primaryForeground }]}
+          >
             Save Fill-Up
           </Text>
         </Pressable>
@@ -254,16 +317,55 @@ export default function LogScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1 },
   scroll: { padding: 20, gap: 16 },
+  noVehicle: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 40,
+    gap: 12,
+  },
+  noVehicleTitle: {
+    fontSize: 18,
+    fontFamily: "Inter_600SemiBold",
+  },
+  noVehicleText: {
+    fontSize: 14,
+    fontFamily: "Inter_400Regular",
+    textAlign: "center",
+    lineHeight: 20,
+  },
+  settingsBtn: {
+    marginTop: 8,
+    paddingHorizontal: 24,
+    paddingVertical: 12,
+    borderRadius: 12,
+  },
+  settingsBtnText: {
+    fontSize: 15,
+    fontFamily: "Inter_600SemiBold",
+  },
+  vehicleBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    padding: 10,
+    borderRadius: 10,
+  },
+  vehicleBadgeText: {
+    fontSize: 13,
+    fontFamily: "Inter_500Medium",
+    flex: 1,
+  },
   infoBanner: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    padding: 12,
+    padding: 10,
     borderRadius: 10,
   },
   infoBannerText: {
     fontSize: 13,
-    fontFamily: "Inter_500Medium",
+    fontFamily: "Inter_400Regular",
     flex: 1,
   },
   fieldWrapper: { gap: 6 },

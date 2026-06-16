@@ -1,0 +1,221 @@
+import { Feather } from "@expo/vector-icons";
+import * as Haptics from "expo-haptics";
+import { useRouter } from "expo-router";
+import React from "react";
+import {
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import FillUpCard from "@/components/FillUpCard";
+import { useFuel } from "@/context/FuelContext";
+import { useColors } from "@/hooks/useColors";
+
+export default function DashboardScreen() {
+  const colors = useColors();
+  const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const { fillUps, stats, deleteFillUp } = useFuel();
+
+  const recent = [...fillUps]
+    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+    .slice(0, 3);
+
+  function handleAdd() {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    router.push("/log");
+  }
+
+  const topPad =
+    Platform.OS === "web" ? 67 : insets.top;
+
+  return (
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.scroll,
+          {
+            paddingTop: topPad + 16,
+            paddingBottom:
+              Platform.OS === "web" ? 34 + 84 : insets.bottom + 100,
+          },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Hero MPG */}
+        <View
+          style={[
+            styles.heroCard,
+            { backgroundColor: colors.primary },
+          ]}
+        >
+          <Text style={[styles.heroLabel, { color: colors.primaryForeground, opacity: 0.75 }]}>
+            Current MPG
+          </Text>
+          <Text style={[styles.heroValue, { color: colors.primaryForeground }]}>
+            {stats.lastMpg !== null ? stats.lastMpg.toFixed(1) : "—"}
+          </Text>
+          <Text style={[styles.heroSub, { color: colors.primaryForeground, opacity: 0.65 }]}>
+            {stats.averageMpg !== null
+              ? `avg ${stats.averageMpg.toFixed(1)} mpg`
+              : "Log your first fill-up"}
+          </Text>
+        </View>
+
+        {/* Quick stats */}
+        <View style={styles.statsRow}>
+          <View style={[styles.statBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <Text style={[styles.statVal, { color: colors.foreground }]}>
+              ${stats.totalSpent.toFixed(0)}
+            </Text>
+            <Text style={[styles.statLbl, { color: colors.mutedForeground }]}>spent</Text>
+          </View>
+          <View style={[styles.statBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <Text style={[styles.statVal, { color: colors.foreground }]}>
+              {stats.fillUpCount}
+            </Text>
+            <Text style={[styles.statLbl, { color: colors.mutedForeground }]}>fill-ups</Text>
+          </View>
+          <View style={[styles.statBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <Text style={[styles.statVal, { color: colors.foreground }]}>
+              {stats.avgPricePerGallon !== null
+                ? `$${stats.avgPricePerGallon.toFixed(2)}`
+                : "—"}
+            </Text>
+            <Text style={[styles.statLbl, { color: colors.mutedForeground }]}>avg/gal</Text>
+          </View>
+        </View>
+
+        {/* Recent fill-ups */}
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
+            Recent Fill-Ups
+          </Text>
+          {recent.length === 0 ? (
+            <View
+              style={[
+                styles.empty,
+                { backgroundColor: colors.card, borderColor: colors.border },
+              ]}
+            >
+              <Feather name="droplet" size={32} color={colors.mutedForeground} />
+              <Text style={[styles.emptyTitle, { color: colors.foreground }]}>
+                No fill-ups yet
+              </Text>
+              <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>
+                Tap the button below to log your first fill-up
+              </Text>
+            </View>
+          ) : (
+            recent.map((f) => (
+              <FillUpCard key={f.id} fillUp={f} onDelete={deleteFillUp} />
+            ))
+          )}
+        </View>
+      </ScrollView>
+
+      {/* FAB */}
+      <Pressable
+        onPress={handleAdd}
+        style={({ pressed }) => [
+          styles.fab,
+          {
+            backgroundColor: colors.primary,
+            bottom: Platform.OS === "web" ? 34 + 84 + 16 : insets.bottom + 84 + 16,
+            opacity: pressed ? 0.85 : 1,
+            transform: [{ scale: pressed ? 0.95 : 1 }],
+          },
+        ]}
+      >
+        <Feather name="plus" size={26} color={colors.primaryForeground} />
+      </Pressable>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  scroll: { paddingHorizontal: 16, gap: 16 },
+  heroCard: {
+    borderRadius: 20,
+    padding: 24,
+    alignItems: "center",
+    gap: 4,
+  },
+  heroLabel: {
+    fontSize: 13,
+    fontFamily: "Inter_500Medium",
+    textTransform: "uppercase",
+    letterSpacing: 1,
+  },
+  heroValue: {
+    fontSize: 56,
+    fontFamily: "Inter_700Bold",
+    lineHeight: 64,
+  },
+  heroSub: {
+    fontSize: 14,
+    fontFamily: "Inter_400Regular",
+  },
+  statsRow: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  statBox: {
+    flex: 1,
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 14,
+    alignItems: "center",
+    gap: 4,
+  },
+  statVal: {
+    fontSize: 20,
+    fontFamily: "Inter_700Bold",
+  },
+  statLbl: {
+    fontSize: 11,
+    fontFamily: "Inter_500Medium",
+  },
+  section: { gap: 10 },
+  sectionTitle: {
+    fontSize: 17,
+    fontFamily: "Inter_600SemiBold",
+  },
+  empty: {
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 32,
+    alignItems: "center",
+    gap: 10,
+  },
+  emptyTitle: {
+    fontSize: 16,
+    fontFamily: "Inter_600SemiBold",
+  },
+  emptyText: {
+    fontSize: 14,
+    fontFamily: "Inter_400Regular",
+    textAlign: "center",
+    lineHeight: 20,
+  },
+  fab: {
+    position: "absolute",
+    right: 20,
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
+    elevation: 6,
+  },
+});

@@ -14,6 +14,7 @@ import {
   fromMpg,
   volumeLabel,
 } from "@/utils/units";
+import PriceChart from "@/components/PriceChart";
 
 function MpgBar({
   efficiency,
@@ -246,6 +247,11 @@ export default function StatsScreen() {
               ))}
             </View>
           </View>
+        )}
+
+        {/* Price chart */}
+        {vehicleFillUps.length >= 2 && (
+          <PriceChart fillUps={vehicleFillUps} unitSystem={unitSystem} />
         )}
 
         {stats.fillUpCount === 0 && (

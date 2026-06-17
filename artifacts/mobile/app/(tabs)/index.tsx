@@ -14,6 +14,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import FillUpCard from "@/components/FillUpCard";
 import ForecastCard from "@/components/ForecastCard";
+import MaintenanceDueCard from "@/components/MaintenanceDueCard";
 import { useSettings } from "@/context/SettingsContext";
 import { useFuel } from "@/context/FuelContext";
 import { useColors } from "@/hooks/useColors";
@@ -29,7 +30,15 @@ export default function DashboardScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { vehicleFillUps, stats, deleteFillUp } = useFuel();
-  const { activeVehicle, vehicles, unitSystem } = useSettings();
+  const {
+    activeVehicle,
+    vehicles,
+    unitSystem,
+    activeVehicleId,
+    maintenanceReminders,
+    markMaintenanceDone,
+    deleteMaintenanceReminder,
+  } = useSettings();
 
   const recent = [...vehicleFillUps]
     .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
@@ -52,6 +61,18 @@ export default function DashboardScreen() {
   const prLabel = priceLabel(unitSystem);
 
   const forecast = computeForecast(vehicleFillUps, unitSystem);
+
+  const vehicleReminders = maintenanceReminders.filter(
+    (r) => r.vehicleId === activeVehicleId
+  );
+
+  const latestFillUp = vehicleFillUps.length > 0
+    ? vehicleFillUps.reduce((best, f) =>
+        f.odometer > best.odometer ? f : best
+      )
+    : null;
+  const currentOdometer = latestFillUp ? latestFillUp.odometer : null;
+  const currentOdoUnit = latestFillUp ? latestFillUp.unitSystem : unitSystem;
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -186,6 +207,18 @@ export default function DashboardScreen() {
         {/* Forecast */}
         {activeVehicle && (
           <ForecastCard forecast={forecast} unitSystem={unitSystem} />
+        )}
+
+        {/* Maintenance */}
+        {activeVehicle && (
+          <MaintenanceDueCard
+            reminders={vehicleReminders}
+            currentOdometer={currentOdometer}
+            currentOdoUnitSystem={currentOdoUnit}
+            unitSystem={unitSystem}
+            onMarkDone={(id, odo) => markMaintenanceDone(id, odo)}
+            onDelete={(id) => deleteMaintenanceReminder(id)}
+          />
         )}
 
         {/* Recent fill-ups */}

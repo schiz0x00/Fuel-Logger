@@ -39,6 +39,10 @@ function RootLayoutNav() {
         name="vehicle"
         options={{ title: "Add Vehicle", presentation: "modal" }}
       />
+      <Stack.Screen
+        name="maintenance"
+        options={{ title: "Add Maintenance Reminder", presentation: "modal" }}
+      />
     </Stack>
   );
 }

@@ -20,12 +20,22 @@ export interface Vehicle {
   year: string;
 }
 
+export interface MaintenanceReminder {
+  id: string;
+  vehicleId: string;
+  name: string;
+  intervalDistance: number;
+  unitSystem: UnitSystem;
+  lastServiceOdometer: number;
+}
+
 interface PersistedSettings {
   unitSystem: UnitSystem;
   vehicles: Vehicle[];
   activeVehicleId: string | null;
   remindersEnabled: boolean;
   reminderDaysBefore: number;
+  maintenanceReminders: MaintenanceReminder[];
 }
 
 interface SettingsContextType {
@@ -35,12 +45,18 @@ interface SettingsContextType {
   activeVehicle: Vehicle | null;
   remindersEnabled: boolean;
   reminderDaysBefore: number;
+  maintenanceReminders: MaintenanceReminder[];
   setUnitSystem: (u: UnitSystem) => void;
   addVehicle: (data: Omit<Vehicle, "id">) => Vehicle;
   deleteVehicle: (id: string) => void;
   setActiveVehicleId: (id: string | null) => void;
   setRemindersEnabled: (v: boolean) => void;
   setReminderDaysBefore: (v: number) => void;
+  addMaintenanceReminder: (
+    data: Omit<MaintenanceReminder, "id">
+  ) => MaintenanceReminder;
+  deleteMaintenanceReminder: (id: string) => void;
+  markMaintenanceDone: (id: string, currentOdometer: number) => void;
   loading: boolean;
 }
 
@@ -52,6 +68,7 @@ const DEFAULT: PersistedSettings = {
   activeVehicleId: null,
   remindersEnabled: false,
   reminderDaysBefore: 2,
+  maintenanceReminders: [],
 };
 
 export function SettingsProvider({ children }: { children: React.ReactNode }) {
@@ -139,6 +156,51 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     [update]
   );
 
+  const addMaintenanceReminder = useCallback(
+    (data: Omit<MaintenanceReminder, "id">) => {
+      const newReminder: MaintenanceReminder = {
+        ...data,
+        id: Date.now().toString() + Math.random().toString(36).slice(2, 7),
+      };
+      setState((prev) => {
+        const maintenanceReminders = [...prev.maintenanceReminders, newReminder];
+        const next = { ...prev, maintenanceReminders };
+        persist(next);
+        return next;
+      });
+      return newReminder;
+    },
+    [persist]
+  );
+
+  const deleteMaintenanceReminder = useCallback(
+    (id: string) => {
+      setState((prev) => {
+        const maintenanceReminders = prev.maintenanceReminders.filter(
+          (r) => r.id !== id
+        );
+        const next = { ...prev, maintenanceReminders };
+        persist(next);
+        return next;
+      });
+    },
+    [persist]
+  );
+
+  const markMaintenanceDone = useCallback(
+    (id: string, currentOdometer: number) => {
+      setState((prev) => {
+        const maintenanceReminders = prev.maintenanceReminders.map((r) =>
+          r.id === id ? { ...r, lastServiceOdometer: currentOdometer } : r
+        );
+        const next = { ...prev, maintenanceReminders };
+        persist(next);
+        return next;
+      });
+    },
+    [persist]
+  );
+
   const activeVehicle = useMemo(
     () => state.vehicles.find((v) => v.id === state.activeVehicleId) ?? null,
     [state.vehicles, state.activeVehicleId]
@@ -155,6 +217,9 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         setActiveVehicleId,
         setRemindersEnabled,
         setReminderDaysBefore,
+        addMaintenanceReminder,
+        deleteMaintenanceReminder,
+        markMaintenanceDone,
         loading,
       }}
     >

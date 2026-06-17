@@ -8,6 +8,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   View,
 } from "react-native";
@@ -169,6 +170,41 @@ function VehicleCard({
   );
 }
 
+function DaysBadge({
+  days,
+  selected,
+  onPress,
+  colors,
+}: {
+  days: number;
+  selected: boolean;
+  onPress: () => void;
+  colors: ReturnType<typeof useColors>;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.daysBadge,
+        {
+          backgroundColor: selected ? colors.primary : colors.card,
+          borderColor: selected ? colors.primary : colors.border,
+          opacity: pressed ? 0.8 : 1,
+        },
+      ]}
+    >
+      <Text
+        style={[
+          styles.daysBadgeText,
+          { color: selected ? colors.primaryForeground : colors.foreground },
+        ]}
+      >
+        {days} {days === 1 ? "day" : "days"} before
+      </Text>
+    </Pressable>
+  );
+}
+
 export default function SettingsScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
@@ -180,14 +216,24 @@ export default function SettingsScreen() {
     activeVehicleId,
     setActiveVehicleId,
     deleteVehicle,
+    remindersEnabled,
+    reminderDaysBefore,
+    setRemindersEnabled,
+    setReminderDaysBefore,
   } = useSettings();
 
   const topPad = Platform.OS === "web" ? 67 : insets.top;
+  const isWeb = Platform.OS === "web";
 
   function handleUnitChange(u: UnitSystem) {
     if (u === unitSystem) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setUnitSystem(u);
+  }
+
+  function handleReminderToggle(v: boolean) {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setRemindersEnabled(v);
   }
 
   return (
@@ -230,6 +276,82 @@ export default function SettingsScreen() {
               colors={colors}
             />
           </View>
+        </View>
+
+        {/* Reminders section */}
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
+            Reminders
+          </Text>
+
+          {isWeb ? (
+            <View
+              style={[
+                styles.webNote,
+                { backgroundColor: colors.card, borderColor: colors.border },
+              ]}
+            >
+              <Feather name="bell-off" size={16} color={colors.mutedForeground} />
+              <Text style={[styles.webNoteText, { color: colors.mutedForeground }]}>
+                Push notifications are available on the iOS and Android apps.
+              </Text>
+            </View>
+          ) : (
+            <>
+              <View
+                style={[
+                  styles.toggleRow,
+                  { backgroundColor: colors.card, borderColor: colors.border },
+                ]}
+              >
+                <View style={styles.toggleLeft}>
+                  <Feather
+                    name="bell"
+                    size={18}
+                    color={remindersEnabled ? colors.primary : colors.mutedForeground}
+                  />
+                  <View style={styles.toggleText}>
+                    <Text style={[styles.toggleLabel, { color: colors.foreground }]}>
+                      Fill-Up Reminders
+                    </Text>
+                    <Text style={[styles.toggleSub, { color: colors.mutedForeground }]}>
+                      {remindersEnabled
+                        ? "Notify me before my next fill-up"
+                        : "Get notified when a fill-up is due"}
+                    </Text>
+                  </View>
+                </View>
+                <Switch
+                  value={remindersEnabled}
+                  onValueChange={handleReminderToggle}
+                  trackColor={{ false: colors.border, true: colors.primary }}
+                  thumbColor={colors.primaryForeground}
+                />
+              </View>
+
+              {remindersEnabled && (
+                <View style={styles.daysRow}>
+                  <Text style={[styles.daysLabel, { color: colors.mutedForeground }]}>
+                    Remind me
+                  </Text>
+                  <View style={styles.daysBadges}>
+                    {[1, 2, 3].map((d) => (
+                      <DaysBadge
+                        key={d}
+                        days={d}
+                        selected={reminderDaysBefore === d}
+                        onPress={() => {
+                          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                          setReminderDaysBefore(d);
+                        }}
+                        colors={colors}
+                      />
+                    ))}
+                  </View>
+                </View>
+              )}
+            </>
+          )}
         </View>
 
         {/* Vehicles section */}
@@ -347,6 +469,66 @@ const styles = StyleSheet.create({
   unitSub: {
     fontSize: 11,
     fontFamily: "Inter_400Regular",
+  },
+  webNote: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 14,
+  },
+  webNoteText: {
+    flex: 1,
+    fontSize: 13,
+    fontFamily: "Inter_400Regular",
+    lineHeight: 18,
+  },
+  toggleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 14,
+    gap: 12,
+  },
+  toggleLeft: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  toggleText: { flex: 1, gap: 2 },
+  toggleLabel: {
+    fontSize: 15,
+    fontFamily: "Inter_600SemiBold",
+  },
+  toggleSub: {
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
+  },
+  daysRow: {
+    gap: 8,
+  },
+  daysLabel: {
+    fontSize: 13,
+    fontFamily: "Inter_500Medium",
+    paddingLeft: 2,
+  },
+  daysBadges: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  daysBadge: {
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+  },
+  daysBadgeText: {
+    fontSize: 13,
+    fontFamily: "Inter_600SemiBold",
   },
   addBtn: {
     flexDirection: "row",

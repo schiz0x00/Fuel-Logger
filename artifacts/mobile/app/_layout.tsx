@@ -16,6 +16,12 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { SettingsProvider } from "@/context/SettingsContext";
 import { FuelProvider } from "@/context/FuelContext";
+import { useReminders } from "@/hooks/useReminders";
+
+function NotificationScheduler() {
+  useReminders();
+  return null;
+}
 
 SplashScreen.preventAutoHideAsync();
 
@@ -58,6 +64,7 @@ export default function RootLayout() {
       <ErrorBoundary>
         <SettingsProvider>
           <FuelProvider>
+            <NotificationScheduler />
             <QueryClientProvider client={queryClient}>
               <GestureHandlerRootView>
                 <KeyboardProvider>

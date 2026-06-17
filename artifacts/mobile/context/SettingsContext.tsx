@@ -24,6 +24,8 @@ interface PersistedSettings {
   unitSystem: UnitSystem;
   vehicles: Vehicle[];
   activeVehicleId: string | null;
+  remindersEnabled: boolean;
+  reminderDaysBefore: number;
 }
 
 interface SettingsContextType {
@@ -31,10 +33,14 @@ interface SettingsContextType {
   vehicles: Vehicle[];
   activeVehicleId: string | null;
   activeVehicle: Vehicle | null;
+  remindersEnabled: boolean;
+  reminderDaysBefore: number;
   setUnitSystem: (u: UnitSystem) => void;
   addVehicle: (data: Omit<Vehicle, "id">) => Vehicle;
   deleteVehicle: (id: string) => void;
   setActiveVehicleId: (id: string | null) => void;
+  setRemindersEnabled: (v: boolean) => void;
+  setReminderDaysBefore: (v: number) => void;
   loading: boolean;
 }
 
@@ -44,6 +50,8 @@ const DEFAULT: PersistedSettings = {
   unitSystem: "imperial",
   vehicles: [],
   activeVehicleId: null,
+  remindersEnabled: false,
+  reminderDaysBefore: 2,
 };
 
 export function SettingsProvider({ children }: { children: React.ReactNode }) {
@@ -54,8 +62,8 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     AsyncStorage.getItem(STORAGE_KEY)
       .then((raw) => {
         if (raw) {
-          const parsed = JSON.parse(raw) as PersistedSettings;
-          setState(parsed);
+          const parsed = JSON.parse(raw) as Partial<PersistedSettings>;
+          setState({ ...DEFAULT, ...parsed });
         }
       })
       .catch(() => {})
@@ -121,6 +129,16 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     [update]
   );
 
+  const setRemindersEnabled = useCallback(
+    (v: boolean) => update({ remindersEnabled: v }),
+    [update]
+  );
+
+  const setReminderDaysBefore = useCallback(
+    (v: number) => update({ reminderDaysBefore: v }),
+    [update]
+  );
+
   const activeVehicle = useMemo(
     () => state.vehicles.find((v) => v.id === state.activeVehicleId) ?? null,
     [state.vehicles, state.activeVehicleId]
@@ -135,6 +153,8 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         addVehicle,
         deleteVehicle,
         setActiveVehicleId,
+        setRemindersEnabled,
+        setReminderDaysBefore,
         loading,
       }}
     >

@@ -29,6 +29,14 @@ export interface MaintenanceReminder {
   lastServiceOdometer: number;
 }
 
+export interface Trip {
+  id: string;
+  vehicleId: string;
+  name: string;
+  createdAt: string;
+  endedAt?: string;
+}
+
 interface PersistedSettings {
   unitSystem: UnitSystem;
   vehicles: Vehicle[];
@@ -36,6 +44,7 @@ interface PersistedSettings {
   remindersEnabled: boolean;
   reminderDaysBefore: number;
   maintenanceReminders: MaintenanceReminder[];
+  trips: Trip[];
 }
 
 interface SettingsContextType {
@@ -46,17 +55,19 @@ interface SettingsContextType {
   remindersEnabled: boolean;
   reminderDaysBefore: number;
   maintenanceReminders: MaintenanceReminder[];
+  trips: Trip[];
   setUnitSystem: (u: UnitSystem) => void;
   addVehicle: (data: Omit<Vehicle, "id">) => Vehicle;
   deleteVehicle: (id: string) => void;
   setActiveVehicleId: (id: string | null) => void;
   setRemindersEnabled: (v: boolean) => void;
   setReminderDaysBefore: (v: number) => void;
-  addMaintenanceReminder: (
-    data: Omit<MaintenanceReminder, "id">
-  ) => MaintenanceReminder;
+  addMaintenanceReminder: (data: Omit<MaintenanceReminder, "id">) => MaintenanceReminder;
   deleteMaintenanceReminder: (id: string) => void;
   markMaintenanceDone: (id: string, currentOdometer: number) => void;
+  addTrip: (data: Omit<Trip, "id" | "createdAt">) => Trip;
+  endTrip: (id: string) => void;
+  deleteTrip: (id: string) => void;
   loading: boolean;
 }
 
@@ -69,6 +80,7 @@ const DEFAULT: PersistedSettings = {
   remindersEnabled: false,
   reminderDaysBefore: 2,
   maintenanceReminders: [],
+  trips: [],
 };
 
 export function SettingsProvider({ children }: { children: React.ReactNode }) {
@@ -102,10 +114,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     [persist]
   );
 
-  const setUnitSystem = useCallback(
-    (u: UnitSystem) => update({ unitSystem: u }),
-    [update]
-  );
+  const setUnitSystem = useCallback((u: UnitSystem) => update({ unitSystem: u }), [update]);
 
   const addVehicle = useCallback(
     (data: Omit<Vehicle, "id">) => {
@@ -130,9 +139,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       setState((prev) => {
         const vehicles = prev.vehicles.filter((v) => v.id !== id);
         const activeVehicleId =
-          prev.activeVehicleId === id
-            ? (vehicles[0]?.id ?? null)
-            : prev.activeVehicleId;
+          prev.activeVehicleId === id ? (vehicles[0]?.id ?? null) : prev.activeVehicleId;
         const next = { ...prev, vehicles, activeVehicleId };
         persist(next);
         return next;
@@ -176,9 +183,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const deleteMaintenanceReminder = useCallback(
     (id: string) => {
       setState((prev) => {
-        const maintenanceReminders = prev.maintenanceReminders.filter(
-          (r) => r.id !== id
-        );
+        const maintenanceReminders = prev.maintenanceReminders.filter((r) => r.id !== id);
         const next = { ...prev, maintenanceReminders };
         persist(next);
         return next;
@@ -194,6 +199,50 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
           r.id === id ? { ...r, lastServiceOdometer: currentOdometer } : r
         );
         const next = { ...prev, maintenanceReminders };
+        persist(next);
+        return next;
+      });
+    },
+    [persist]
+  );
+
+  const addTrip = useCallback(
+    (data: Omit<Trip, "id" | "createdAt">) => {
+      const newTrip: Trip = {
+        ...data,
+        id: Date.now().toString() + Math.random().toString(36).slice(2, 7),
+        createdAt: new Date().toISOString(),
+      };
+      setState((prev) => {
+        const trips = [...prev.trips, newTrip];
+        const next = { ...prev, trips };
+        persist(next);
+        return next;
+      });
+      return newTrip;
+    },
+    [persist]
+  );
+
+  const endTrip = useCallback(
+    (id: string) => {
+      setState((prev) => {
+        const trips = prev.trips.map((t) =>
+          t.id === id ? { ...t, endedAt: new Date().toISOString() } : t
+        );
+        const next = { ...prev, trips };
+        persist(next);
+        return next;
+      });
+    },
+    [persist]
+  );
+
+  const deleteTrip = useCallback(
+    (id: string) => {
+      setState((prev) => {
+        const trips = prev.trips.filter((t) => t.id !== id);
+        const next = { ...prev, trips };
         persist(next);
         return next;
       });
@@ -220,6 +269,9 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         addMaintenanceReminder,
         deleteMaintenanceReminder,
         markMaintenanceDone,
+        addTrip,
+        endTrip,
+        deleteTrip,
         loading,
       }}
     >

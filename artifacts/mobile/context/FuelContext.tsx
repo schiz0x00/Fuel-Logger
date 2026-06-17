@@ -32,6 +32,7 @@ export interface FillUp {
   totalCost: number;
   notes: string;
   efficiency: number | null;
+  tripId?: string;
 }
 
 export interface FuelStats {
@@ -138,6 +139,7 @@ interface FuelContextType {
   addFillUp: (data: Omit<FillUp, "id" | "efficiency" | "vehicleId" | "unitSystem">) => void;
   deleteFillUp: (id: string) => void;
   loading: boolean;
+  fillUpsForTrip: (tripId: string) => FillUp[];
 }
 
 const FuelContext = createContext<FuelContextType | null>(null);
@@ -220,9 +222,14 @@ export function FuelProvider({ children }: { children: React.ReactNode }) {
     [persist]
   );
 
+  const fillUpsForTrip = useCallback(
+    (tripId: string) => fillUps.filter((f) => f.tripId === tripId),
+    [fillUps]
+  );
+
   return (
     <FuelContext.Provider
-      value={{ fillUps, vehicleFillUps, stats, addFillUp, deleteFillUp, loading }}
+      value={{ fillUps, vehicleFillUps, stats, addFillUp, deleteFillUp, loading, fillUpsForTrip }}
     >
       {children}
     </FuelContext.Provider>

@@ -15,6 +15,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { KeyboardAwareScrollViewCompat } from "@/components/KeyboardAwareScrollViewCompat";
 import { useSettings } from "@/context/SettingsContext";
+import { Trip } from "@/context/SettingsContext";
 import { useFuel } from "@/context/FuelContext";
 import { useColors } from "@/hooks/useColors";
 import {
@@ -82,7 +83,7 @@ export default function LogScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { addFillUp, vehicleFillUps } = useFuel();
-  const { activeVehicle, unitSystem } = useSettings();
+  const { activeVehicle, unitSystem, trips, activeVehicleId } = useSettings();
 
   const [odometer, setOdometer] = useState("");
   const [volume, setVolume] = useState("");
@@ -90,6 +91,7 @@ export default function LogScreen() {
   const [totalCost, setTotalCost] = useState("");
   const [notes, setNotes] = useState("");
   const [totalEdited, setTotalEdited] = useState(false);
+  const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
 
   const volumeRef = useRef<TextInput>(null);
   const priceRef = useRef<TextInput>(null);
@@ -161,6 +163,7 @@ export default function LogScreen() {
       pricePerUnit: ppu,
       totalCost: finalCost,
       notes: notes.trim(),
+      tripId: selectedTripId ?? undefined,
     });
 
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -292,6 +295,70 @@ export default function LogScreen() {
           />
         </View>
 
+        {/* Trip picker */}
+        {(() => {
+          const vehicleActiveTrips = trips.filter(
+            (t) => t.vehicleId === activeVehicleId && !t.endedAt
+          );
+          if (vehicleActiveTrips.length === 0) return null;
+          return (
+            <View style={styles.fieldWrapper}>
+              <Text style={[styles.fieldLabel, { color: colors.foreground }]}>
+                Trip (optional)
+              </Text>
+              <View style={styles.tripChips}>
+                <Pressable
+                  onPress={() => setSelectedTripId(null)}
+                  style={[
+                    styles.tripChip,
+                    {
+                      backgroundColor: selectedTripId === null ? colors.primary : colors.card,
+                      borderColor: selectedTripId === null ? colors.primary : colors.border,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.tripChipText,
+                      { color: selectedTripId === null ? colors.primaryForeground : colors.foreground },
+                    ]}
+                  >
+                    No Trip
+                  </Text>
+                </Pressable>
+                {vehicleActiveTrips.map((t) => (
+                  <Pressable
+                    key={t.id}
+                    onPress={() => setSelectedTripId(t.id)}
+                    style={[
+                      styles.tripChip,
+                      {
+                        backgroundColor: selectedTripId === t.id ? colors.primary : colors.card,
+                        borderColor: selectedTripId === t.id ? colors.primary : colors.border,
+                      },
+                    ]}
+                  >
+                    <Feather
+                      name="map"
+                      size={12}
+                      color={selectedTripId === t.id ? colors.primaryForeground : colors.mutedForeground}
+                    />
+                    <Text
+                      style={[
+                        styles.tripChipText,
+                        { color: selectedTripId === t.id ? colors.primaryForeground : colors.foreground },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {t.name}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+          );
+        })()}
+
         <Pressable
           onPress={handleSave}
           style={({ pressed }) => [
@@ -387,6 +454,26 @@ const styles = StyleSheet.create({
   hint: {
     fontSize: 12,
     fontFamily: "Inter_400Regular",
+  },
+  tripChips: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  tripChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 20,
+    borderWidth: 1,
+    maxWidth: "100%",
+  },
+  tripChipText: {
+    fontSize: 13,
+    fontFamily: "Inter_500Medium",
+    flexShrink: 1,
   },
   saveBtn: {
     flexDirection: "row",

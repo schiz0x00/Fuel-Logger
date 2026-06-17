@@ -13,6 +13,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import FillUpCard from "@/components/FillUpCard";
+import ForecastCard from "@/components/ForecastCard";
 import { useSettings } from "@/context/SettingsContext";
 import { useFuel } from "@/context/FuelContext";
 import { useColors } from "@/hooks/useColors";
@@ -21,6 +22,7 @@ import {
   efficiencyLabel,
   priceLabel,
 } from "@/utils/units";
+import { computeForecast } from "@/utils/forecast";
 
 export default function DashboardScreen() {
   const colors = useColors();
@@ -48,6 +50,8 @@ export default function DashboardScreen() {
   const effLabel = efficiencyLabel(unitSystem);
   const distLabel = distanceLabel(unitSystem);
   const prLabel = priceLabel(unitSystem);
+
+  const forecast = computeForecast(vehicleFillUps, unitSystem);
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -178,6 +182,11 @@ export default function DashboardScreen() {
             </Text>
           </View>
         </View>
+
+        {/* Forecast */}
+        {activeVehicle && (
+          <ForecastCard forecast={forecast} unitSystem={unitSystem} />
+        )}
 
         {/* Recent fill-ups */}
         <View style={styles.section}>

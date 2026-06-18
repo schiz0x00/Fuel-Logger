@@ -12,6 +12,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import BudgetCard from "@/components/BudgetCard";
 import FillUpCard from "@/components/FillUpCard";
 import ForecastCard from "@/components/ForecastCard";
 import MaintenanceDueCard from "@/components/MaintenanceDueCard";
@@ -38,6 +39,7 @@ export default function DashboardScreen() {
     maintenanceReminders,
     markMaintenanceDone,
     deleteMaintenanceReminder,
+    monthlyBudget,
   } = useSettings();
 
   const recent = [...vehicleFillUps]
@@ -203,6 +205,14 @@ export default function DashboardScreen() {
             </Text>
           </View>
         </View>
+
+        {/* Budget */}
+        {activeVehicle && monthlyBudget !== null && monthlyBudget > 0 && (
+          <BudgetCard
+            monthlyBudget={monthlyBudget}
+            vehicleFillUps={vehicleFillUps}
+          />
+        )}
 
         {/* Forecast */}
         {activeVehicle && (

@@ -45,6 +45,7 @@ interface PersistedSettings {
   reminderDaysBefore: number;
   maintenanceReminders: MaintenanceReminder[];
   trips: Trip[];
+  monthlyBudget: number | null;
 }
 
 interface SettingsContextType {
@@ -56,7 +57,9 @@ interface SettingsContextType {
   reminderDaysBefore: number;
   maintenanceReminders: MaintenanceReminder[];
   trips: Trip[];
+  monthlyBudget: number | null;
   setUnitSystem: (u: UnitSystem) => void;
+  setMonthlyBudget: (v: number | null) => void;
   addVehicle: (data: Omit<Vehicle, "id">) => Vehicle;
   deleteVehicle: (id: string) => void;
   setActiveVehicleId: (id: string | null) => void;
@@ -81,6 +84,7 @@ const DEFAULT: PersistedSettings = {
   reminderDaysBefore: 2,
   maintenanceReminders: [],
   trips: [],
+  monthlyBudget: null,
 };
 
 export function SettingsProvider({ children }: { children: React.ReactNode }) {
@@ -115,6 +119,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   );
 
   const setUnitSystem = useCallback((u: UnitSystem) => update({ unitSystem: u }), [update]);
+  const setMonthlyBudget = useCallback((v: number | null) => update({ monthlyBudget: v }), [update]);
 
   const addVehicle = useCallback(
     (data: Omit<Vehicle, "id">) => {
@@ -261,6 +266,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         ...state,
         activeVehicle,
         setUnitSystem,
+        setMonthlyBudget,
         addVehicle,
         deleteVehicle,
         setActiveVehicleId,

@@ -1,7 +1,7 @@
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
-import React from "react";
+import React, { useState } from "react";
 import {
   Alert,
   Platform,
@@ -10,6 +10,7 @@ import {
   StyleSheet,
   Switch,
   Text,
+  TextInput,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -220,7 +221,24 @@ export default function SettingsScreen() {
     reminderDaysBefore,
     setRemindersEnabled,
     setReminderDaysBefore,
+    monthlyBudget,
+    setMonthlyBudget,
   } = useSettings();
+
+  const [budgetInput, setBudgetInput] = useState(
+    monthlyBudget !== null ? String(monthlyBudget) : ""
+  );
+
+  function handleBudgetBlur() {
+    const val = parseFloat(budgetInput);
+    if (budgetInput.trim() === "" || isNaN(val) || val <= 0) {
+      setMonthlyBudget(null);
+      setBudgetInput("");
+    } else {
+      setMonthlyBudget(val);
+      setBudgetInput(val.toFixed(2));
+    }
+  }
 
   const topPad = Platform.OS === "web" ? 67 : insets.top;
   const isWeb = Platform.OS === "web";
@@ -354,6 +372,54 @@ export default function SettingsScreen() {
           )}
         </View>
 
+        {/* Budget section */}
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
+            Monthly Budget
+          </Text>
+          <Text style={[styles.sectionNote, { color: colors.mutedForeground }]}>
+            Set a spending target and track it from the Dashboard. Leave blank
+            to disable.
+          </Text>
+          <View
+            style={[
+              styles.budgetRow,
+              { backgroundColor: colors.card, borderColor: colors.border },
+            ]}
+          >
+            <Text style={[styles.budgetCurrency, { color: colors.foreground }]}>
+              $
+            </Text>
+            <TextInput
+              value={budgetInput}
+              onChangeText={setBudgetInput}
+              onBlur={handleBudgetBlur}
+              placeholder="e.g. 150.00"
+              placeholderTextColor={colors.mutedForeground}
+              keyboardType="decimal-pad"
+              returnKeyType="done"
+              onSubmitEditing={handleBudgetBlur}
+              style={[styles.budgetInput, { color: colors.foreground }]}
+              selectionColor={colors.primary}
+            />
+            <Text style={[styles.budgetPer, { color: colors.mutedForeground }]}>
+              / month
+            </Text>
+            {monthlyBudget !== null && (
+              <Pressable
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  setMonthlyBudget(null);
+                  setBudgetInput("");
+                }}
+                hitSlop={8}
+              >
+                <Feather name="x" size={16} color={colors.mutedForeground} />
+              </Pressable>
+            )}
+          </View>
+        </View>
+
         {/* Vehicles section */}
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
@@ -440,6 +506,29 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_400Regular",
     lineHeight: 18,
     marginTop: -4,
+  },
+  budgetRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  budgetCurrency: {
+    fontSize: 18,
+    fontFamily: "Inter_600SemiBold",
+    width: 14,
+  },
+  budgetInput: {
+    flex: 1,
+    fontSize: 18,
+    fontFamily: "Inter_400Regular",
+  },
+  budgetPer: {
+    fontSize: 14,
+    fontFamily: "Inter_400Regular",
   },
   unitOptions: {
     flexDirection: "row",

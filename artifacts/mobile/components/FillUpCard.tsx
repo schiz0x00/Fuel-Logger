@@ -11,6 +11,7 @@ import {
   priceLabel,
   volumeLabel,
 } from "@/utils/units";
+import { fillUpCo2Kg, formatCo2 } from "@/utils/co2";
 
 interface Props {
   fillUp: FillUp;
@@ -115,6 +116,12 @@ export default function FillUpCard({ fillUp, onDelete }: Props) {
           {fillUp.notes}
         </Text>
       )}
+
+      <View style={styles.co2Row}>
+        <Text style={[styles.co2Text, { color: colors.mutedForeground }]}>
+          🌿 {formatCo2(fillUpCo2Kg(fillUp))} CO₂
+        </Text>
+      </View>
     </Pressable>
   );
 }
@@ -176,5 +183,13 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontFamily: "Inter_400Regular",
     fontStyle: "italic",
+  },
+  co2Row: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  co2Text: {
+    fontSize: 11,
+    fontFamily: "Inter_400Regular",
   },
 });

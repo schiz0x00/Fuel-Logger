@@ -15,6 +15,11 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { KeyboardAwareScrollViewCompat } from "@/components/KeyboardAwareScrollViewCompat";
 import { useSettings } from "@/context/SettingsContext";
 import { useColors } from "@/hooks/useColors";
+import {
+  FuelType,
+  FUEL_TYPE_OPTIONS,
+  DEFAULT_FUEL_TYPE,
+} from "@/utils/co2";
 
 function InputField({
   label,
@@ -70,6 +75,7 @@ export default function VehicleScreen() {
   const [make, setMake] = useState("");
   const [model, setModel] = useState("");
   const [year, setYear] = useState("");
+  const [fuelType, setFuelType] = useState<FuelType>(DEFAULT_FUEL_TYPE);
 
   const makeRef = useRef<TextInput>(null);
   const modelRef = useRef<TextInput>(null);
@@ -83,15 +89,14 @@ export default function VehicleScreen() {
     const trimmedModel = model.trim();
     const trimmedYear = year.trim();
 
-    if (!trimmedName) {
-      return;
-    }
+    if (!trimmedName) return;
 
     addVehicle({
       name: trimmedName || `${trimmedYear} ${trimmedMake} ${trimmedModel}`.trim(),
       make: trimmedMake,
       model: trimmedModel,
       year: trimmedYear,
+      fuelType,
     });
 
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -111,12 +116,7 @@ export default function VehicleScreen() {
         ]}
         showsVerticalScrollIndicator={false}
       >
-        <View
-          style={[
-            styles.iconWrap,
-            { backgroundColor: colors.primary },
-          ]}
-        >
+        <View style={[styles.iconWrap, { backgroundColor: colors.primary }]}>
           <Feather name="truck" size={28} color={colors.primaryForeground} />
         </View>
 
@@ -152,6 +152,74 @@ export default function VehicleScreen() {
           placeholder="e.g. 2021"
           keyboardType="numeric"
         />
+
+        {/* Fuel Type Picker */}
+        <View style={styles.field}>
+          <Text style={[styles.label, { color: colors.foreground }]}>
+            Fuel Type
+          </Text>
+          <Text style={[styles.fuelNote, { color: colors.mutedForeground }]}>
+            Used for CO₂ emission estimates
+          </Text>
+          <View style={styles.fuelGrid}>
+            {FUEL_TYPE_OPTIONS.map((opt) => {
+              const selected = fuelType === opt.value;
+              return (
+                <Pressable
+                  key={opt.value}
+                  onPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                    setFuelType(opt.value);
+                  }}
+                  style={({ pressed }) => [
+                    styles.fuelChip,
+                    {
+                      backgroundColor: selected ? colors.primary : colors.card,
+                      borderColor: selected ? colors.primary : colors.border,
+                      opacity: pressed ? 0.85 : 1,
+                    },
+                  ]}
+                >
+                  <Text style={styles.fuelEmoji}>{opt.emoji}</Text>
+                  <View style={styles.fuelChipText}>
+                    <Text
+                      style={[
+                        styles.fuelChipLabel,
+                        {
+                          color: selected
+                            ? colors.primaryForeground
+                            : colors.foreground,
+                        },
+                      ]}
+                    >
+                      {opt.label}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.fuelChipSub,
+                        {
+                          color: selected
+                            ? colors.primaryForeground
+                            : colors.mutedForeground,
+                          opacity: selected ? 0.8 : 1,
+                        },
+                      ]}
+                    >
+                      {opt.sublabel}
+                    </Text>
+                  </View>
+                  {selected && (
+                    <Feather
+                      name="check"
+                      size={14}
+                      color={colors.primaryForeground}
+                    />
+                  )}
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
 
         <Pressable
           onPress={handleSave}
@@ -204,11 +272,44 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontFamily: "Inter_600SemiBold",
   },
+  fuelNote: {
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
+    marginTop: -2,
+  },
   input: {
     borderWidth: 1,
     borderRadius: 12,
     padding: 14,
     fontSize: 16,
+    fontFamily: "Inter_400Regular",
+  },
+  fuelGrid: {
+    gap: 8,
+    marginTop: 2,
+  },
+  fuelChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+  },
+  fuelEmoji: {
+    fontSize: 20,
+  },
+  fuelChipText: {
+    flex: 1,
+    gap: 1,
+  },
+  fuelChipLabel: {
+    fontSize: 14,
+    fontFamily: "Inter_600SemiBold",
+  },
+  fuelChipSub: {
+    fontSize: 11,
     fontFamily: "Inter_400Regular",
   },
   saveBtn: {

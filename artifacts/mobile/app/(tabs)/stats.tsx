@@ -14,7 +14,7 @@ import {
 } from "@/utils/units";
 import EfficiencyChart from "@/components/EfficiencyChart";
 import PriceChart from "@/components/PriceChart";
-import { totalCo2Kg, formatCo2, co2ToTrees, co2ToEquivKm } from "@/utils/co2";
+import { totalCo2Kg, formatCo2, co2ToTrees, co2ToEquivKm, getEmissionFactor } from "@/utils/co2";
 
 
 function StatItem({
@@ -50,13 +50,14 @@ export default function StatsScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const { vehicleFillUps, stats } = useFuel();
-  const { unitSystem } = useSettings();
+  const { unitSystem, activeVehicle } = useSettings();
 
   const topPad = Platform.OS === "web" ? 67 : insets.top;
   const effLabel = efficiencyLabel(unitSystem);
   const distLabel = distanceLabel(unitSystem);
   const volLabel = volumeLabel(unitSystem);
   const higher = isHigherBetter(unitSystem);
+  const emFactor = getEmissionFactor(activeVehicle?.fuelType);
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -158,7 +159,7 @@ export default function StatsScreen() {
 
         {/* CO₂ emissions summary */}
         {vehicleFillUps.length > 0 && (() => {
-          const totalKg = totalCo2Kg(vehicleFillUps);
+          const totalKg = totalCo2Kg(vehicleFillUps, emFactor);
           const avgKg = totalKg / vehicleFillUps.length;
           const trees = co2ToTrees(totalKg);
           const equivKm = co2ToEquivKm(totalKg);
@@ -179,7 +180,10 @@ export default function StatsScreen() {
                   </Text>
                 </View>
                 <Text style={[styles.co2Hint, { color: colors.mutedForeground }]}>
-                  gasoline estimate
+                  {(() => {
+                    const opt = activeVehicle ? { gasoline: "gasoline", diesel: "diesel", e85: "E85", hybrid: "hybrid" }[activeVehicle.fuelType] : "gasoline";
+                    return `${opt} estimate`;
+                  })()}
                 </Text>
               </View>
 

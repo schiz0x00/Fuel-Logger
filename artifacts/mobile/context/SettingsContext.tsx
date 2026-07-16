@@ -9,6 +9,9 @@ import React, {
 } from "react";
 
 import { UnitSystem } from "@/utils/units";
+import { FuelType, DEFAULT_FUEL_TYPE } from "@/utils/co2";
+
+export type { FuelType };
 
 const STORAGE_KEY = "@fuel_tracker_settings";
 
@@ -18,6 +21,7 @@ export interface Vehicle {
   make: string;
   model: string;
   year: string;
+  fuelType: FuelType;
 }
 
 export interface MaintenanceReminder {
@@ -61,6 +65,7 @@ interface SettingsContextType {
   setUnitSystem: (u: UnitSystem) => void;
   setMonthlyBudget: (v: number | null) => void;
   addVehicle: (data: Omit<Vehicle, "id">) => Vehicle;
+  updateVehicle: (id: string, patch: Partial<Omit<Vehicle, "id">>) => void;
   deleteVehicle: (id: string) => void;
   setActiveVehicleId: (id: string | null) => void;
   setRemindersEnabled: (v: boolean) => void;
@@ -96,7 +101,12 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       .then((raw) => {
         if (raw) {
           const parsed = JSON.parse(raw) as Partial<PersistedSettings>;
-          setState({ ...DEFAULT, ...parsed });
+          // Back-fill fuelType for vehicles saved before this field existed
+          const vehicles = (parsed.vehicles ?? []).map((v) => ({
+            ...v,
+            fuelType: v.fuelType ?? DEFAULT_FUEL_TYPE,
+          }));
+          setState({ ...DEFAULT, ...parsed, vehicles });
         }
       })
       .catch(() => {})
@@ -124,6 +134,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const addVehicle = useCallback(
     (data: Omit<Vehicle, "id">) => {
       const newVehicle: Vehicle = {
+        fuelType: DEFAULT_FUEL_TYPE,
         ...data,
         id: Date.now().toString() + Math.random().toString(36).slice(2, 7),
       };
@@ -135,6 +146,20 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         return next;
       });
       return newVehicle;
+    },
+    [persist]
+  );
+
+  const updateVehicle = useCallback(
+    (id: string, patch: Partial<Omit<Vehicle, "id">>) => {
+      setState((prev) => {
+        const vehicles = prev.vehicles.map((v) =>
+          v.id === id ? { ...v, ...patch } : v
+        );
+        const next = { ...prev, vehicles };
+        persist(next);
+        return next;
+      });
     },
     [persist]
   );
@@ -268,6 +293,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         setUnitSystem,
         setMonthlyBudget,
         addVehicle,
+        updateVehicle,
         deleteVehicle,
         setActiveVehicleId,
         setRemindersEnabled,

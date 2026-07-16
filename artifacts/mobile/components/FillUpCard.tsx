@@ -16,6 +16,8 @@ import { fillUpCo2Kg, formatCo2 } from "@/utils/co2";
 interface Props {
   fillUp: FillUp;
   onDelete: (id: string) => void;
+  /** kg CO₂ per litre for the vehicle that made this fill-up */
+  emissionFactor?: number;
 }
 
 function formatDate(iso: string) {
@@ -26,7 +28,7 @@ function formatDate(iso: string) {
   });
 }
 
-export default function FillUpCard({ fillUp, onDelete }: Props) {
+export default function FillUpCard({ fillUp, onDelete, emissionFactor }: Props) {
   const colors = useColors();
   const u = fillUp.unitSystem;
 
@@ -119,7 +121,7 @@ export default function FillUpCard({ fillUp, onDelete }: Props) {
 
       <View style={styles.co2Row}>
         <Text style={[styles.co2Text, { color: colors.mutedForeground }]}>
-          🌿 {formatCo2(fillUpCo2Kg(fillUp))} CO₂
+          🌿 {formatCo2(fillUpCo2Kg(fillUp, emissionFactor))} CO₂
         </Text>
       </View>
     </Pressable>

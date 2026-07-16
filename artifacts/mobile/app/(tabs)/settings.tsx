@@ -18,6 +18,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useSettings, Vehicle } from "@/context/SettingsContext";
 import { useColors } from "@/hooks/useColors";
 import { UnitSystem } from "@/utils/units";
+import { getFuelTypeOption } from "@/utils/co2";
 
 function UnitOption({
   label,
@@ -139,11 +140,22 @@ function VehicleCard({
           <Text style={[styles.vehicleName, { color: colors.foreground }]}>
             {vehicle.name}
           </Text>
-          <Text
-            style={[styles.vehicleSub, { color: colors.mutedForeground }]}
-          >
-            {vehicle.year} {vehicle.make} {vehicle.model}
-          </Text>
+          <View style={styles.vehicleSubRow}>
+            <Text style={[styles.vehicleSub, { color: colors.mutedForeground }]}>
+              {[vehicle.year, vehicle.make, vehicle.model].filter(Boolean).join(" ")}
+            </Text>
+            {(() => {
+              const opt = getFuelTypeOption(vehicle.fuelType);
+              return (
+                <View style={[styles.fuelBadge, { backgroundColor: colors.muted }]}>
+                  <Text style={styles.fuelBadgeEmoji}>{opt.emoji}</Text>
+                  <Text style={[styles.fuelBadgeText, { color: colors.mutedForeground }]}>
+                    {opt.label}
+                  </Text>
+                </View>
+              );
+            })()}
+          </View>
         </View>
         {active && (
           <View
@@ -651,14 +663,35 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  vehicleInfo: { flex: 1, gap: 2 },
+  vehicleInfo: { flex: 1, gap: 4 },
   vehicleName: {
     fontSize: 15,
     fontFamily: "Inter_600SemiBold",
   },
+  vehicleSubRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    flexWrap: "wrap",
+  },
   vehicleSub: {
     fontSize: 12,
     fontFamily: "Inter_400Regular",
+  },
+  fuelBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  fuelBadgeEmoji: {
+    fontSize: 11,
+  },
+  fuelBadgeText: {
+    fontSize: 10,
+    fontFamily: "Inter_500Medium",
   },
   activeBadge: {
     paddingHorizontal: 8,

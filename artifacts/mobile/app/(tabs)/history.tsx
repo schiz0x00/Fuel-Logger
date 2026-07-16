@@ -14,13 +14,17 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import FillUpCard from "@/components/FillUpCard";
 import { FillUp, useFuel } from "@/context/FuelContext";
+import { useSettings } from "@/context/SettingsContext";
 import { useColors } from "@/hooks/useColors";
 import { shareCsv } from "@/utils/exportCsv";
+import { getEmissionFactor } from "@/utils/co2";
 
 export default function HistoryScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const { vehicleFillUps, deleteFillUp } = useFuel();
+  const { activeVehicle } = useSettings();
+  const emFactor = getEmissionFactor(activeVehicle?.fuelType);
   const [exporting, setExporting] = useState(false);
 
   const sorted = [...vehicleFillUps].sort(
@@ -78,7 +82,7 @@ export default function HistoryScreen() {
         data={sorted}
         keyExtractor={(item) => item.id}
         renderItem={({ item }) => (
-          <FillUpCard fillUp={item} onDelete={deleteFillUp} />
+          <FillUpCard fillUp={item} onDelete={deleteFillUp} emissionFactor={emFactor} />
         )}
         contentContainerStyle={[
           styles.list,

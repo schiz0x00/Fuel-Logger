@@ -1,6 +1,6 @@
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   Alert,
   FlatList,
@@ -8,6 +8,7 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -18,6 +19,18 @@ import { useSettings } from "@/context/SettingsContext";
 import { useColors } from "@/hooks/useColors";
 import { shareCsv } from "@/utils/exportCsv";
 import { getEmissionFactor } from "@/utils/co2";
+import { fromMpg, isHigherBetter, toMpg } from "@/utils/units";
+
+type SortKey = "newest" | "oldest" | "best_eff" | "worst_eff" | "highest_cost" | "lowest_cost";
+
+const SORT_OPTIONS: { key: SortKey; label: string; icon: React.ComponentProps<typeof Feather>["name"] }[] = [
+  { key: "newest",       label: "Newest first",    icon: "arrow-down" },
+  { key: "oldest",       label: "Oldest first",    icon: "arrow-up" },
+  { key: "best_eff",     label: "Best efficiency", icon: "trending-up" },
+  { key: "worst_eff",    label: "Worst efficiency",icon: "trending-down" },
+  { key: "highest_cost", label: "Highest cost",    icon: "dollar-sign" },
+  { key: "lowest_cost",  label: "Lowest cost",     icon: "dollar-sign" },
+];
 
 export default function HistoryScreen() {
   const colors = useColors();
@@ -26,19 +39,71 @@ export default function HistoryScreen() {
   const { activeVehicle } = useSettings();
   const emFactor = getEmissionFactor(activeVehicle?.fuelType);
   const [exporting, setExporting] = useState(false);
+  const [query, setQuery] = useState("");
+  const [sortKey, setSortKey] = useState<SortKey>("newest");
+  const [showSortMenu, setShowSortMenu] = useState(false);
 
-  const sorted = [...vehicleFillUps].sort(
-    (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
-  );
+  const unitSystem = activeVehicle ? "imperial" : "imperial"; // always read from fill-up
+  const higher = isHigherBetter("imperial"); // used for eff sort direction
+
+  const processed = useMemo(() => {
+    let list = [...vehicleFillUps];
+
+    // Filter by search query (notes + date)
+    if (query.trim()) {
+      const q = query.trim().toLowerCase();
+      list = list.filter(
+        (f) =>
+          f.notes.toLowerCase().includes(q) ||
+          new Date(f.date).toLocaleDateString(undefined, {
+            month: "long",
+            day: "numeric",
+            year: "numeric",
+          }).toLowerCase().includes(q)
+      );
+    }
+
+    // Sort
+    switch (sortKey) {
+      case "newest":
+        list.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+        break;
+      case "oldest":
+        list.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+        break;
+      case "best_eff":
+        list.sort((a, b) => {
+          const ea = a.efficiency !== null ? toMpg(a.efficiency, a.unitSystem) : -Infinity;
+          const eb = b.efficiency !== null ? toMpg(b.efficiency, b.unitSystem) : -Infinity;
+          return eb - ea; // always sort by MPG descending (best first regardless of display unit)
+        });
+        break;
+      case "worst_eff":
+        list.sort((a, b) => {
+          const ea = a.efficiency !== null ? toMpg(a.efficiency, a.unitSystem) : Infinity;
+          const eb = b.efficiency !== null ? toMpg(b.efficiency, b.unitSystem) : Infinity;
+          return ea - eb;
+        });
+        break;
+      case "highest_cost":
+        list.sort((a, b) => b.totalCost - a.totalCost);
+        break;
+      case "lowest_cost":
+        list.sort((a, b) => a.totalCost - b.totalCost);
+        break;
+    }
+
+    return list;
+  }, [vehicleFillUps, query, sortKey]);
 
   const topPad = Platform.OS === "web" ? 67 : insets.top;
 
   async function handleExport() {
-    if (sorted.length === 0) return;
+    if (vehicleFillUps.length === 0) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setExporting(true);
     try {
-      await shareCsv(sorted);
+      await shareCsv(vehicleFillUps);
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : "Export failed.";
       Alert.alert("Export Failed", msg);
@@ -47,39 +112,147 @@ export default function HistoryScreen() {
     }
   }
 
-  const ListHeader = sorted.length > 0 ? (
-    <View style={styles.headerRow}>
-      <Text style={[styles.count, { color: colors.mutedForeground }]}>
-        {sorted.length} fill-up{sorted.length !== 1 ? "s" : ""}
-      </Text>
-      <Pressable
-        onPress={handleExport}
-        disabled={exporting}
-        style={({ pressed }) => [
-          styles.exportBtn,
-          {
-            backgroundColor: colors.card,
-            borderColor: colors.border,
-            opacity: pressed || exporting ? 0.6 : 1,
-          },
-        ]}
-      >
-        <Feather
-          name={exporting ? "loader" : "download"}
-          size={14}
-          color={colors.primary}
+  const currentSort = SORT_OPTIONS.find((o) => o.key === sortKey)!;
+
+  const ListHeader = (
+    <View style={styles.listHeader}>
+      {/* Search bar */}
+      <View style={[styles.searchRow, { backgroundColor: colors.card, borderColor: colors.border }]}>
+        <Feather name="search" size={14} color={colors.mutedForeground} />
+        <TextInput
+          value={query}
+          onChangeText={setQuery}
+          placeholder="Search notes or dates…"
+          placeholderTextColor={colors.mutedForeground}
+          style={[styles.searchInput, { color: colors.foreground }]}
+          selectionColor={colors.primary}
+          returnKeyType="search"
+          clearButtonMode="while-editing"
         />
-        <Text style={[styles.exportLabel, { color: colors.primary }]}>
-          {exporting ? "Exporting…" : "Export CSV"}
+        {query.length > 0 && (
+          <Pressable onPress={() => setQuery("")} hitSlop={8}>
+            <Feather name="x" size={14} color={colors.mutedForeground} />
+          </Pressable>
+        )}
+      </View>
+
+      {/* Toolbar: count + sort + export */}
+      <View style={styles.toolbar}>
+        <Text style={[styles.count, { color: colors.mutedForeground }]}>
+          {processed.length} fill-up{processed.length !== 1 ? "s" : ""}
+          {query ? ` of ${vehicleFillUps.length}` : ""}
         </Text>
-      </Pressable>
+        <View style={styles.toolbarRight}>
+          {/* Sort button */}
+          <Pressable
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+              setShowSortMenu((v) => !v);
+            }}
+            style={({ pressed }) => [
+              styles.toolBtn,
+              {
+                backgroundColor: showSortMenu ? colors.primary : colors.card,
+                borderColor: showSortMenu ? colors.primary : colors.border,
+                opacity: pressed ? 0.7 : 1,
+              },
+            ]}
+          >
+            <Feather
+              name={currentSort.icon}
+              size={13}
+              color={showSortMenu ? colors.primaryForeground : colors.primary}
+            />
+            <Text
+              style={[
+                styles.toolBtnText,
+                { color: showSortMenu ? colors.primaryForeground : colors.primary },
+              ]}
+            >
+              {currentSort.label}
+            </Text>
+          </Pressable>
+
+          {/* Export button */}
+          <Pressable
+            onPress={handleExport}
+            disabled={exporting}
+            style={({ pressed }) => [
+              styles.toolBtn,
+              {
+                backgroundColor: colors.card,
+                borderColor: colors.border,
+                opacity: pressed || exporting ? 0.6 : 1,
+              },
+            ]}
+          >
+            <Feather
+              name={exporting ? "loader" : "download"}
+              size={13}
+              color={colors.primary}
+            />
+            <Text style={[styles.toolBtnText, { color: colors.primary }]}>
+              {exporting ? "…" : "CSV"}
+            </Text>
+          </Pressable>
+        </View>
+      </View>
+
+      {/* Sort menu */}
+      {showSortMenu && (
+        <View
+          style={[
+            styles.sortMenu,
+            { backgroundColor: colors.card, borderColor: colors.border },
+          ]}
+        >
+          {SORT_OPTIONS.map((opt) => (
+            <Pressable
+              key={opt.key}
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                setSortKey(opt.key);
+                setShowSortMenu(false);
+              }}
+              style={({ pressed }) => [
+                styles.sortOption,
+                {
+                  backgroundColor:
+                    sortKey === opt.key
+                      ? colors.primary + "18"
+                      : pressed
+                      ? colors.muted
+                      : "transparent",
+                },
+              ]}
+            >
+              <Feather
+                name={opt.icon}
+                size={13}
+                color={sortKey === opt.key ? colors.primary : colors.mutedForeground}
+              />
+              <Text
+                style={[
+                  styles.sortOptionText,
+                  { color: sortKey === opt.key ? colors.primary : colors.foreground },
+                ]}
+              >
+                {opt.label}
+              </Text>
+              {sortKey === opt.key && (
+                <Feather name="check" size={13} color={colors.primary} />
+              )}
+            </Pressable>
+          ))}
+        </View>
+      )}
     </View>
-  ) : null;
+  );
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <FlatList<FillUp>
-        data={sorted}
+        data={processed}
         keyExtractor={(item) => item.id}
         renderItem={({ item }) => (
           <FillUpCard fillUp={item} onDelete={deleteFillUp} emissionFactor={emFactor} />
@@ -88,23 +261,25 @@ export default function HistoryScreen() {
           styles.list,
           {
             paddingTop: topPad + 16,
-            paddingBottom:
-              Platform.OS === "web" ? 34 + 84 : insets.bottom + 84,
+            paddingBottom: Platform.OS === "web" ? 34 + 84 : insets.bottom + 84,
           },
         ]}
-        scrollEnabled={!!sorted.length}
         showsVerticalScrollIndicator={false}
         ListHeaderComponent={ListHeader}
         ListEmptyComponent={
           <View style={styles.empty}>
-            <Feather name="clock" size={40} color={colors.mutedForeground} />
+            <Feather
+              name={query ? "search" : "clock"}
+              size={40}
+              color={colors.mutedForeground}
+            />
             <Text style={[styles.emptyTitle, { color: colors.foreground }]}>
-              No fill-ups recorded
+              {query ? "No matches found" : "No fill-ups recorded"}
             </Text>
-            <Text
-              style={[styles.emptyText, { color: colors.mutedForeground }]}
-            >
-              Your fill-up history will appear here
+            <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>
+              {query
+                ? "Try a different search term"
+                : "Your fill-up history will appear here"}
             </Text>
           </View>
         }
@@ -116,31 +291,71 @@ export default function HistoryScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1 },
   list: { paddingHorizontal: 16, gap: 0 },
-  headerRow: {
+  listHeader: { gap: 8, marginBottom: 12 },
+  searchRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 14,
+    fontFamily: "Inter_400Regular",
+    padding: 0,
+  },
+  toolbar: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 10,
   },
   count: {
-    fontSize: 13,
+    fontSize: 12,
     fontFamily: "Inter_500Medium",
   },
-  exportBtn: {
+  toolbarRight: {
+    flexDirection: "row",
+    gap: 6,
+  },
+  toolBtn: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: 5,
     borderRadius: 10,
     borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  toolBtnText: {
+    fontSize: 12,
+    fontFamily: "Inter_600SemiBold",
+  },
+  sortMenu: {
+    borderRadius: 12,
+    borderWidth: 1,
+    overflow: "hidden",
+  },
+  sortOption: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+  },
+  sortOptionText: {
+    flex: 1,
+    fontSize: 13,
+    fontFamily: "Inter_500Medium",
   },
   exportLabel: {
     fontSize: 13,
     fontFamily: "Inter_600SemiBold",
   },
   empty: {
-    marginTop: 80,
+    marginTop: 60,
     alignItems: "center",
     gap: 10,
     paddingHorizontal: 40,

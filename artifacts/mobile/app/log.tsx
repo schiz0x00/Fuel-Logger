@@ -4,6 +4,7 @@ import { useRouter } from "expo-router";
 import React, { useRef, useState } from "react";
 import {
   Alert,
+  Modal,
   Platform,
   Pressable,
   StyleSheet,
@@ -14,15 +15,18 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { KeyboardAwareScrollViewCompat } from "@/components/KeyboardAwareScrollViewCompat";
-import { useSettings } from "@/context/SettingsContext";
-import { Trip } from "@/context/SettingsContext";
+import { useSettings, Trip } from "@/context/SettingsContext";
 import { useFuel } from "@/context/FuelContext";
 import { useColors } from "@/hooks/useColors";
 import {
+  computeEfficiency,
+  convertDistance,
   distanceLabel,
-  priceLabel,
-  volumeLabel,
   efficiencyLabel,
+  isHigherBetter,
+  priceLabel,
+  toMpg,
+  volumeLabel,
 } from "@/utils/units";
 
 function InputField({
@@ -82,7 +86,7 @@ export default function LogScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { addFillUp, vehicleFillUps } = useFuel();
+  const { addFillUp, vehicleFillUps, stats } = useFuel();
   const { activeVehicle, unitSystem, trips, activeVehicleId } = useSettings();
 
   const [odometer, setOdometer] = useState("");
@@ -93,6 +97,10 @@ export default function LogScreen() {
   const [totalEdited, setTotalEdited] = useState(false);
   const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
 
+  const [showPBModal, setShowPBModal] = useState(false);
+  const [pbValue, setPbValue] = useState<number | null>(null);
+  const [prevBest, setPrevBest] = useState<number | null>(null);
+
   const volumeRef = useRef<TextInput>(null);
   const priceRef = useRef<TextInput>(null);
   const totalRef = useRef<TextInput>(null);
@@ -102,10 +110,55 @@ export default function LogScreen() {
   const volLabel = volumeLabel(unitSystem);
   const prLabel = priceLabel(unitSystem);
   const effLabel = efficiencyLabel(unitSystem);
+  const higher = isHigherBetter(unitSystem);
 
-  const lowestOdometer =
+  // Last fill-up by highest converted odometer
+  const lastFillUp =
     vehicleFillUps.length > 0
-      ? Math.min(...vehicleFillUps.map((f) => f.odometer))
+      ? vehicleFillUps.reduce((best, f) => {
+          const fOdo = convertDistance(f.odometer, f.unitSystem, unitSystem);
+          const bestOdo = convertDistance(best.odometer, best.unitSystem, unitSystem);
+          return fOdo > bestOdo ? f : best;
+        })
+      : null;
+  const lastOdo = lastFillUp
+    ? convertDistance(lastFillUp.odometer, lastFillUp.unitSystem, unitSystem)
+    : null;
+
+  // Average gap between consecutive fill-ups (for gap warning)
+  const sortedByOdo = [...vehicleFillUps].sort(
+    (a, b) =>
+      convertDistance(a.odometer, a.unitSystem, unitSystem) -
+      convertDistance(b.odometer, b.unitSystem, unitSystem)
+  );
+  const gaps = sortedByOdo.slice(1).map((f, i) => {
+    return (
+      convertDistance(f.odometer, f.unitSystem, unitSystem) -
+      convertDistance(sortedByOdo[i].odometer, sortedByOdo[i].unitSystem, unitSystem)
+    );
+  });
+  const avgGap =
+    gaps.length > 0 ? gaps.reduce((a, b) => a + b, 0) / gaps.length : null;
+
+  const odoNum = parseFloat(odometer);
+  const gapToLast =
+    lastOdo !== null && !isNaN(odoNum) && odoNum > lastOdo
+      ? odoNum - lastOdo
+      : null;
+  const showGapWarning =
+    gapToLast !== null &&
+    avgGap !== null &&
+    avgGap > 0 &&
+    gapToLast > avgGap * 1.6 &&
+    gapToLast > (unitSystem === "imperial" ? 150 : 240);
+
+  // Days since last fill-up
+  const daysSinceLast =
+    lastFillUp !== null
+      ? Math.floor(
+          (Date.now() - new Date(lastFillUp.date).getTime()) /
+            (1000 * 60 * 60 * 24)
+        )
       : null;
 
   function handleVolumeChange(v: string) {
@@ -156,6 +209,18 @@ export default function LogScreen() {
     }
     const finalCost = isNaN(cost) ? vol * ppu : cost;
 
+    // Compute expected efficiency to check for personal best
+    const expectedEff =
+      lastOdo !== null && odo > lastOdo
+        ? computeEfficiency(odo, lastOdo, vol, unitSystem)
+        : null;
+
+    const isPB =
+      expectedEff !== null &&
+      (stats.bestEfficiency === null ||
+        (higher && expectedEff > stats.bestEfficiency) ||
+        (!higher && expectedEff < stats.bestEfficiency));
+
     addFillUp({
       date: new Date().toISOString(),
       odometer: odo,
@@ -167,19 +232,21 @@ export default function LogScreen() {
     });
 
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    router.back();
+
+    if (isPB && expectedEff !== null) {
+      setPbValue(expectedEff);
+      setPrevBest(stats.bestEfficiency);
+      setShowPBModal(true);
+    } else {
+      router.back();
+    }
   }
 
   const bottomPad = Platform.OS === "web" ? 34 : insets.bottom;
 
   if (!activeVehicle) {
     return (
-      <View
-        style={[
-          styles.noVehicle,
-          { backgroundColor: colors.background },
-        ]}
-      >
+      <View style={[styles.noVehicle, { backgroundColor: colors.background }]}>
         <Feather name="truck" size={40} color={colors.mutedForeground} />
         <Text style={[styles.noVehicleTitle, { color: colors.foreground }]}>
           No vehicle selected
@@ -221,13 +288,22 @@ export default function LogScreen() {
           </Text>
         </View>
 
-        {lowestOdometer !== null && (
-          <View style={[styles.infoBanner, { backgroundColor: colors.muted }]}>
+        {/* Last fill-up context */}
+        {lastOdo !== null && (
+          <View
+            style={[
+              styles.infoBanner,
+              { backgroundColor: colors.muted, borderColor: colors.border },
+            ]}
+          >
             <Feather name="info" size={13} color={colors.mutedForeground} />
-            <Text
-              style={[styles.infoBannerText, { color: colors.mutedForeground }]}
-            >
-              Last reading: {lowestOdometer.toLocaleString()} {distLabel}
+            <Text style={[styles.infoBannerText, { color: colors.mutedForeground }]}>
+              Last reading: {lastOdo.toLocaleString()} {distLabel}
+              {daysSinceLast !== null && daysSinceLast > 0
+                ? ` · ${daysSinceLast}d ago`
+                : daysSinceLast === 0
+                ? " · today"
+                : ""}
             </Text>
           </View>
         )}
@@ -242,6 +318,22 @@ export default function LogScreen() {
           hint="Current reading on your dashboard"
           nextRef={volumeRef}
         />
+
+        {/* Odometer gap warning */}
+        {showGapWarning && (
+          <View
+            style={[
+              styles.warningBanner,
+              { backgroundColor: "#F59E0B18", borderColor: "#F59E0B55" },
+            ]}
+          >
+            <Text style={styles.warningIcon}>⚠️</Text>
+            <Text style={[styles.warningText, { color: "#B45309" }]}>
+              Large gap ({gapToLast!.toFixed(0)} {distLabel}) — did you miss a fill-up?
+              Your average is {avgGap!.toFixed(0)} {distLabel}.
+            </Text>
+          </View>
+        )}
 
         <InputField
           label={`Volume (${volLabel})`}
@@ -312,41 +404,59 @@ export default function LogScreen() {
                   style={[
                     styles.tripChip,
                     {
-                      backgroundColor: selectedTripId === null ? colors.primary : colors.card,
-                      borderColor: selectedTripId === null ? colors.primary : colors.border,
+                      backgroundColor:
+                        selectedTripId === null ? colors.primary : colors.card,
+                      borderColor:
+                        selectedTripId === null ? colors.primary : colors.border,
                     },
                   ]}
                 >
                   <Text
                     style={[
                       styles.tripChipText,
-                      { color: selectedTripId === null ? colors.primaryForeground : colors.foreground },
+                      {
+                        color:
+                          selectedTripId === null
+                            ? colors.primaryForeground
+                            : colors.foreground,
+                      },
                     ]}
                   >
                     No Trip
                   </Text>
                 </Pressable>
-                {vehicleActiveTrips.map((t) => (
+                {vehicleActiveTrips.map((t: Trip) => (
                   <Pressable
                     key={t.id}
                     onPress={() => setSelectedTripId(t.id)}
                     style={[
                       styles.tripChip,
                       {
-                        backgroundColor: selectedTripId === t.id ? colors.primary : colors.card,
-                        borderColor: selectedTripId === t.id ? colors.primary : colors.border,
+                        backgroundColor:
+                          selectedTripId === t.id ? colors.primary : colors.card,
+                        borderColor:
+                          selectedTripId === t.id ? colors.primary : colors.border,
                       },
                     ]}
                   >
                     <Feather
                       name="map"
                       size={12}
-                      color={selectedTripId === t.id ? colors.primaryForeground : colors.mutedForeground}
+                      color={
+                        selectedTripId === t.id
+                          ? colors.primaryForeground
+                          : colors.mutedForeground
+                      }
                     />
                     <Text
                       style={[
                         styles.tripChipText,
-                        { color: selectedTripId === t.id ? colors.primaryForeground : colors.foreground },
+                        {
+                          color:
+                            selectedTripId === t.id
+                              ? colors.primaryForeground
+                              : colors.foreground,
+                        },
                       ]}
                       numberOfLines={1}
                     >
@@ -370,13 +480,56 @@ export default function LogScreen() {
           ]}
         >
           <Feather name="check" size={18} color={colors.primaryForeground} />
-          <Text
-            style={[styles.saveBtnText, { color: colors.primaryForeground }]}
-          >
+          <Text style={[styles.saveBtnText, { color: colors.primaryForeground }]}>
             Save Fill-Up
           </Text>
         </Pressable>
       </KeyboardAwareScrollViewCompat>
+
+      {/* Personal Best Modal */}
+      <Modal
+        visible={showPBModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          setShowPBModal(false);
+          router.back();
+        }}
+      >
+        <View style={styles.modalOverlay}>
+          <View
+            style={[
+              styles.modalCard,
+              { backgroundColor: colors.card, borderColor: colors.border },
+            ]}
+          >
+            <Text style={styles.pbTrophy}>🏆</Text>
+            <Text style={[styles.pbTitle, { color: colors.foreground }]}>
+              New Personal Best!
+            </Text>
+            <Text style={[styles.pbValue, { color: colors.primary }]}>
+              {pbValue?.toFixed(1)} {effLabel}
+            </Text>
+            {prevBest !== null && (
+              <Text style={[styles.pbPrev, { color: colors.mutedForeground }]}>
+                Previous best: {prevBest.toFixed(1)} {effLabel}
+              </Text>
+            )}
+            <Pressable
+              onPress={() => {
+                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                setShowPBModal(false);
+                router.back();
+              }}
+              style={[styles.pbBtn, { backgroundColor: colors.primary }]}
+            >
+              <Text style={[styles.pbBtnText, { color: colors.primaryForeground }]}>
+                Continue
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -429,11 +582,31 @@ const styles = StyleSheet.create({
     gap: 8,
     padding: 10,
     borderRadius: 10,
+    borderWidth: 1,
   },
   infoBannerText: {
     fontSize: 13,
     fontFamily: "Inter_400Regular",
     flex: 1,
+  },
+  warningBanner: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
+    padding: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    marginTop: -8,
+  },
+  warningIcon: {
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  warningText: {
+    flex: 1,
+    fontSize: 13,
+    fontFamily: "Inter_400Regular",
+    lineHeight: 18,
   },
   fieldWrapper: { gap: 6 },
   fieldLabel: {
@@ -485,6 +658,51 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   saveBtnText: {
+    fontSize: 16,
+    fontFamily: "Inter_600SemiBold",
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.55)",
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 32,
+  },
+  modalCard: {
+    width: "100%",
+    borderRadius: 24,
+    borderWidth: 1,
+    padding: 32,
+    alignItems: "center",
+    gap: 10,
+  },
+  pbTrophy: {
+    fontSize: 56,
+    marginBottom: 4,
+  },
+  pbTitle: {
+    fontSize: 22,
+    fontFamily: "Inter_700Bold",
+    textAlign: "center",
+  },
+  pbValue: {
+    fontSize: 40,
+    fontFamily: "Inter_700Bold",
+    marginVertical: 4,
+  },
+  pbPrev: {
+    fontSize: 14,
+    fontFamily: "Inter_400Regular",
+  },
+  pbBtn: {
+    marginTop: 16,
+    paddingHorizontal: 40,
+    paddingVertical: 14,
+    borderRadius: 14,
+    width: "100%",
+    alignItems: "center",
+  },
+  pbBtnText: {
     fontSize: 16,
     fontFamily: "Inter_600SemiBold",
   },

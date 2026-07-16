@@ -6,18 +6,28 @@ import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
 import { FillUp } from "@/context/FuelContext";
 import { useColors } from "@/hooks/useColors";
 import {
+  UnitSystem,
   distanceLabel,
   efficiencyLabel,
   priceLabel,
+  toMpg,
   volumeLabel,
 } from "@/utils/units";
 import { fillUpCo2Kg, formatCo2 } from "@/utils/co2";
 
+const L_PER_GAL = 3.78541;
+
 interface Props {
   fillUp: FillUp;
   onDelete: (id: string) => void;
-  /** kg CO₂ per litre for the vehicle that made this fill-up */
+  /** kg CO₂ per litre for the vehicle's fuel type */
   emissionFactor?: number;
+  /** Vehicle's average efficiency in MPG — used to colour the badge */
+  avgEfficiencyMpg?: number;
+  /** Vehicle's average price per unit in the display unit system */
+  avgPricePerUnit?: number;
+  /** Current display unit system — for price normalisation */
+  displayUnitSystem?: UnitSystem;
 }
 
 function formatDate(iso: string) {
@@ -28,7 +38,14 @@ function formatDate(iso: string) {
   });
 }
 
-export default function FillUpCard({ fillUp, onDelete, emissionFactor }: Props) {
+export default function FillUpCard({
+  fillUp,
+  onDelete,
+  emissionFactor,
+  avgEfficiencyMpg,
+  avgPricePerUnit,
+  displayUnitSystem,
+}: Props) {
   const colors = useColors();
   const u = fillUp.unitSystem;
 
@@ -36,13 +53,54 @@ export default function FillUpCard({ fillUp, onDelete, emissionFactor }: Props) 
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     Alert.alert("Delete Fill-Up", "Remove this fill-up entry?", [
       { text: "Cancel", style: "cancel" },
-      {
-        text: "Delete",
-        style: "destructive",
-        onPress: () => onDelete(fillUp.id),
-      },
+      { text: "Delete", style: "destructive", onPress: () => onDelete(fillUp.id) },
     ]);
   }
+
+  // Efficiency delta vs vehicle average
+  const fillUpMpg =
+    fillUp.efficiency !== null ? toMpg(fillUp.efficiency, u) : null;
+  const effDelta =
+    fillUpMpg !== null && avgEfficiencyMpg && avgEfficiencyMpg > 0
+      ? (fillUpMpg - avgEfficiencyMpg) / avgEfficiencyMpg
+      : null;
+
+  let effBadgeBg = colors.accent;
+  let effBadgeText = colors.accentForeground;
+  let effPrefix = "";
+  if (effDelta !== null) {
+    if (effDelta > 0.05) {
+      effBadgeBg = "#16A34A22";
+      effBadgeText = "#16A34A";
+      effPrefix = "▲ ";
+    } else if (effDelta < -0.05) {
+      effBadgeBg = "#DC262622";
+      effBadgeText = "#DC2626";
+      effPrefix = "▼ ";
+    }
+  }
+
+  // Price delta vs vehicle average
+  const priceNormalized =
+    displayUnitSystem === undefined || fillUp.unitSystem === displayUnitSystem
+      ? fillUp.pricePerUnit
+      : fillUp.unitSystem === "imperial"
+      ? fillUp.pricePerUnit / L_PER_GAL
+      : fillUp.pricePerUnit * L_PER_GAL;
+
+  const priceDelta =
+    avgPricePerUnit && avgPricePerUnit > 0
+      ? (priceNormalized - avgPricePerUnit) / avgPricePerUnit
+      : null;
+
+  const priceIndicator =
+    priceDelta !== null
+      ? priceDelta > 0.05
+        ? { arrow: "▲", color: "#DC2626" }
+        : priceDelta < -0.05
+        ? { arrow: "▼", color: "#16A34A" }
+        : null
+      : null;
 
   return (
     <Pressable
@@ -64,8 +122,9 @@ export default function FillUpCard({ fillUp, onDelete, emissionFactor }: Props) 
           </Text>
         </View>
         {fillUp.efficiency !== null && (
-          <View style={[styles.badge, { backgroundColor: colors.accent }]}>
-            <Text style={[styles.badgeText, { color: colors.accentForeground }]}>
+          <View style={[styles.badge, { backgroundColor: effBadgeBg }]}>
+            <Text style={[styles.badgeText, { color: effBadgeText }]}>
+              {effPrefix}
               {fillUp.efficiency.toFixed(1)} {efficiencyLabel(u)}
             </Text>
           </View>
@@ -92,9 +151,16 @@ export default function FillUpCard({ fillUp, onDelete, emissionFactor }: Props) 
         </View>
         <View style={[styles.divider, { backgroundColor: colors.border }]} />
         <View style={styles.stat}>
-          <Text style={[styles.statValue, { color: colors.foreground }]}>
-            ${fillUp.pricePerUnit.toFixed(2)}
-          </Text>
+          <View style={styles.priceRow}>
+            <Text style={[styles.statValue, { color: colors.foreground }]}>
+              ${fillUp.pricePerUnit.toFixed(2)}
+            </Text>
+            {priceIndicator && (
+              <Text style={[styles.priceArrow, { color: priceIndicator.color }]}>
+                {priceIndicator.arrow}
+              </Text>
+            )}
+          </View>
           <Text style={[styles.statLabel, { color: colors.mutedForeground }]}>
             {priceLabel(u)}
           </Text>
@@ -167,6 +233,15 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: "center",
     gap: 2,
+  },
+  priceRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 2,
+  },
+  priceArrow: {
+    fontSize: 10,
+    fontFamily: "Inter_700Bold",
   },
   statValue: {
     fontSize: 15,

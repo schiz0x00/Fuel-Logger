@@ -10,53 +10,11 @@ import {
   distanceLabel,
   efficiencyLabel,
   isHigherBetter,
-  toMpg,
-  fromMpg,
   volumeLabel,
 } from "@/utils/units";
+import EfficiencyChart from "@/components/EfficiencyChart";
 import PriceChart from "@/components/PriceChart";
 
-function MpgBar({
-  efficiency,
-  referenceEfficiency,
-  date,
-  unitSystem,
-}: {
-  efficiency: number;
-  referenceEfficiency: number;
-  date: string;
-  unitSystem: ReturnType<typeof useSettings>["unitSystem"];
-}) {
-  const colors = useColors();
-  const higher = isHigherBetter(unitSystem);
-  const pct =
-    referenceEfficiency > 0 ? efficiency / referenceEfficiency : 0;
-
-  return (
-    <View style={styles.barRow}>
-      <Text style={[styles.barDate, { color: colors.mutedForeground }]}>
-        {new Date(date).toLocaleDateString(undefined, {
-          month: "short",
-          day: "numeric",
-        })}
-      </Text>
-      <View style={[styles.barTrack, { backgroundColor: colors.muted }]}>
-        <View
-          style={[
-            styles.barFill,
-            {
-              width: `${Math.min(Math.round((higher ? pct : 1 - pct + 0.05) * 100), 100)}%` as `${number}%`,
-              backgroundColor: colors.primary,
-            },
-          ]}
-        />
-      </View>
-      <Text style={[styles.barValue, { color: colors.foreground }]}>
-        {efficiency.toFixed(1)}
-      </Text>
-    </View>
-  );
-}
 
 function StatItem({
   label,
@@ -98,26 +56,6 @@ export default function StatsScreen() {
   const distLabel = distanceLabel(unitSystem);
   const volLabel = volumeLabel(unitSystem);
   const higher = isHigherBetter(unitSystem);
-
-  const trendEntries = [...vehicleFillUps]
-    .filter((f) => f.efficiency !== null)
-    .sort((a, b) => a.odometer - b.odometer)
-    .slice(-12)
-    .map((f) => ({
-      ...f,
-      displayEfficiency: fromMpg(toMpg(f.efficiency!, f.unitSystem), unitSystem),
-    }));
-
-  const maxEff =
-    trendEntries.length > 0
-      ? Math.max(...trendEntries.map((f) => f.displayEfficiency))
-      : 0;
-  const minEff =
-    trendEntries.length > 0
-      ? Math.min(...trendEntries.map((f) => f.displayEfficiency))
-      : 0;
-
-  const referenceForBar = higher ? maxEff : minEff > 0 ? minEff : 1;
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -217,37 +155,8 @@ export default function StatsScreen() {
           </View>
         </View>
 
-        {/* Efficiency trend */}
-        {trendEntries.length >= 2 && (
-          <View
-            style={[
-              styles.trendCard,
-              { backgroundColor: colors.card, borderColor: colors.border },
-            ]}
-          >
-            <View style={styles.trendHeader}>
-              <Text style={[styles.trendTitle, { color: colors.foreground }]}>
-                {effLabel} Trend
-              </Text>
-              <Text
-                style={[styles.trendUnit, { color: colors.mutedForeground }]}
-              >
-                {higher ? "Higher is better" : "Lower is better"}
-              </Text>
-            </View>
-            <View style={styles.bars}>
-              {trendEntries.map((f) => (
-                <MpgBar
-                  key={f.id}
-                  efficiency={f.displayEfficiency}
-                  referenceEfficiency={referenceForBar}
-                  date={f.date}
-                  unitSystem={unitSystem}
-                />
-              ))}
-            </View>
-          </View>
-        )}
+        {/* Efficiency trend chart */}
+        <EfficiencyChart fillUps={vehicleFillUps} unitSystem={unitSystem} />
 
         {/* Price chart */}
         {vehicleFillUps.length >= 2 && (

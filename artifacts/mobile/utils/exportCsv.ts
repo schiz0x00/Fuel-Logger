@@ -7,6 +7,7 @@ import {
   priceLabel,
   volumeLabel,
 } from "@/utils/units";
+import { fillUpCo2Kg } from "@/utils/co2";
 
 function escapeCell(val: string | number | null | undefined): string {
   if (val === null || val === undefined) return "";
@@ -37,6 +38,7 @@ export function buildCsv(fillUps: FillUp[]): string {
     "Total Cost ($)",
     "Efficiency",
     "Efficiency Unit",
+    "CO2 (kg)",
     "Notes",
     "Vehicle ID"
   );
@@ -53,6 +55,7 @@ export function buildCsv(fillUps: FillUp[]): string {
       f.totalCost.toFixed(2),
       f.efficiency !== null ? f.efficiency.toFixed(2) : "",
       f.efficiency !== null ? efficiencyLabel(f.unitSystem) : "",
+      fillUpCo2Kg(f).toFixed(2),
       f.notes,
       f.vehicleId
     )

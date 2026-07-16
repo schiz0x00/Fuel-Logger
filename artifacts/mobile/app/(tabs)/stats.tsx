@@ -14,6 +14,7 @@ import {
 } from "@/utils/units";
 import EfficiencyChart from "@/components/EfficiencyChart";
 import PriceChart from "@/components/PriceChart";
+import { totalCo2Kg, formatCo2, co2ToTrees, co2ToEquivKm } from "@/utils/co2";
 
 
 function StatItem({
@@ -155,6 +156,62 @@ export default function StatsScreen() {
           </View>
         </View>
 
+        {/* CO₂ emissions summary */}
+        {vehicleFillUps.length > 0 && (() => {
+          const totalKg = totalCo2Kg(vehicleFillUps);
+          const avgKg = totalKg / vehicleFillUps.length;
+          const trees = co2ToTrees(totalKg);
+          const equivKm = co2ToEquivKm(totalKg);
+          return (
+            <View
+              style={[
+                styles.co2Card,
+                { backgroundColor: colors.card, borderColor: colors.border },
+              ]}
+            >
+              <View style={styles.co2Header}>
+                <View style={styles.co2TitleRow}>
+                  <View style={[styles.co2Icon, { backgroundColor: "#16A34A22" }]}>
+                    <Text style={styles.co2Leaf}>🌿</Text>
+                  </View>
+                  <Text style={[styles.co2Title, { color: colors.foreground }]}>
+                    CO₂ Emissions
+                  </Text>
+                </View>
+                <Text style={[styles.co2Hint, { color: colors.mutedForeground }]}>
+                  gasoline estimate
+                </Text>
+              </View>
+
+              <View style={styles.co2Row}>
+                <View style={styles.co2Stat}>
+                  <Text style={[styles.co2BigVal, { color: "#16A34A" }]}>
+                    {formatCo2(totalKg)}
+                  </Text>
+                  <Text style={[styles.co2StatLbl, { color: colors.mutedForeground }]}>
+                    total emitted
+                  </Text>
+                </View>
+                <View style={[styles.co2Divider, { backgroundColor: colors.border }]} />
+                <View style={styles.co2Stat}>
+                  <Text style={[styles.co2BigVal, { color: colors.foreground }]}>
+                    {formatCo2(avgKg)}
+                  </Text>
+                  <Text style={[styles.co2StatLbl, { color: colors.mutedForeground }]}>
+                    per fill-up
+                  </Text>
+                </View>
+              </View>
+
+              <View style={[styles.co2Footer, { borderTopColor: colors.border }]}>
+                <Text style={[styles.co2FooterText, { color: colors.mutedForeground }]}>
+                  ≈ {trees.toLocaleString()} trees/yr to offset · {equivKm.toLocaleString()} km in avg car
+                </Text>
+              </View>
+            </View>
+          );
+        })()}
+
         {/* Efficiency trend chart */}
         <EfficiencyChart fillUps={vehicleFillUps} unitSystem={unitSystem} />
 
@@ -231,51 +288,75 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontFamily: "Inter_500Medium",
   },
-  trendCard: {
+  co2Card: {
     borderRadius: 16,
     borderWidth: 1,
-    padding: 16,
-    gap: 12,
+    overflow: "hidden",
   },
-  trendHeader: {
+  co2Header: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    paddingBottom: 12,
   },
-  trendTitle: {
-    fontSize: 15,
-    fontFamily: "Inter_600SemiBold",
-  },
-  trendUnit: {
-    fontSize: 12,
-    fontFamily: "Inter_400Regular",
-  },
-  bars: { gap: 8 },
-  barRow: {
+  co2TitleRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
   },
-  barDate: {
-    width: 48,
+  co2Icon: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  co2Leaf: {
+    fontSize: 15,
+  },
+  co2Title: {
+    fontSize: 15,
+    fontFamily: "Inter_600SemiBold",
+  },
+  co2Hint: {
     fontSize: 11,
     fontFamily: "Inter_400Regular",
   },
-  barTrack: {
+  co2Row: {
+    flexDirection: "row",
+    paddingHorizontal: 16,
+    paddingBottom: 14,
+    gap: 0,
+  },
+  co2Stat: {
     flex: 1,
-    height: 8,
-    borderRadius: 4,
-    overflow: "hidden",
+    alignItems: "center",
+    gap: 4,
   },
-  barFill: {
-    height: "100%",
-    borderRadius: 4,
+  co2Divider: {
+    width: 1,
+    marginVertical: 4,
   },
-  barValue: {
-    width: 36,
+  co2BigVal: {
+    fontSize: 22,
+    fontFamily: "Inter_700Bold",
+  },
+  co2StatLbl: {
     fontSize: 12,
-    fontFamily: "Inter_600SemiBold",
-    textAlign: "right",
+    fontFamily: "Inter_500Medium",
+  },
+  co2Footer: {
+    borderTopWidth: 1,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    alignItems: "center",
+  },
+  co2FooterText: {
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
+    textAlign: "center",
   },
   empty: {
     marginTop: 40,

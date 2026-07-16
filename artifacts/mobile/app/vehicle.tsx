@@ -1,6 +1,6 @@
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useRef, useState } from "react";
 import {
   Platform,
@@ -15,11 +15,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { KeyboardAwareScrollViewCompat } from "@/components/KeyboardAwareScrollViewCompat";
 import { useSettings } from "@/context/SettingsContext";
 import { useColors } from "@/hooks/useColors";
-import {
-  FuelType,
-  FUEL_TYPE_OPTIONS,
-  DEFAULT_FUEL_TYPE,
-} from "@/utils/co2";
+import { FuelType, FUEL_TYPE_OPTIONS, DEFAULT_FUEL_TYPE } from "@/utils/co2";
 
 function InputField({
   label,
@@ -69,13 +65,19 @@ export default function VehicleScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { addVehicle } = useSettings();
+  const { addVehicle, updateVehicle, vehicles } = useSettings();
+  const { id } = useLocalSearchParams<{ id?: string }>();
 
-  const [name, setName] = useState("");
-  const [make, setMake] = useState("");
-  const [model, setModel] = useState("");
-  const [year, setYear] = useState("");
-  const [fuelType, setFuelType] = useState<FuelType>(DEFAULT_FUEL_TYPE);
+  const existingVehicle = id ? vehicles.find((v) => v.id === id) ?? null : null;
+  const isEditing = existingVehicle !== null;
+
+  const [name, setName] = useState(existingVehicle?.name ?? "");
+  const [make, setMake] = useState(existingVehicle?.make ?? "");
+  const [model, setModel] = useState(existingVehicle?.model ?? "");
+  const [year, setYear] = useState(existingVehicle?.year ?? "");
+  const [fuelType, setFuelType] = useState<FuelType>(
+    existingVehicle?.fuelType ?? DEFAULT_FUEL_TYPE
+  );
 
   const makeRef = useRef<TextInput>(null);
   const modelRef = useRef<TextInput>(null);
@@ -85,19 +87,25 @@ export default function VehicleScreen() {
 
   function handleSave() {
     const trimmedName = name.trim();
-    const trimmedMake = make.trim();
-    const trimmedModel = model.trim();
-    const trimmedYear = year.trim();
-
     if (!trimmedName) return;
 
-    addVehicle({
-      name: trimmedName || `${trimmedYear} ${trimmedMake} ${trimmedModel}`.trim(),
-      make: trimmedMake,
-      model: trimmedModel,
-      year: trimmedYear,
-      fuelType,
-    });
+    if (isEditing && existingVehicle) {
+      updateVehicle(existingVehicle.id, {
+        name: trimmedName,
+        make: make.trim(),
+        model: model.trim(),
+        year: year.trim(),
+        fuelType,
+      });
+    } else {
+      addVehicle({
+        name: trimmedName,
+        make: make.trim(),
+        model: model.trim(),
+        year: year.trim(),
+        fuelType,
+      });
+    }
 
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     router.back();
@@ -120,15 +128,23 @@ export default function VehicleScreen() {
           <Feather name="truck" size={28} color={colors.primaryForeground} />
         </View>
 
+        {isEditing && (
+          <View style={[styles.editBanner, { backgroundColor: colors.muted, borderColor: colors.border }]}>
+            <Feather name="edit-2" size={14} color={colors.mutedForeground} />
+            <Text style={[styles.editBannerText, { color: colors.mutedForeground }]}>
+              Editing "{existingVehicle!.name}"
+            </Text>
+          </View>
+        )}
+
         <InputField
           label="Vehicle Name *"
           value={name}
           onChange={setName}
           placeholder='e.g. "Daily Driver" or "Family SUV"'
-          autoFocus
+          autoFocus={!isEditing}
           nextRef={makeRef}
         />
-
         <InputField
           label="Make"
           value={make}
@@ -136,7 +152,6 @@ export default function VehicleScreen() {
           placeholder="e.g. Toyota"
           nextRef={modelRef}
         />
-
         <InputField
           label="Model"
           value={model}
@@ -144,7 +159,6 @@ export default function VehicleScreen() {
           placeholder="e.g. Camry"
           nextRef={yearRef}
         />
-
         <InputField
           label="Year"
           value={year}
@@ -185,11 +199,7 @@ export default function VehicleScreen() {
                     <Text
                       style={[
                         styles.fuelChipLabel,
-                        {
-                          color: selected
-                            ? colors.primaryForeground
-                            : colors.foreground,
-                        },
+                        { color: selected ? colors.primaryForeground : colors.foreground },
                       ]}
                     >
                       {opt.label}
@@ -198,9 +208,7 @@ export default function VehicleScreen() {
                       style={[
                         styles.fuelChipSub,
                         {
-                          color: selected
-                            ? colors.primaryForeground
-                            : colors.mutedForeground,
+                          color: selected ? colors.primaryForeground : colors.mutedForeground,
                           opacity: selected ? 0.8 : 1,
                         },
                       ]}
@@ -209,11 +217,7 @@ export default function VehicleScreen() {
                     </Text>
                   </View>
                   {selected && (
-                    <Feather
-                      name="check"
-                      size={14}
-                      color={colors.primaryForeground}
-                    />
+                    <Feather name="check" size={14} color={colors.primaryForeground} />
                   )}
                 </Pressable>
               );
@@ -233,21 +237,17 @@ export default function VehicleScreen() {
           ]}
         >
           <Feather
-            name="check"
+            name={isEditing ? "save" : "check"}
             size={18}
             color={canSave ? colors.primaryForeground : colors.mutedForeground}
           />
           <Text
             style={[
               styles.saveBtnText,
-              {
-                color: canSave
-                  ? colors.primaryForeground
-                  : colors.mutedForeground,
-              },
+              { color: canSave ? colors.primaryForeground : colors.mutedForeground },
             ]}
           >
-            Add Vehicle
+            {isEditing ? "Save Changes" : "Add Vehicle"}
           </Text>
         </Pressable>
       </KeyboardAwareScrollViewCompat>
@@ -267,16 +267,23 @@ const styles = StyleSheet.create({
     alignSelf: "center",
     marginBottom: 8,
   },
-  field: { gap: 6 },
-  label: {
-    fontSize: 14,
-    fontFamily: "Inter_600SemiBold",
+  editBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
   },
-  fuelNote: {
-    fontSize: 12,
+  editBannerText: {
+    fontSize: 13,
     fontFamily: "Inter_400Regular",
-    marginTop: -2,
+    fontStyle: "italic",
   },
+  field: { gap: 6 },
+  label: { fontSize: 14, fontFamily: "Inter_600SemiBold" },
+  fuelNote: { fontSize: 12, fontFamily: "Inter_400Regular", marginTop: -2 },
   input: {
     borderWidth: 1,
     borderRadius: 12,
@@ -284,10 +291,7 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontFamily: "Inter_400Regular",
   },
-  fuelGrid: {
-    gap: 8,
-    marginTop: 2,
-  },
+  fuelGrid: { gap: 8, marginTop: 2 },
   fuelChip: {
     flexDirection: "row",
     alignItems: "center",
@@ -297,21 +301,10 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     paddingHorizontal: 14,
   },
-  fuelEmoji: {
-    fontSize: 20,
-  },
-  fuelChipText: {
-    flex: 1,
-    gap: 1,
-  },
-  fuelChipLabel: {
-    fontSize: 14,
-    fontFamily: "Inter_600SemiBold",
-  },
-  fuelChipSub: {
-    fontSize: 11,
-    fontFamily: "Inter_400Regular",
-  },
+  fuelEmoji: { fontSize: 20 },
+  fuelChipText: { flex: 1, gap: 1 },
+  fuelChipLabel: { fontSize: 14, fontFamily: "Inter_600SemiBold" },
+  fuelChipSub: { fontSize: 11, fontFamily: "Inter_400Regular" },
   saveBtn: {
     flexDirection: "row",
     alignItems: "center",
@@ -321,8 +314,5 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     marginTop: 8,
   },
-  saveBtnText: {
-    fontSize: 16,
-    fontFamily: "Inter_600SemiBold",
-  },
+  saveBtnText: { fontSize: 16, fontFamily: "Inter_600SemiBold" },
 });

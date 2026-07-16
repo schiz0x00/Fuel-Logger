@@ -12,6 +12,7 @@ import {
   isHigherBetter,
   volumeLabel,
 } from "@/utils/units";
+import Co2Chart from "@/components/Co2Chart";
 import EfficiencyChart from "@/components/EfficiencyChart";
 import PriceChart from "@/components/PriceChart";
 import { totalCo2Kg, formatCo2, co2ToTrees, co2ToEquivKm, getEmissionFactor } from "@/utils/co2";
@@ -218,6 +219,9 @@ export default function StatsScreen() {
 
         {/* Efficiency trend chart */}
         <EfficiencyChart fillUps={vehicleFillUps} unitSystem={unitSystem} />
+
+        {/* CO₂ per fill-up chart */}
+        <Co2Chart fillUps={vehicleFillUps} emissionFactor={emFactor} />
 
         {/* Price chart */}
         {vehicleFillUps.length >= 2 && (

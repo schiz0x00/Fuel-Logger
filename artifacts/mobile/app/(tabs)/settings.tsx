@@ -18,7 +18,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useSettings, Vehicle } from "@/context/SettingsContext";
 import { useColors } from "@/hooks/useColors";
 import { UnitSystem } from "@/utils/units";
-import { getFuelTypeOption } from "@/utils/co2";
+import { FuelType, FUEL_TYPE_OPTIONS, getFuelTypeOption } from "@/utils/co2";
 
 function UnitOption({
   label,
@@ -83,13 +83,21 @@ function VehicleCard({
   vehicle,
   active,
   onSelect,
+  onEdit,
   onDelete,
+  onFuelChange,
+  fuelExpanded,
+  onToggleFuel,
   colors,
 }: {
   vehicle: Vehicle;
   active: boolean;
   onSelect: () => void;
+  onEdit: () => void;
   onDelete: () => void;
+  onFuelChange: (ft: FuelType) => void;
+  fuelExpanded: boolean;
+  onToggleFuel: () => void;
   colors: ReturnType<typeof useColors>;
 }) {
   function handleDelete() {
@@ -104,6 +112,8 @@ function VehicleCard({
     );
   }
 
+  const fuelOpt = getFuelTypeOption(vehicle.fuelType);
+
   return (
     <View
       style={[
@@ -115,70 +125,134 @@ function VehicleCard({
         },
       ]}
     >
-      <Pressable
-        onPress={onSelect}
-        style={({ pressed }) => [
-          styles.vehicleMain,
-          { opacity: pressed ? 0.8 : 1 },
-        ]}
-      >
-        <View
-          style={[
-            styles.vehicleIconWrap,
-            {
-              backgroundColor: active ? colors.primary : colors.muted,
-            },
+      {/* Main row */}
+      <View style={styles.vehicleRow}>
+        <Pressable
+          onPress={onSelect}
+          style={({ pressed }) => [
+            styles.vehicleMain,
+            { opacity: pressed ? 0.8 : 1 },
           ]}
         >
-          <Feather
-            name="truck"
-            size={18}
-            color={active ? colors.primaryForeground : colors.mutedForeground}
-          />
-        </View>
-        <View style={styles.vehicleInfo}>
-          <Text style={[styles.vehicleName, { color: colors.foreground }]}>
-            {vehicle.name}
-          </Text>
-          <View style={styles.vehicleSubRow}>
-            <Text style={[styles.vehicleSub, { color: colors.mutedForeground }]}>
-              {[vehicle.year, vehicle.make, vehicle.model].filter(Boolean).join(" ")}
+          <View
+            style={[
+              styles.vehicleIconWrap,
+              { backgroundColor: active ? colors.primary : colors.muted },
+            ]}
+          >
+            <Feather
+              name="truck"
+              size={18}
+              color={active ? colors.primaryForeground : colors.mutedForeground}
+            />
+          </View>
+          <View style={styles.vehicleInfo}>
+            <Text style={[styles.vehicleName, { color: colors.foreground }]}>
+              {vehicle.name}
             </Text>
-            {(() => {
-              const opt = getFuelTypeOption(vehicle.fuelType);
+            <View style={styles.vehicleSubRow}>
+              <Text style={[styles.vehicleSub, { color: colors.mutedForeground }]}>
+                {[vehicle.year, vehicle.make, vehicle.model].filter(Boolean).join(" ")}
+              </Text>
+              <Pressable
+                onPress={onToggleFuel}
+                hitSlop={6}
+                style={({ pressed }) => [
+                  styles.fuelBadge,
+                  {
+                    backgroundColor: fuelExpanded ? colors.primary : colors.muted,
+                    opacity: pressed ? 0.7 : 1,
+                  },
+                ]}
+              >
+                <Text style={styles.fuelBadgeEmoji}>{fuelOpt.emoji}</Text>
+                <Text
+                  style={[
+                    styles.fuelBadgeText,
+                    { color: fuelExpanded ? colors.primaryForeground : colors.mutedForeground },
+                  ]}
+                >
+                  {fuelOpt.label}
+                </Text>
+                <Feather
+                  name={fuelExpanded ? "chevron-up" : "chevron-down"}
+                  size={9}
+                  color={fuelExpanded ? colors.primaryForeground : colors.mutedForeground}
+                />
+              </Pressable>
+            </View>
+          </View>
+          {active && (
+            <View style={[styles.activeBadge, { backgroundColor: colors.primary }]}>
+              <Text style={[styles.activeBadgeText, { color: colors.primaryForeground }]}>
+                Active
+              </Text>
+            </View>
+          )}
+        </Pressable>
+
+        {/* Action buttons */}
+        <View style={styles.vehicleActions}>
+          <Pressable
+            onPress={onEdit}
+            style={({ pressed }) => [styles.actionBtn, { opacity: pressed ? 0.6 : 1 }]}
+            hitSlop={8}
+          >
+            <Feather name="edit-2" size={15} color={colors.primary} />
+          </Pressable>
+          <Pressable
+            onPress={handleDelete}
+            style={({ pressed }) => [styles.actionBtn, { opacity: pressed ? 0.6 : 1 }]}
+            hitSlop={8}
+          >
+            <Feather name="trash-2" size={15} color={colors.destructive} />
+          </Pressable>
+        </View>
+      </View>
+
+      {/* Inline fuel type picker */}
+      {fuelExpanded && (
+        <View style={[styles.fuelPicker, { borderTopColor: colors.border }]}>
+          <Text style={[styles.fuelPickerLabel, { color: colors.mutedForeground }]}>
+            Fuel type
+          </Text>
+          <View style={styles.fuelPickerRow}>
+            {FUEL_TYPE_OPTIONS.map((opt) => {
+              const sel = vehicle.fuelType === opt.value;
               return (
-                <View style={[styles.fuelBadge, { backgroundColor: colors.muted }]}>
-                  <Text style={styles.fuelBadgeEmoji}>{opt.emoji}</Text>
-                  <Text style={[styles.fuelBadgeText, { color: colors.mutedForeground }]}>
+                <Pressable
+                  key={opt.value}
+                  onPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                    onFuelChange(opt.value);
+                  }}
+                  style={({ pressed }) => [
+                    styles.fuelPickerChip,
+                    {
+                      backgroundColor: sel ? colors.primary : colors.muted,
+                      borderColor: sel ? colors.primary : colors.border,
+                      opacity: pressed ? 0.8 : 1,
+                    },
+                  ]}
+                >
+                  <Text style={styles.fuelPickerEmoji}>{opt.emoji}</Text>
+                  <Text
+                    style={[
+                      styles.fuelPickerChipText,
+                      { color: sel ? colors.primaryForeground : colors.foreground },
+                    ]}
+                  >
                     {opt.label}
                   </Text>
-                </View>
+                  {sel && (
+                    <Feather name="check" size={11} color={colors.primaryForeground} />
+                  )}
+                </Pressable>
               );
-            })()}
+            })}
           </View>
         </View>
-        {active && (
-          <View
-            style={[styles.activeBadge, { backgroundColor: colors.primary }]}
-          >
-            <Text
-              style={[styles.activeBadgeText, { color: colors.primaryForeground }]}
-            >
-              Active
-            </Text>
-          </View>
-        )}
-      </Pressable>
-      <Pressable
-        onPress={handleDelete}
-        style={({ pressed }) => [
-          styles.deleteBtn,
-          { opacity: pressed ? 0.6 : 1 },
-        ]}
-        hitSlop={8}
-      >
-        <Feather name="trash-2" size={16} color={colors.destructive} />
-      </Pressable>
+      )}
     </View>
   );
 }
@@ -229,6 +303,7 @@ export default function SettingsScreen() {
     activeVehicleId,
     setActiveVehicleId,
     deleteVehicle,
+    updateVehicle,
     remindersEnabled,
     reminderDaysBefore,
     setRemindersEnabled,
@@ -240,6 +315,7 @@ export default function SettingsScreen() {
   const [budgetInput, setBudgetInput] = useState(
     monthlyBudget !== null ? String(monthlyBudget) : ""
   );
+  const [expandedFuelId, setExpandedFuelId] = useState<string | null>(null);
 
   function handleBudgetBlur() {
     const val = parseFloat(budgetInput);
@@ -468,14 +544,10 @@ export default function SettingsScreen() {
               ]}
             >
               <Feather name="truck" size={32} color={colors.mutedForeground} />
-              <Text
-                style={[styles.emptyTitle, { color: colors.foreground }]}
-              >
+              <Text style={[styles.emptyTitle, { color: colors.foreground }]}>
                 No vehicles yet
               </Text>
-              <Text
-                style={[styles.emptyText, { color: colors.mutedForeground }]}
-              >
+              <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>
                 Add a vehicle to start tracking fuel
               </Text>
             </View>
@@ -485,11 +557,17 @@ export default function SettingsScreen() {
                 key={v.id}
                 vehicle={v}
                 active={v.id === activeVehicleId}
+                fuelExpanded={expandedFuelId === v.id}
                 onSelect={() => {
                   Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                   setActiveVehicleId(v.id);
                 }}
+                onEdit={() => router.push(`/vehicle?id=${v.id}`)}
                 onDelete={() => deleteVehicle(v.id)}
+                onFuelChange={(ft) => updateVehicle(v.id, { fuelType: ft })}
+                onToggleFuel={() =>
+                  setExpandedFuelId((prev) => (prev === v.id ? null : v.id))
+                }
                 colors={colors}
               />
             ))
@@ -646,6 +724,9 @@ const styles = StyleSheet.create({
   vehicleCard: {
     borderRadius: 14,
     overflow: "hidden",
+    flexDirection: "column",
+  },
+  vehicleRow: {
     flexDirection: "row",
     alignItems: "center",
   },
@@ -655,6 +736,47 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 12,
     padding: 14,
+  },
+  vehicleActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingRight: 8,
+    gap: 0,
+  },
+  actionBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 20,
+  },
+  fuelPicker: {
+    borderTopWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    gap: 10,
+  },
+  fuelPickerLabel: {
+    fontSize: 12,
+    fontFamily: "Inter_500Medium",
+  },
+  fuelPickerRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  fuelPickerChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  fuelPickerEmoji: {
+    fontSize: 14,
+  },
+  fuelPickerChipText: {
+    fontSize: 13,
+    fontFamily: "Inter_600SemiBold",
   },
   vehicleIconWrap: {
     width: 40,

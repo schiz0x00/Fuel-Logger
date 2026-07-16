@@ -15,6 +15,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import BudgetCard from "@/components/BudgetCard";
 import FillUpCard from "@/components/FillUpCard";
 import ForecastCard from "@/components/ForecastCard";
+import LifetimeSummaryCard from "@/components/LifetimeSummaryCard";
 import MaintenanceDueCard from "@/components/MaintenanceDueCard";
 import { useSettings } from "@/context/SettingsContext";
 import { useFuel } from "@/context/FuelContext";
@@ -205,6 +206,15 @@ export default function DashboardScreen() {
             </Text>
           </View>
         </View>
+
+        {/* Lifetime summary */}
+        {activeVehicle && vehicleFillUps.length >= 2 && (
+          <LifetimeSummaryCard
+            fillUps={vehicleFillUps}
+            stats={stats}
+            unitSystem={unitSystem}
+          />
+        )}
 
         {/* Budget */}
         {activeVehicle && monthlyBudget !== null && monthlyBudget > 0 && (

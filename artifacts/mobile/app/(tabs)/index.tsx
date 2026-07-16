@@ -24,6 +24,7 @@ import {
   distanceLabel,
   efficiencyLabel,
   priceLabel,
+  toMpg,
 } from "@/utils/units";
 import { computeForecast } from "@/utils/forecast";
 
@@ -32,6 +33,25 @@ export default function DashboardScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { vehicleFillUps, stats, deleteFillUp } = useFuel();
+
+  const avgEfficiencyMpg =
+    stats.averageEfficiency !== null
+      ? toMpg(stats.averageEfficiency, unitSystem)
+      : undefined;
+
+  const lastFillUpDate =
+    vehicleFillUps.length > 0
+      ? vehicleFillUps.reduce((latest, f) =>
+          new Date(f.date) > new Date(latest.date) ? f : latest
+        ).date
+      : null;
+  const daysSinceLastFillUp =
+    lastFillUpDate !== null
+      ? Math.floor(
+          (Date.now() - new Date(lastFillUpDate).getTime()) /
+            (1000 * 60 * 60 * 24)
+        )
+      : null;
   const {
     activeVehicle,
     vehicles,
@@ -157,6 +177,20 @@ export default function DashboardScreen() {
               {activeVehicle ? "Log your first fill-up" : "No vehicle selected"}
             </Text>
           )}
+          {daysSinceLastFillUp !== null && (
+            <Text
+              style={[
+                styles.heroSub,
+                { color: colors.primaryForeground, opacity: 0.5, marginTop: 2 },
+              ]}
+            >
+              {daysSinceLastFillUp === 0
+                ? "Last fill-up: today"
+                : daysSinceLastFillUp === 1
+                ? "Last fill-up: yesterday"
+                : `Last fill-up: ${daysSinceLastFillUp}d ago`}
+            </Text>
+          )}
         </View>
 
         {/* Quick stats */}
@@ -267,7 +301,14 @@ export default function DashboardScreen() {
             </View>
           ) : (
             recent.map((f) => (
-              <FillUpCard key={f.id} fillUp={f} onDelete={deleteFillUp} />
+              <FillUpCard
+                key={f.id}
+                fillUp={f}
+                onDelete={deleteFillUp}
+                avgEfficiencyMpg={avgEfficiencyMpg}
+                avgPricePerUnit={stats.avgPricePerUnit ?? undefined}
+                displayUnitSystem={unitSystem}
+              />
             ))
           )}
         </View>

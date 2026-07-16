@@ -35,16 +35,20 @@ const SORT_OPTIONS: { key: SortKey; label: string; icon: React.ComponentProps<ty
 export default function HistoryScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { vehicleFillUps, deleteFillUp } = useFuel();
-  const { activeVehicle } = useSettings();
+  const { vehicleFillUps, deleteFillUp, stats } = useFuel();
+  const { activeVehicle, unitSystem } = useSettings();
+
+  const avgEfficiencyMpg =
+    stats.averageEfficiency !== null
+      ? toMpg(stats.averageEfficiency, unitSystem)
+      : undefined;
   const emFactor = getEmissionFactor(activeVehicle?.fuelType);
   const [exporting, setExporting] = useState(false);
   const [query, setQuery] = useState("");
   const [sortKey, setSortKey] = useState<SortKey>("newest");
   const [showSortMenu, setShowSortMenu] = useState(false);
 
-  const unitSystem = activeVehicle ? "imperial" : "imperial"; // always read from fill-up
-  const higher = isHigherBetter("imperial"); // used for eff sort direction
+  const higher = isHigherBetter(unitSystem);
 
   const processed = useMemo(() => {
     let list = [...vehicleFillUps];
@@ -255,7 +259,14 @@ export default function HistoryScreen() {
         data={processed}
         keyExtractor={(item) => item.id}
         renderItem={({ item }) => (
-          <FillUpCard fillUp={item} onDelete={deleteFillUp} emissionFactor={emFactor} />
+          <FillUpCard
+            fillUp={item}
+            onDelete={deleteFillUp}
+            emissionFactor={emFactor}
+            avgEfficiencyMpg={avgEfficiencyMpg}
+            avgPricePerUnit={stats.avgPricePerUnit ?? undefined}
+            displayUnitSystem={unitSystem}
+          />
         )}
         contentContainerStyle={[
           styles.list,

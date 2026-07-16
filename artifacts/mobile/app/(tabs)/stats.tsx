@@ -25,6 +25,7 @@ import {
 } from "@/utils/units";
 import Co2Chart from "@/components/Co2Chart";
 import EfficiencyChart from "@/components/EfficiencyChart";
+import MonthlyCostChart from "@/components/MonthlyCostChart";
 import PriceChart from "@/components/PriceChart";
 import {
   totalCo2Kg,
@@ -400,6 +401,9 @@ export default function StatsScreen() {
         {filteredFillUps.length >= 2 && (
           <PriceChart fillUps={filteredFillUps} unitSystem={unitSystem} />
         )}
+
+        {/* Monthly cost chart — always uses all fill-ups (not filtered) for context */}
+        <MonthlyCostChart fillUps={vehicleFillUps} />
 
         {vehicleFillUps.length === 0 && (
           <View style={styles.empty}>

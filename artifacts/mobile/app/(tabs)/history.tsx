@@ -22,6 +22,14 @@ import { getEmissionFactor } from "@/utils/co2";
 import { fromMpg, isHigherBetter, toMpg } from "@/utils/units";
 
 type SortKey = "newest" | "oldest" | "best_eff" | "worst_eff" | "highest_cost" | "lowest_cost";
+type DateFilter = "all" | "week" | "month" | "year";
+
+const DATE_FILTERS: { key: DateFilter; label: string }[] = [
+  { key: "all",   label: "All time" },
+  { key: "week",  label: "This week" },
+  { key: "month", label: "This month" },
+  { key: "year",  label: "This year" },
+];
 
 const SORT_OPTIONS: { key: SortKey; label: string; icon: React.ComponentProps<typeof Feather>["name"] }[] = [
   { key: "newest",       label: "Newest first",    icon: "arrow-down" },
@@ -47,11 +55,24 @@ export default function HistoryScreen() {
   const [query, setQuery] = useState("");
   const [sortKey, setSortKey] = useState<SortKey>("newest");
   const [showSortMenu, setShowSortMenu] = useState(false);
+  const [dateFilter, setDateFilter] = useState<DateFilter>("all");
 
   const higher = isHigherBetter(unitSystem);
 
   const processed = useMemo(() => {
     let list = [...vehicleFillUps];
+
+    // Date range filter
+    if (dateFilter !== "all") {
+      const now = Date.now();
+      const cutoff =
+        dateFilter === "week"
+          ? now - 7 * 24 * 60 * 60 * 1000
+          : dateFilter === "month"
+          ? now - 30 * 24 * 60 * 60 * 1000
+          : now - 365 * 24 * 60 * 60 * 1000;
+      list = list.filter((f) => new Date(f.date).getTime() >= cutoff);
+    }
 
     // Filter by search query (notes + date)
     if (query.trim()) {
@@ -98,7 +119,7 @@ export default function HistoryScreen() {
     }
 
     return list;
-  }, [vehicleFillUps, query, sortKey]);
+  }, [vehicleFillUps, query, sortKey, dateFilter]);
 
   const topPad = Platform.OS === "web" ? 67 : insets.top;
 
@@ -120,6 +141,39 @@ export default function HistoryScreen() {
 
   const ListHeader = (
     <View style={styles.listHeader}>
+      {/* Date filter chips */}
+      <View style={styles.dateFilterRow}>
+        {DATE_FILTERS.map((f) => {
+          const active = dateFilter === f.key;
+          return (
+            <Pressable
+              key={f.key}
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                setDateFilter(f.key);
+              }}
+              style={({ pressed }) => [
+                styles.dateChip,
+                {
+                  backgroundColor: active ? colors.primary : colors.card,
+                  borderColor: active ? colors.primary : colors.border,
+                  opacity: pressed ? 0.75 : 1,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.dateChipText,
+                  { color: active ? colors.primaryForeground : colors.foreground },
+                ]}
+              >
+                {f.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
       {/* Search bar */}
       <View style={[styles.searchRow, { backgroundColor: colors.card, borderColor: colors.border }]}>
         <Feather name="search" size={14} color={colors.mutedForeground} />
@@ -360,6 +414,21 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 13,
     fontFamily: "Inter_500Medium",
+  },
+  dateFilterRow: {
+    flexDirection: "row",
+    gap: 6,
+    flexWrap: "wrap",
+  },
+  dateChip: {
+    borderRadius: 20,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  dateChipText: {
+    fontSize: 12,
+    fontFamily: "Inter_600SemiBold",
   },
   exportLabel: {
     fontSize: 13,

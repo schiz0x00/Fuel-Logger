@@ -1,7 +1,7 @@
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
-import React from "react";
+import React, { useMemo } from "react";
 import {
   Platform,
   Pressable,
@@ -33,11 +33,66 @@ export default function DashboardScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { vehicleFillUps, stats, deleteFillUp } = useFuel();
+  const {
+    activeVehicle,
+    vehicles,
+    unitSystem,
+    activeVehicleId,
+    maintenanceReminders,
+    markMaintenanceDone,
+    deleteMaintenanceReminder,
+    monthlyBudget,
+  } = useSettings();
 
   const avgEfficiencyMpg =
     stats.averageEfficiency !== null
       ? toMpg(stats.averageEfficiency, unitSystem)
       : undefined;
+
+  // Efficiency grade (A–F) — last fill-up vs personal average
+  const lastMpg =
+    stats.lastEfficiency !== null
+      ? toMpg(stats.lastEfficiency, unitSystem)
+      : null;
+  const gradeDelta =
+    lastMpg !== null && avgEfficiencyMpg && avgEfficiencyMpg > 0
+      ? lastMpg / avgEfficiencyMpg - 1
+      : null;
+  const grade =
+    gradeDelta === null
+      ? null
+      : gradeDelta > 0.1
+      ? "A"
+      : gradeDelta > 0.02
+      ? "B"
+      : gradeDelta > -0.05
+      ? "C"
+      : gradeDelta > -0.1
+      ? "D"
+      : "F";
+  const gradeColor =
+    grade === "A" ? "#16A34A"
+    : grade === "B" ? "#65A30D"
+    : grade === "C" ? "#D97706"
+    : grade === "D" ? "#EA580C"
+    : grade === "F" ? "#DC2626"
+    : null;
+
+  // Annual cost projection (needs ≥3 fill-ups spanning ≥1 month)
+  const projectedAnnual = useMemo(() => {
+    if (vehicleFillUps.length < 3) return null;
+    const sorted = [...vehicleFillUps].sort(
+      (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()
+    );
+    const first = new Date(sorted[0].date);
+    const last = new Date(sorted[sorted.length - 1].date);
+    const monthsSpanned =
+      (last.getFullYear() - first.getFullYear()) * 12 +
+      (last.getMonth() - first.getMonth()) +
+      1;
+    if (monthsSpanned < 1) return null;
+    return (stats.totalSpent / monthsSpanned) * 12;
+  }, [vehicleFillUps, stats.totalSpent]);
 
   const lastFillUpDate =
     vehicleFillUps.length > 0
@@ -52,16 +107,6 @@ export default function DashboardScreen() {
             (1000 * 60 * 60 * 24)
         )
       : null;
-  const {
-    activeVehicle,
-    vehicles,
-    unitSystem,
-    activeVehicleId,
-    maintenanceReminders,
-    markMaintenanceDone,
-    deleteMaintenanceReminder,
-    monthlyBudget,
-  } = useSettings();
 
   const recent = [...vehicleFillUps]
     .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
@@ -157,6 +202,13 @@ export default function DashboardScreen() {
           >
             {effLabel}
           </Text>
+          {grade !== null && gradeColor !== null && (
+            <View style={[styles.gradeBadge, { backgroundColor: gradeColor + "40" }]}>
+              <Text style={[styles.gradeText, { color: gradeColor }]}>
+                Grade {grade}
+              </Text>
+            </View>
+          )}
           {stats.averageEfficiency !== null && (
             <Text
               style={[
@@ -240,6 +292,26 @@ export default function DashboardScreen() {
             </Text>
           </View>
         </View>
+
+        {/* Annual projection */}
+        {projectedAnnual !== null && (
+          <View
+            style={[
+              styles.projectionCard,
+              { backgroundColor: colors.card, borderColor: colors.border },
+            ]}
+          >
+            <View style={styles.projectionLeft}>
+              <Feather name="calendar" size={15} color={colors.primary} />
+              <Text style={[styles.projectionLabel, { color: colors.mutedForeground }]}>
+                Projected annual spend
+              </Text>
+            </View>
+            <Text style={[styles.projectionValue, { color: colors.foreground }]}>
+              ${projectedAnnual.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+            </Text>
+          </View>
+        )}
 
         {/* Lifetime summary */}
         {activeVehicle && vehicleFillUps.length >= 2 && (
@@ -420,6 +492,39 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_400Regular",
     textAlign: "center",
     lineHeight: 20,
+  },
+  gradeBadge: {
+    borderRadius: 20,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    marginTop: 6,
+  },
+  gradeText: {
+    fontSize: 13,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: 0.5,
+  },
+  projectionCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 16,
+    paddingVertical: 13,
+  },
+  projectionLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  projectionLabel: {
+    fontSize: 13,
+    fontFamily: "Inter_500Medium",
+  },
+  projectionValue: {
+    fontSize: 16,
+    fontFamily: "Inter_700Bold",
   },
   fab: {
     position: "absolute",

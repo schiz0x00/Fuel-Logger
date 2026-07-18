@@ -405,6 +405,94 @@ export default function StatsScreen() {
         {/* Monthly cost chart — always uses all fill-ups (not filtered) for context */}
         <MonthlyCostChart fillUps={vehicleFillUps} />
 
+        {/* Fill-up frequency patterns */}
+        {vehicleFillUps.length >= 2 && (() => {
+          const sorted = [...vehicleFillUps].sort(
+            (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()
+          );
+          // Avg days between fill-ups
+          let totalGap = 0;
+          for (let i = 1; i < sorted.length; i++) {
+            totalGap +=
+              (new Date(sorted[i].date).getTime() -
+                new Date(sorted[i - 1].date).getTime()) /
+              (1000 * 60 * 60 * 24);
+          }
+          const avgDays = totalGap / (sorted.length - 1);
+
+          // Most active day of week
+          const dayCounts: Record<number, number> = {};
+          for (const f of vehicleFillUps) {
+            const d = new Date(f.date).getDay();
+            dayCounts[d] = (dayCounts[d] ?? 0) + 1;
+          }
+          const peakDay = Object.entries(dayCounts).sort(
+            ([, a], [, b]) => b - a
+          )[0];
+          const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+          const peakDayName = peakDay ? dayNames[Number(peakDay[0])] : "—";
+
+          // Fill-ups per month average
+          const firstDate = new Date(sorted[0].date);
+          const lastDate = new Date(sorted[sorted.length - 1].date);
+          const monthsSpanned =
+            (lastDate.getFullYear() - firstDate.getFullYear()) * 12 +
+            (lastDate.getMonth() - firstDate.getMonth()) +
+            1;
+          const fillUpsPerMonth =
+            monthsSpanned > 0
+              ? vehicleFillUps.length / monthsSpanned
+              : vehicleFillUps.length;
+
+          return (
+            <View
+              style={[
+                styles.patternCard,
+                { backgroundColor: colors.card, borderColor: colors.border },
+              ]}
+            >
+              <Text style={[styles.patternTitle, { color: colors.foreground }]}>
+                Fill-up Patterns
+              </Text>
+              <View style={styles.patternGrid}>
+                <View style={styles.patternItem}>
+                  <Feather name="clock" size={16} color={colors.primary} />
+                  <Text style={[styles.patternVal, { color: colors.foreground }]}>
+                    {avgDays.toFixed(1)}d
+                  </Text>
+                  <Text style={[styles.patternLbl, { color: colors.mutedForeground }]}>
+                    avg gap
+                  </Text>
+                </View>
+                <View
+                  style={[styles.patternDivider, { backgroundColor: colors.border }]}
+                />
+                <View style={styles.patternItem}>
+                  <Feather name="calendar" size={16} color={colors.primary} />
+                  <Text style={[styles.patternVal, { color: colors.foreground }]}>
+                    {peakDayName}
+                  </Text>
+                  <Text style={[styles.patternLbl, { color: colors.mutedForeground }]}>
+                    busiest day
+                  </Text>
+                </View>
+                <View
+                  style={[styles.patternDivider, { backgroundColor: colors.border }]}
+                />
+                <View style={styles.patternItem}>
+                  <Feather name="repeat" size={16} color={colors.primary} />
+                  <Text style={[styles.patternVal, { color: colors.foreground }]}>
+                    {fillUpsPerMonth.toFixed(1)}
+                  </Text>
+                  <Text style={[styles.patternLbl, { color: colors.mutedForeground }]}>
+                    /month
+                  </Text>
+                </View>
+              </View>
+            </View>
+          );
+        })()}
+
         {vehicleFillUps.length === 0 && (
           <View style={styles.empty}>
             <Feather
@@ -589,5 +677,37 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_400Regular",
     textAlign: "center",
     lineHeight: 20,
+  },
+  patternCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 16,
+    gap: 14,
+  },
+  patternTitle: {
+    fontSize: 15,
+    fontFamily: "Inter_600SemiBold",
+  },
+  patternGrid: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  patternItem: {
+    flex: 1,
+    alignItems: "center",
+    gap: 4,
+  },
+  patternDivider: {
+    width: 1,
+    height: 40,
+    marginHorizontal: 8,
+  },
+  patternVal: {
+    fontSize: 20,
+    fontFamily: "Inter_700Bold",
+  },
+  patternLbl: {
+    fontSize: 11,
+    fontFamily: "Inter_500Medium",
   },
 });

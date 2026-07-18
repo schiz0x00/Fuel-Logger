@@ -1,9 +1,12 @@
 import { Feather } from "@expo/vector-icons";
+import * as FileSystem from "expo-file-system";
 import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
+import * as Sharing from "expo-sharing";
 import React, { useState } from "react";
 import {
   Alert,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -15,7 +18,8 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { useSettings, Vehicle } from "@/context/SettingsContext";
+import { useFuel } from "@/context/FuelContext";
+import { useSettings, Vehicle, PersistedSettings } from "@/context/SettingsContext";
 import { useColors } from "@/hooks/useColors";
 import { UnitSystem } from "@/utils/units";
 import { FuelType, FUEL_TYPE_OPTIONS, getFuelTypeOption } from "@/utils/co2";
@@ -310,12 +314,79 @@ export default function SettingsScreen() {
     setReminderDaysBefore,
     monthlyBudget,
     setMonthlyBudget,
+    colorScheme,
+    setColorScheme,
+    restoreSettings,
+    maintenanceReminders,
+    trips,
   } = useSettings();
+  const { fillUps, restoreData } = useFuel();
 
   const [budgetInput, setBudgetInput] = useState(
     monthlyBudget !== null ? String(monthlyBudget) : ""
   );
   const [expandedFuelId, setExpandedFuelId] = useState<string | null>(null);
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [importText, setImportText] = useState("");
+
+  async function handleExport() {
+    try {
+      const backup = {
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        fillUps,
+        settings: {
+          unitSystem,
+          vehicles,
+          activeVehicleId,
+          remindersEnabled,
+          reminderDaysBefore,
+          maintenanceReminders,
+          trips,
+          monthlyBudget,
+          colorScheme,
+        } as PersistedSettings,
+      };
+      const json = JSON.stringify(backup, null, 2);
+      const uri = (FileSystem.documentDirectory ?? "") + "fuel-tracker-backup.json";
+      await FileSystem.writeAsStringAsync(uri, json, {
+        encoding: FileSystem.EncodingType.UTF8,
+      });
+      const canShare = await Sharing.isAvailableAsync();
+      if (canShare) {
+        await Sharing.shareAsync(uri, {
+          mimeType: "application/json",
+          dialogTitle: "Save Fuel Tracker Backup",
+        });
+      } else {
+        Alert.alert("Export Complete", `Backup saved to:\n${uri}`);
+      }
+    } catch (e: any) {
+      Alert.alert("Export Failed", e?.message ?? "Unknown error");
+    }
+  }
+
+  async function handleImport() {
+    try {
+      const data = JSON.parse(importText);
+      if (!data || data.version !== 1 || !Array.isArray(data.fillUps)) {
+        Alert.alert(
+          "Invalid Backup",
+          "The pasted text doesn't look like a valid Fuel Tracker backup."
+        );
+        return;
+      }
+      await restoreData(data.fillUps);
+      if (data.settings) {
+        await restoreSettings(data.settings as PersistedSettings);
+      }
+      setShowImportModal(false);
+      setImportText("");
+      Alert.alert("Import Successful", "Your data has been restored.");
+    } catch (e: any) {
+      Alert.alert("Import Failed", e?.message ?? "The backup could not be parsed.");
+    }
+  }
 
   function handleBudgetBlur() {
     const val = parseFloat(budgetInput);
@@ -355,6 +426,50 @@ export default function SettingsScreen() {
         ]}
         showsVerticalScrollIndicator={false}
       >
+        {/* Appearance section */}
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
+            Appearance
+          </Text>
+          <View style={[styles.schemeRow, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            {(["light", "system", "dark"] as const).map((s) => {
+              const label = s === "light" ? "Light" : s === "dark" ? "Dark" : "System";
+              const icon: any = s === "light" ? "sun" : s === "dark" ? "moon" : "smartphone";
+              const active = colorScheme === s;
+              return (
+                <Pressable
+                  key={s}
+                  onPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                    setColorScheme(s);
+                  }}
+                  style={({ pressed }) => [
+                    styles.schemeOption,
+                    {
+                      backgroundColor: active ? colors.primary : "transparent",
+                      opacity: pressed ? 0.8 : 1,
+                    },
+                  ]}
+                >
+                  <Feather
+                    name={icon}
+                    size={14}
+                    color={active ? colors.primaryForeground : colors.mutedForeground}
+                  />
+                  <Text
+                    style={[
+                      styles.schemeLabel,
+                      { color: active ? colors.primaryForeground : colors.foreground },
+                    ]}
+                  >
+                    {label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
         {/* Units section */}
         <View style={styles.section}>
           <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
@@ -508,6 +623,36 @@ export default function SettingsScreen() {
           </View>
         </View>
 
+        {/* Data section */}
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
+            Data Backup
+          </Text>
+          <Text style={[styles.sectionNote, { color: colors.mutedForeground }]}>
+            Export your fill-up history and settings as a JSON file, or restore from a previous backup.
+          </Text>
+          <Pressable
+            onPress={handleExport}
+            style={({ pressed }) => [
+              styles.dataBtn,
+              { backgroundColor: colors.card, borderColor: colors.border, opacity: pressed ? 0.8 : 1 },
+            ]}
+          >
+            <Feather name="upload" size={16} color={colors.primary} />
+            <Text style={[styles.dataBtnText, { color: colors.foreground }]}>Export Backup</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => setShowImportModal(true)}
+            style={({ pressed }) => [
+              styles.dataBtn,
+              { backgroundColor: colors.card, borderColor: colors.border, opacity: pressed ? 0.8 : 1 },
+            ]}
+          >
+            <Feather name="download" size={16} color={colors.primary} />
+            <Text style={[styles.dataBtnText, { color: colors.foreground }]}>Import Backup</Text>
+          </Pressable>
+        </View>
+
         {/* Vehicles section */}
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
@@ -574,6 +719,72 @@ export default function SettingsScreen() {
           )}
         </View>
       </ScrollView>
+
+      {/* Import Modal */}
+      <Modal
+        visible={showImportModal}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShowImportModal(false)}
+      >
+        <View style={styles.importOverlay}>
+          <View
+            style={[
+              styles.importCard,
+              { backgroundColor: colors.card, borderColor: colors.border },
+            ]}
+          >
+            <Text style={[styles.importTitle, { color: colors.foreground }]}>
+              Import Backup
+            </Text>
+            <Text style={[styles.importDesc, { color: colors.mutedForeground }]}>
+              Paste your JSON backup below. This will replace all current data.
+            </Text>
+            <TextInput
+              value={importText}
+              onChangeText={setImportText}
+              placeholder="Paste JSON here…"
+              placeholderTextColor={colors.mutedForeground}
+              multiline
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={[
+                styles.importInput,
+                {
+                  backgroundColor: colors.input,
+                  borderColor: colors.border,
+                  color: colors.foreground,
+                },
+              ]}
+              selectionColor={colors.primary}
+            />
+            <View style={styles.importBtns}>
+              <Pressable
+                onPress={() => { setShowImportModal(false); setImportText(""); }}
+                style={({ pressed }) => [
+                  styles.importCancelBtn,
+                  { borderColor: colors.border, opacity: pressed ? 0.8 : 1 },
+                ]}
+              >
+                <Text style={[styles.importCancelText, { color: colors.mutedForeground }]}>
+                  Cancel
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={handleImport}
+                style={({ pressed }) => [
+                  styles.importConfirmBtn,
+                  { backgroundColor: colors.primary, opacity: pressed ? 0.85 : 1 },
+                ]}
+              >
+                <Text style={[styles.importConfirmText, { color: colors.primaryForeground }]}>
+                  Import
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -843,5 +1054,93 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontFamily: "Inter_400Regular",
     textAlign: "center",
+  },
+  schemeRow: {
+    flexDirection: "row",
+    borderRadius: 14,
+    borderWidth: 1,
+    overflow: "hidden",
+    gap: 0,
+  },
+  schemeOption: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: 12,
+    paddingHorizontal: 8,
+  },
+  schemeLabel: {
+    fontSize: 13,
+    fontFamily: "Inter_600SemiBold",
+  },
+  dataBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 14,
+  },
+  dataBtnText: {
+    fontSize: 15,
+    fontFamily: "Inter_500Medium",
+  },
+  importOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.55)",
+    justifyContent: "flex-end",
+    padding: 16,
+    paddingBottom: 32,
+  },
+  importCard: {
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 24,
+    gap: 14,
+  },
+  importTitle: {
+    fontSize: 18,
+    fontFamily: "Inter_700Bold",
+  },
+  importDesc: {
+    fontSize: 13,
+    fontFamily: "Inter_400Regular",
+    lineHeight: 18,
+  },
+  importInput: {
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 12,
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
+    minHeight: 120,
+    textAlignVertical: "top",
+  },
+  importBtns: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  importCancelBtn: {
+    flex: 1,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: "center",
+  },
+  importCancelText: {
+    fontSize: 15,
+    fontFamily: "Inter_500Medium",
+  },
+  importConfirmBtn: {
+    flex: 1,
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: "center",
+  },
+  importConfirmText: {
+    fontSize: 15,
+    fontFamily: "Inter_600SemiBold",
   },
 });

@@ -313,6 +313,38 @@ export default function DashboardScreen() {
           </View>
         )}
 
+        {/* Range estimator */}
+        {activeVehicle?.tankSize && stats.averageEfficiency !== null && (() => {
+          const ts = activeVehicle.tankSize!;
+          const tsu = activeVehicle.tankSizeUnit ?? "imperial";
+          let range: number;
+          if (unitSystem === "imperial") {
+            const gallons = tsu === "imperial" ? ts : ts / 3.78541;
+            range = gallons * stats.averageEfficiency;
+          } else {
+            const liters = tsu === "metric" ? ts : ts * 3.78541;
+            range = (liters / stats.averageEfficiency) * 100;
+          }
+          return (
+            <View
+              style={[
+                styles.projectionCard,
+                { backgroundColor: colors.card, borderColor: colors.border },
+              ]}
+            >
+              <View style={styles.projectionLeft}>
+                <Feather name="battery-charging" size={15} color={colors.primary} />
+                <Text style={[styles.projectionLabel, { color: colors.mutedForeground }]}>
+                  Est. full-tank range
+                </Text>
+              </View>
+              <Text style={[styles.projectionValue, { color: colors.foreground }]}>
+                {range.toLocaleString(undefined, { maximumFractionDigits: 0 })} {distLabel}
+              </Text>
+            </View>
+          );
+        })()}
+
         {/* Lifetime summary */}
         {activeVehicle && vehicleFillUps.length >= 2 && (
           <LifetimeSummaryCard

@@ -117,18 +117,41 @@ export default function FillUpCard({
       <View style={styles.header}>
         <View style={styles.dateRow}>
           <Feather name="droplet" size={14} color={colors.primary} />
-          <Text style={[styles.date, { color: colors.mutedForeground }]}>
-            {formatDate(fillUp.date)}
-          </Text>
-        </View>
-        {fillUp.efficiency !== null && (
-          <View style={[styles.badge, { backgroundColor: effBadgeBg }]}>
-            <Text style={[styles.badgeText, { color: effBadgeText }]}>
-              {effPrefix}
-              {fillUp.efficiency.toFixed(1)} {efficiencyLabel(u)}
+          <View>
+            <Text style={[styles.date, { color: colors.mutedForeground }]}>
+              {formatDate(fillUp.date)}
             </Text>
+            {fillUp.station ? (
+              <Text style={[styles.station, { color: colors.mutedForeground }]}>
+                {fillUp.station}
+              </Text>
+            ) : null}
           </View>
-        )}
+        </View>
+        <View style={styles.badgeGroup}>
+          {fillUp.isPartial && (
+            <View style={[styles.badge, { backgroundColor: colors.muted }]}>
+              <Text style={[styles.badgeText, { color: colors.mutedForeground }]}>
+                Partial
+              </Text>
+            </View>
+          )}
+          {fillUp.fuelGrade && (
+            <View style={[styles.badge, { backgroundColor: colors.accent }]}>
+              <Text style={[styles.badgeText, { color: colors.accentForeground }]}>
+                {fillUp.fuelGrade.charAt(0).toUpperCase() + fillUp.fuelGrade.slice(1)}
+              </Text>
+            </View>
+          )}
+          {fillUp.efficiency !== null && (
+            <View style={[styles.badge, { backgroundColor: effBadgeBg }]}>
+              <Text style={[styles.badgeText, { color: effBadgeText }]}>
+                {effPrefix}
+                {fillUp.efficiency.toFixed(1)} {efficiencyLabel(u)}
+              </Text>
+            </View>
+          )}
+        </View>
       </View>
 
       <View style={styles.row}>
@@ -215,6 +238,19 @@ const styles = StyleSheet.create({
   date: {
     fontSize: 13,
     fontFamily: "Inter_500Medium",
+  },
+  station: {
+    fontSize: 11,
+    fontFamily: "Inter_400Regular",
+    marginTop: 1,
+  },
+  badgeGroup: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    flexShrink: 1,
+    flexWrap: "wrap",
+    justifyContent: "flex-end",
   },
   badge: {
     paddingHorizontal: 10,

@@ -65,7 +65,7 @@ export default function VehicleScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { addVehicle, updateVehicle, vehicles } = useSettings();
+  const { addVehicle, updateVehicle, vehicles, unitSystem } = useSettings();
   const { id } = useLocalSearchParams<{ id?: string }>();
 
   const existingVehicle = id ? vehicles.find((v) => v.id === id) ?? null : null;
@@ -78,6 +78,9 @@ export default function VehicleScreen() {
   const [fuelType, setFuelType] = useState<FuelType>(
     existingVehicle?.fuelType ?? DEFAULT_FUEL_TYPE
   );
+  const [tankSizeStr, setTankSizeStr] = useState(
+    existingVehicle?.tankSize?.toString() ?? ""
+  );
 
   const makeRef = useRef<TextInput>(null);
   const modelRef = useRef<TextInput>(null);
@@ -89,6 +92,12 @@ export default function VehicleScreen() {
     const trimmedName = name.trim();
     if (!trimmedName) return;
 
+    const tankSizeNum = parseFloat(tankSizeStr);
+    const tankData =
+      !isNaN(tankSizeNum) && tankSizeNum > 0
+        ? { tankSize: tankSizeNum, tankSizeUnit: unitSystem }
+        : { tankSize: undefined, tankSizeUnit: undefined };
+
     if (isEditing && existingVehicle) {
       updateVehicle(existingVehicle.id, {
         name: trimmedName,
@@ -96,6 +105,7 @@ export default function VehicleScreen() {
         model: model.trim(),
         year: year.trim(),
         fuelType,
+        ...tankData,
       });
     } else {
       addVehicle({
@@ -104,6 +114,7 @@ export default function VehicleScreen() {
         model: model.trim(),
         year: year.trim(),
         fuelType,
+        ...tankData,
       });
     }
 
@@ -164,6 +175,13 @@ export default function VehicleScreen() {
           value={year}
           onChange={setYear}
           placeholder="e.g. 2021"
+          keyboardType="numeric"
+        />
+        <InputField
+          label={`Tank Size (${unitSystem === "imperial" ? "gallons" : "liters"}) — optional`}
+          value={tankSizeStr}
+          onChange={setTankSizeStr}
+          placeholder={unitSystem === "imperial" ? "e.g. 14.5" : "e.g. 55"}
           keyboardType="numeric"
         />
 

@@ -21,6 +21,8 @@ import { useSettings } from "./SettingsContext";
 const STORAGE_KEY = "@fuel_tracker_fillups_v2";
 const L_PER_GAL = 3.78541;
 
+export type FuelGrade = "regular" | "midgrade" | "premium" | "diesel" | "e85";
+
 export interface FillUp {
   id: string;
   vehicleId: string;
@@ -33,6 +35,9 @@ export interface FillUp {
   notes: string;
   efficiency: number | null;
   tripId?: string;
+  station?: string;
+  isPartial?: boolean;
+  fuelGrade?: FuelGrade;
 }
 
 export interface FuelStats {
@@ -138,6 +143,7 @@ interface FuelContextType {
   stats: FuelStats;
   addFillUp: (data: Omit<FillUp, "id" | "efficiency" | "vehicleId" | "unitSystem">) => void;
   deleteFillUp: (id: string) => void;
+  restoreData: (fillUps: FillUp[]) => Promise<void>;
   loading: boolean;
   fillUpsForTrip: (tripId: string) => FillUp[];
 }
@@ -184,7 +190,7 @@ export function FuelProvider({ children }: { children: React.ReactNode }) {
         );
         const prevEntry = sorted.filter((f) => f.odometer < data.odometer).pop();
 
-        const raw = prevEntry
+        const raw = (prevEntry && !data.isPartial)
           ? computeEfficiency(
               data.odometer,
               prevEntry.odometer,
@@ -222,6 +228,14 @@ export function FuelProvider({ children }: { children: React.ReactNode }) {
     [persist]
   );
 
+  const restoreData = useCallback(
+    async (data: FillUp[]) => {
+      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+      setFillUps(data);
+    },
+    []
+  );
+
   const fillUpsForTrip = useCallback(
     (tripId: string) => fillUps.filter((f) => f.tripId === tripId),
     [fillUps]
@@ -229,7 +243,7 @@ export function FuelProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <FuelContext.Provider
-      value={{ fillUps, vehicleFillUps, stats, addFillUp, deleteFillUp, loading, fillUpsForTrip }}
+      value={{ fillUps, vehicleFillUps, stats, addFillUp, deleteFillUp, restoreData, loading, fillUpsForTrip }}
     >
       {children}
     </FuelContext.Provider>

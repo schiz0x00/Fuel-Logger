@@ -7,6 +7,7 @@ import React, {
   useMemo,
   useState,
 } from "react";
+import { Appearance } from "react-native";
 
 import { UnitSystem } from "@/utils/units";
 import { FuelType, DEFAULT_FUEL_TYPE } from "@/utils/co2";
@@ -22,6 +23,8 @@ export interface Vehicle {
   model: string;
   year: string;
   fuelType: FuelType;
+  tankSize?: number;
+  tankSizeUnit?: UnitSystem;
 }
 
 export interface MaintenanceReminder {
@@ -41,7 +44,7 @@ export interface Trip {
   endedAt?: string;
 }
 
-interface PersistedSettings {
+export interface PersistedSettings {
   unitSystem: UnitSystem;
   vehicles: Vehicle[];
   activeVehicleId: string | null;
@@ -50,6 +53,7 @@ interface PersistedSettings {
   maintenanceReminders: MaintenanceReminder[];
   trips: Trip[];
   monthlyBudget: number | null;
+  colorScheme: "light" | "dark" | "system";
 }
 
 interface SettingsContextType {
@@ -62,8 +66,10 @@ interface SettingsContextType {
   maintenanceReminders: MaintenanceReminder[];
   trips: Trip[];
   monthlyBudget: number | null;
+  colorScheme: "light" | "dark" | "system";
   setUnitSystem: (u: UnitSystem) => void;
   setMonthlyBudget: (v: number | null) => void;
+  setColorScheme: (s: "light" | "dark" | "system") => void;
   addVehicle: (data: Omit<Vehicle, "id">) => Vehicle;
   updateVehicle: (id: string, patch: Partial<Omit<Vehicle, "id">>) => void;
   deleteVehicle: (id: string) => void;
@@ -76,6 +82,7 @@ interface SettingsContextType {
   addTrip: (data: Omit<Trip, "id" | "createdAt">) => Trip;
   endTrip: (id: string) => void;
   deleteTrip: (id: string) => void;
+  restoreSettings: (data: PersistedSettings) => Promise<void>;
   loading: boolean;
 }
 
@@ -90,7 +97,14 @@ const DEFAULT: PersistedSettings = {
   maintenanceReminders: [],
   trips: [],
   monthlyBudget: null,
+  colorScheme: "system",
 };
+
+function applyColorScheme(scheme: "light" | "dark" | "system") {
+  try {
+    Appearance.setColorScheme(scheme === "system" ? null : scheme);
+  } catch (_) {}
+}
 
 export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<PersistedSettings>(DEFAULT);
@@ -106,7 +120,9 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
             ...v,
             fuelType: v.fuelType ?? DEFAULT_FUEL_TYPE,
           }));
-          setState({ ...DEFAULT, ...parsed, vehicles });
+          const next = { ...DEFAULT, ...parsed, vehicles };
+          setState(next);
+          applyColorScheme(next.colorScheme);
         }
       })
       .catch(() => {})
@@ -130,6 +146,23 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
 
   const setUnitSystem = useCallback((u: UnitSystem) => update({ unitSystem: u }), [update]);
   const setMonthlyBudget = useCallback((v: number | null) => update({ monthlyBudget: v }), [update]);
+  const setColorScheme = useCallback(
+    (scheme: "light" | "dark" | "system") => {
+      applyColorScheme(scheme);
+      update({ colorScheme: scheme });
+    },
+    [update]
+  );
+  const restoreSettings = useCallback(async (data: PersistedSettings) => {
+    const vehicles = (data.vehicles ?? []).map((v) => ({
+      ...v,
+      fuelType: v.fuelType ?? DEFAULT_FUEL_TYPE,
+    }));
+    const next = { ...DEFAULT, ...data, vehicles };
+    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    setState(next);
+    applyColorScheme(next.colorScheme);
+  }, []);
 
   const addVehicle = useCallback(
     (data: Omit<Vehicle, "id">) => {
@@ -292,6 +325,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         activeVehicle,
         setUnitSystem,
         setMonthlyBudget,
+        setColorScheme,
         addVehicle,
         updateVehicle,
         deleteVehicle,
@@ -304,6 +338,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         addTrip,
         endTrip,
         deleteTrip,
+        restoreSettings,
         loading,
       }}
     >

@@ -16,7 +16,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { KeyboardAwareScrollViewCompat } from "@/components/KeyboardAwareScrollViewCompat";
 import { useSettings, Trip } from "@/context/SettingsContext";
-import { useFuel } from "@/context/FuelContext";
+import { useFuel, FuelGrade } from "@/context/FuelContext";
 import { useColors } from "@/hooks/useColors";
 import {
   computeEfficiency,
@@ -96,6 +96,9 @@ export default function LogScreen() {
   const [notes, setNotes] = useState("");
   const [totalEdited, setTotalEdited] = useState(false);
   const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
+  const [station, setStation] = useState("");
+  const [isPartial, setIsPartial] = useState(false);
+  const [fuelGrade, setFuelGrade] = useState<FuelGrade | null>(null);
 
   const [showPBModal, setShowPBModal] = useState(false);
   const [pbValue, setPbValue] = useState<number | null>(null);
@@ -229,6 +232,9 @@ export default function LogScreen() {
       totalCost: finalCost,
       notes: notes.trim(),
       tripId: selectedTripId ?? undefined,
+      station: station.trim() || undefined,
+      isPartial,
+      fuelGrade: fuelGrade ?? undefined,
     });
 
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -371,7 +377,7 @@ export default function LogScreen() {
             ref={notesRef}
             value={notes}
             onChangeText={setNotes}
-            placeholder="Station, brand, observations…"
+            placeholder="Any observations…"
             placeholderTextColor={colors.mutedForeground}
             multiline
             style={[
@@ -385,6 +391,79 @@ export default function LogScreen() {
             ]}
             selectionColor={colors.primary}
           />
+        </View>
+
+        <InputField
+          label="Station (optional)"
+          value={station}
+          onChange={setStation}
+          placeholder="e.g. Shell, Costco, BP"
+        />
+
+        {/* Fill type */}
+        <View style={styles.fieldWrapper}>
+          <Text style={[styles.fieldLabel, { color: colors.foreground }]}>Fill Type</Text>
+          <View style={styles.chipRow}>
+            {([false, true] as const).map((partial) => {
+              const active = isPartial === partial;
+              return (
+                <Pressable
+                  key={String(partial)}
+                  onPress={() => setIsPartial(partial)}
+                  style={[
+                    styles.typeChip,
+                    {
+                      backgroundColor: active ? colors.primary : colors.card,
+                      borderColor: active ? colors.primary : colors.border,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.typeChipText, { color: active ? colors.primaryForeground : colors.foreground }]}>
+                    {partial ? "Partial" : "Full Fill-Up"}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          {isPartial && (
+            <Text style={[styles.partialHint, { color: colors.mutedForeground }]}>
+              Efficiency won't be calculated for partial fill-ups
+            </Text>
+          )}
+        </View>
+
+        {/* Fuel grade */}
+        <View style={styles.fieldWrapper}>
+          <Text style={[styles.fieldLabel, { color: colors.foreground }]}>Fuel Grade (optional)</Text>
+          <View style={styles.chipRow}>
+            {(["regular", "midgrade", "premium"] as FuelGrade[]).map((g) => {
+              const gradeLabel: Record<FuelGrade, string> = {
+                regular: "Regular",
+                midgrade: "Midgrade",
+                premium: "Premium",
+                diesel: "Diesel",
+                e85: "E85",
+              };
+              const active = fuelGrade === g;
+              return (
+                <Pressable
+                  key={g}
+                  onPress={() => setFuelGrade(active ? null : g)}
+                  style={[
+                    styles.typeChip,
+                    {
+                      backgroundColor: active ? colors.primary : colors.card,
+                      borderColor: active ? colors.primary : colors.border,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.typeChipText, { color: active ? colors.primaryForeground : colors.foreground }]}>
+                    {gradeLabel[g]}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
         </View>
 
         {/* Trip picker */}
@@ -627,6 +706,27 @@ const styles = StyleSheet.create({
   hint: {
     fontSize: 12,
     fontFamily: "Inter_400Regular",
+  },
+  chipRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  typeChip: {
+    borderWidth: 1,
+    borderRadius: 20,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+  },
+  typeChipText: {
+    fontSize: 13,
+    fontFamily: "Inter_600SemiBold",
+  },
+  partialHint: {
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
+    marginTop: 2,
+    lineHeight: 16,
   },
   tripChips: {
     flexDirection: "row",

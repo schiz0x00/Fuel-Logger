@@ -1,7 +1,7 @@
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   Platform,
   Pressable,
@@ -13,7 +13,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { KeyboardAwareScrollViewCompat } from "@/components/KeyboardAwareScrollViewCompat";
-import { useSettings } from "@/context/SettingsContext";
+import { useSettings, type Vehicle } from "@/context/SettingsContext";
 import { useColors } from "@/hooks/useColors";
 import { FuelType, FUEL_TYPE_OPTIONS, DEFAULT_FUEL_TYPE } from "@/utils/co2";
 import { UnitSystem } from "@/utils/units";
@@ -63,41 +63,46 @@ function InputField({
 }
 
 export default function VehicleScreen() {
-  const colors = useColors();
-  const insets = useSafeAreaInsets();
-  const router = useRouter();
-  const { addVehicle, updateVehicle, vehicles, unitSystem } = useSettings();
+  const { vehicles } = useSettings();
   const { id } = useLocalSearchParams<{ id?: string }>();
 
   const existingVehicle = id
     ? (vehicles.find((v) => v.id === id) ?? null)
     : null;
-  const isEditing = existingVehicle !== null;
 
-  const [name, setName] = useState(existingVehicle?.name ?? "");
-  const [make, setMake] = useState(existingVehicle?.make ?? "");
-  const [model, setModel] = useState(existingVehicle?.model ?? "");
-  const [year, setYear] = useState(existingVehicle?.year ?? "");
+  // Keying on the vehicle id remounts the form when the target changes, so
+  // every field resets from scratch. The previous version re-synced via a
+  // useEffect on [id] with a react-hooks/exhaustive-deps suppression, which
+  // the React Compiler refuses to compile past.
+  return (
+    <VehicleForm
+      key={existingVehicle?.id ?? "new-vehicle"}
+      vehicle={existingVehicle}
+    />
+  );
+}
+
+function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
+  const colors = useColors();
+  const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const { addVehicle, updateVehicle, unitSystem } = useSettings();
+
+  const isEditing = vehicle !== null;
+
+  const [name, setName] = useState(vehicle?.name ?? "");
+  const [make, setMake] = useState(vehicle?.make ?? "");
+  const [model, setModel] = useState(vehicle?.model ?? "");
+  const [year, setYear] = useState(vehicle?.year ?? "");
   const [fuelType, setFuelType] = useState<FuelType>(
-    existingVehicle?.fuelType ?? DEFAULT_FUEL_TYPE,
+    vehicle?.fuelType ?? DEFAULT_FUEL_TYPE,
   );
   const [tankSizeStr, setTankSizeStr] = useState(
-    existingVehicle?.tankSize?.toString() ?? "",
+    vehicle?.tankSize?.toString() ?? "",
   );
   const [tankSizeUnit, setTankSizeUnit] = useState<UnitSystem>(
-    existingVehicle?.tankSizeUnit ?? unitSystem,
+    vehicle?.tankSizeUnit ?? unitSystem,
   );
-
-  useEffect(() => {
-    setName(existingVehicle?.name ?? "");
-    setMake(existingVehicle?.make ?? "");
-    setModel(existingVehicle?.model ?? "");
-    setYear(existingVehicle?.year ?? "");
-    setFuelType(existingVehicle?.fuelType ?? DEFAULT_FUEL_TYPE);
-    setTankSizeStr(existingVehicle?.tankSize?.toString() ?? "");
-    setTankSizeUnit(existingVehicle?.tankSizeUnit ?? unitSystem);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, existingVehicle?.id]);
 
   const makeRef = useRef<TextInput>(null);
   const modelRef = useRef<TextInput>(null);
@@ -115,24 +120,19 @@ export default function VehicleScreen() {
         ? { tankSize: tankSizeNum, tankSizeUnit: tankSizeUnit }
         : { tankSize: undefined, tankSizeUnit: undefined };
 
-    if (isEditing && existingVehicle) {
-      updateVehicle(existingVehicle.id, {
-        name: trimmedName,
-        make: make.trim(),
-        model: model.trim(),
-        year: year.trim(),
-        fuelType,
-        ...tankData,
-      });
+    const payload = {
+      name: trimmedName,
+      make: make.trim(),
+      model: model.trim(),
+      year: year.trim(),
+      fuelType,
+      ...tankData,
+    };
+
+    if (isEditing && vehicle) {
+      updateVehicle(vehicle.id, payload);
     } else {
-      addVehicle({
-        name: trimmedName,
-        make: make.trim(),
-        model: model.trim(),
-        year: year.trim(),
-        fuelType,
-        ...tankData,
-      });
+      addVehicle(payload);
     }
 
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -167,7 +167,7 @@ export default function VehicleScreen() {
             <Text
               style={[styles.editBannerText, { color: colors.mutedForeground }]}
             >
-              Editing "{existingVehicle!.name}"
+              Editing "{vehicle!.name}"
             </Text>
           </View>
         )}

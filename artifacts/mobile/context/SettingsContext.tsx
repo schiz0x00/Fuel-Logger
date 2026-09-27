@@ -105,8 +105,12 @@ const DEFAULT: PersistedSettings = {
 };
 
 function applyColorScheme(scheme: "light" | "dark" | "system") {
+  // RN 0.86 replaced the old `null` "follow the system" sentinel with the
+  // explicit "unspecified" value. The ternary is hoisted out of the try
+  // because Hermes V1 cannot lower conditionals inside a try body.
+  const resolved = scheme === "system" ? "unspecified" : scheme;
   try {
-    Appearance.setColorScheme(scheme === "system" ? null : scheme);
+    Appearance.setColorScheme(resolved);
   } catch (_) {}
 }
 

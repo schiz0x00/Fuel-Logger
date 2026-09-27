@@ -21,8 +21,14 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFuel } from "@/context/FuelContext";
 import { useSettings, Vehicle, PersistedSettings } from "@/context/SettingsContext";
 import { useColors } from "@/hooks/useColors";
+import { parseBackup } from "@/utils/dataValidation";
 import { UnitSystem } from "@/utils/units";
 import { FuelType, FUEL_TYPE_OPTIONS, getFuelTypeOption } from "@/utils/co2";
+
+function onDataError(e: unknown) {
+  const msg = e instanceof Error ? e.message : "Something went wrong.";
+  Alert.alert("Data Error", msg);
+}
 
 function UnitOption({
   label,
@@ -329,63 +335,70 @@ export default function SettingsScreen() {
   const [showImportModal, setShowImportModal] = useState(false);
   const [importText, setImportText] = useState("");
 
-  async function handleExport() {
-    try {
-      const backup = {
-        version: 1,
-        exportedAt: new Date().toISOString(),
-        fillUps,
-        settings: {
-          unitSystem,
-          vehicles,
-          activeVehicleId,
-          remindersEnabled,
-          reminderDaysBefore,
-          maintenanceReminders,
-          trips,
-          monthlyBudget,
-          colorScheme,
-        } as PersistedSettings,
-      };
-      const json = JSON.stringify(backup, null, 2);
-      const uri = (FileSystem.documentDirectory ?? "") + "fuel-tracker-backup.json";
-      await FileSystem.writeAsStringAsync(uri, json, {
-        encoding: FileSystem.EncodingType.UTF8,
-      });
-      const canShare = await Sharing.isAvailableAsync();
-      if (canShare) {
-        await Sharing.shareAsync(uri, {
-          mimeType: "application/json",
-          dialogTitle: "Save Fuel Tracker Backup",
-        });
-      } else {
-        Alert.alert("Export Complete", `Backup saved to:\n${uri}`);
-      }
-    } catch (e: any) {
-      Alert.alert("Export Failed", e?.message ?? "Unknown error");
+  // NOTE: these run outside any try/catch on purpose. Hermes V1 — the engine
+  // SDK 57 ships by default — cannot lower a try statement whose body
+  // contains conditionals, logical operators or optional chaining, and the
+  // whole bundle fails to build. Failure is handled with .then(onOk, onErr)
+  // at the call site instead. Keep value blocks out of try bodies.
+  async function runExport() {
+    const backup = {
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      fillUps,
+      settings: {
+        unitSystem,
+        vehicles,
+        activeVehicleId,
+        remindersEnabled,
+        reminderDaysBefore,
+        maintenanceReminders,
+        trips,
+        monthlyBudget,
+        colorScheme,
+      } as PersistedSettings,
+    };
+    const json = JSON.stringify(backup, null, 2);
+    const dir = FileSystem.documentDirectory;
+    if (!dir) throw new Error("No writable directory is available.");
+    const uri = dir + "fuel-tracker-backup.json";
+    await FileSystem.writeAsStringAsync(uri, json, {
+      encoding: FileSystem.EncodingType.UTF8,
+    });
+    const canShare = await Sharing.isAvailableAsync();
+    if (!canShare) {
+      Alert.alert("Export Complete", `Backup saved to:\n${uri}`);
+      return;
     }
+    await Sharing.shareAsync(uri, {
+      mimeType: "application/json",
+      dialogTitle: "Save Fuel Logger Backup",
+    });
   }
 
-  async function handleImport() {
-    try {
-      const data = JSON.parse(importText);
-      if (!data || data.version !== 1 || !Array.isArray(data.fillUps)) {
-        Alert.alert(
-          "Invalid Backup",
-          "The pasted text doesn't look like a valid Fuel Tracker backup."
-        );
-        return;
-      }
-      await restoreData(data.fillUps);
-      if (data.settings) {
-        await restoreSettings(data.settings as PersistedSettings);
-      }
-      setShowImportModal(false);
-      setImportText("");
-      Alert.alert("Import Successful", "Your data has been restored.");
-    } catch (e: any) {
-      Alert.alert("Import Failed", e?.message ?? "The backup could not be parsed.");
+  function handleExport() {
+    runExport().then(undefined, onDataError);
+  }
+
+  async function runImport() {
+    const parsed = parseBackup(importText);
+    if (!parsed) {
+      Alert.alert(
+        "Invalid Backup",
+        "That text doesn't look like a valid Fuel Logger backup.",
+      );
+      return;
     }
+    await restoreData(parsed.fillUps);
+    if (parsed.settings) {
+      await restoreSettings(parsed.settings);
+    }
+    setShowImportModal(false);
+    setImportText("");
+    Alert.alert("Import Successful", "Your data has been restored.");
+  }
+
+  function handleImport() {
+    runImport().then(undefined, onDataError);
   }
 
   function handleBudgetBlur() {

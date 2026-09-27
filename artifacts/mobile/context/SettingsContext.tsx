@@ -1,4 +1,3 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import React, {
   createContext,
   useCallback,
@@ -9,88 +8,22 @@ import React, {
 } from "react";
 import { Appearance } from "react-native";
 
+import { DEFAULT_FUEL_TYPE, type FuelType } from "@/types";
+import type {
+  ColorSchemePreference,
+  MaintenanceRecord,
+  MaintenanceReminder,
+  PersistedSettings,
+  Trip,
+  Vehicle,
+} from "@/types";
+import type { UnitSystem } from "@/utils/units";
 import { normalizeSettings } from "@/utils/dataValidation";
+import { getEmissionFactor } from "@/utils/co2";
 import { createId } from "@/utils/id";
-import { UnitSystem } from "@/utils/units";
-import { FuelType, DEFAULT_FUEL_TYPE } from "@/utils/co2";
+import { loadJSON, queueWrite, StorageKeys } from "@/utils/storage";
 
-export type { FuelType };
-
-const STORAGE_KEY = "@fuel_tracker_settings";
-
-export interface Vehicle {
-  id: string;
-  name: string;
-  make: string;
-  model: string;
-  year: string;
-  fuelType: FuelType;
-  tankSize?: number;
-  tankSizeUnit?: UnitSystem;
-}
-
-export interface MaintenanceReminder {
-  id: string;
-  vehicleId: string;
-  name: string;
-  intervalDistance: number;
-  unitSystem: UnitSystem;
-  lastServiceOdometer: number;
-}
-
-export interface Trip {
-  id: string;
-  vehicleId: string;
-  name: string;
-  createdAt: string;
-  endedAt?: string;
-}
-
-export interface PersistedSettings {
-  unitSystem: UnitSystem;
-  vehicles: Vehicle[];
-  activeVehicleId: string | null;
-  remindersEnabled: boolean;
-  reminderDaysBefore: number;
-  maintenanceReminders: MaintenanceReminder[];
-  trips: Trip[];
-  monthlyBudget: number | null;
-  colorScheme: "light" | "dark" | "system";
-}
-
-interface SettingsContextType {
-  unitSystem: UnitSystem;
-  vehicles: Vehicle[];
-  activeVehicleId: string | null;
-  activeVehicle: Vehicle | null;
-  remindersEnabled: boolean;
-  reminderDaysBefore: number;
-  maintenanceReminders: MaintenanceReminder[];
-  trips: Trip[];
-  monthlyBudget: number | null;
-  colorScheme: "light" | "dark" | "system";
-  setUnitSystem: (u: UnitSystem) => void;
-  setMonthlyBudget: (v: number | null) => void;
-  setColorScheme: (s: "light" | "dark" | "system") => void;
-  addVehicle: (data: Omit<Vehicle, "id">) => Vehicle;
-  updateVehicle: (id: string, patch: Partial<Omit<Vehicle, "id">>) => void;
-  deleteVehicle: (id: string) => void;
-  setActiveVehicleId: (id: string | null) => void;
-  setRemindersEnabled: (v: boolean) => void;
-  setReminderDaysBefore: (v: number) => void;
-  addMaintenanceReminder: (
-    data: Omit<MaintenanceReminder, "id">,
-  ) => MaintenanceReminder;
-  deleteMaintenanceReminder: (id: string) => void;
-  markMaintenanceDone: (id: string, currentOdometer: number) => void;
-  addTrip: (data: Omit<Trip, "id" | "createdAt">) => Trip;
-  endTrip: (id: string) => void;
-  deleteTrip: (id: string) => void;
-  restoreSettings: (data: PersistedSettings) => Promise<void>;
-  loading: boolean;
-}
-
-const SettingsContext = createContext<SettingsContextType | null>(null);
+export type { Vehicle, MaintenanceReminder, MaintenanceRecord, Trip, PersistedSettings, FuelType };
 
 const DEFAULT: PersistedSettings = {
   unitSystem: "imperial",
@@ -99,12 +32,59 @@ const DEFAULT: PersistedSettings = {
   remindersEnabled: false,
   reminderDaysBefore: 2,
   maintenanceReminders: [],
+  maintenanceRecords: [],
   trips: [],
   monthlyBudget: null,
   colorScheme: "system",
+  hasCompletedOnboarding: false,
+  odometerReminderEnabled: false,
 };
 
-function applyColorScheme(scheme: "light" | "dark" | "system") {
+interface SettingsContextValue extends PersistedSettings {
+  activeVehicle: Vehicle | null;
+  activeVehicles: Vehicle[];
+  /** Archived vehicles, hidden from the picker but still holding history. */
+  archivedVehicles: Vehicle[];
+  kgPerLitre: number;
+  setUnitSystem: (u: UnitSystem) => void;
+  setMonthlyBudget: (v: number | null) => void;
+  setColorScheme: (s: ColorSchemePreference) => void;
+  setActiveVehicleId: (id: string | null) => void;
+  completeOnboarding: (u: UnitSystem) => void;
+  addVehicle: (data: Omit<Vehicle, "id">) => Vehicle;
+  updateVehicle: (id: string, patch: Partial<Omit<Vehicle, "id">>) => void;
+  setVehicleArchived: (id: string, archived: boolean) => void;
+  deleteVehicle: (id: string) => void;
+  setRemindersEnabled: (v: boolean) => void;
+  setReminderDaysBefore: (v: number) => void;
+  addMaintenanceReminder: (
+    data: Omit<MaintenanceReminder, "id">,
+  ) => MaintenanceReminder;
+  updateMaintenanceReminder: (
+    id: string,
+    patch: Partial<Omit<MaintenanceReminder, "id">>,
+  ) => void;
+  deleteMaintenanceReminder: (id: string) => void;
+  /** Records the service and resets that reminder's interval in one step. */
+  completeMaintenance: (
+    reminder: MaintenanceReminder,
+    details: { date: string; odometer: number; cost?: number; vendor?: string; notes?: string },
+  ) => MaintenanceRecord;
+  addMaintenanceRecord: (
+    data: Omit<MaintenanceRecord, "id">,
+  ) => MaintenanceRecord;
+  deleteMaintenanceRecord: (id: string) => void;
+  addTrip: (data: Omit<Trip, "id" | "createdAt">) => Trip;
+  updateTrip: (id: string, patch: Partial<Omit<Trip, "id" | "createdAt">>) => void;
+  endTrip: (id: string) => void;
+  deleteTrip: (id: string) => void;
+  replaceAll: (settings: PersistedSettings) => Promise<void>;
+  loading: boolean;
+}
+
+const SettingsContext = createContext<SettingsContextValue | null>(null);
+
+function applyColorScheme(scheme: ColorSchemePreference) {
   // RN 0.86 replaced the old `null` "follow the system" sentinel with the
   // explicit "unspecified" value. The ternary is hoisted out of the try
   // because Hermes V1 cannot lower conditionals inside a try body.
@@ -114,259 +94,407 @@ function applyColorScheme(scheme: "light" | "dark" | "system") {
   } catch (_) {}
 }
 
+/** Best guess at the user's unit system from the device locale. */
+function guessUnitSystem(): UnitSystem {
+  try {
+    const region = Intl.DateTimeFormat().resolvedOptions().locale;
+    if (region === "US" || region === "LR" || region === "MM") return "imperial";
+    return "metric";
+  } catch (_) {
+    return "metric";
+  }
+}
+
 export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<PersistedSettings>(DEFAULT);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    AsyncStorage.getItem(STORAGE_KEY)
-      .then((raw) => {
-        if (!raw) return;
-        try {
-          const next = normalizeSettings(JSON.parse(raw));
-          setState(next);
-          applyColorScheme(next.colorScheme);
-        } catch (e) {
-          console.warn("Failed to parse settings", e);
-        }
-      })
-      .catch((e) => console.warn("Failed to load settings", e))
-      .finally(() => setLoading(false));
+    let cancelled = false;
+    loadJSON(StorageKeys.settings, normalizeSettings, DEFAULT).then((loaded) => {
+      if (cancelled) return;
+      // Seed the unit system from the device locale on a genuinely fresh
+      // install. It used to be hardcoded to imperial, so every metric user
+      // started life with the wrong units.
+      const next: PersistedSettings =
+        loaded.hasCompletedOnboarding === undefined
+          ? { ...loaded, unitSystem: guessUnitSystem() }
+          : loaded;
+      setState(next);
+      applyColorScheme(next.colorScheme);
+    }).then(() => {
+      if (!cancelled) setLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  const persist = useCallback((next: PersistedSettings) => {
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next)).catch(() => {});
+  const update = useCallback((patch: Partial<PersistedSettings>) => {
+    setState((prev) => {
+      const next = { ...prev, ...patch };
+      queueWrite(StorageKeys.settings, next);
+      return next;
+    });
   }, []);
-
-  const update = useCallback(
-    (patch: Partial<PersistedSettings>) => {
-      setState((prev) => {
-        const next = { ...prev, ...patch };
-        persist(next);
-        return next;
-      });
-    },
-    [persist],
-  );
 
   const setUnitSystem = useCallback(
-    (u: UnitSystem) => update({ unitSystem: u }),
+    (unitSystem: UnitSystem) => update({ unitSystem }),
     [update],
   );
   const setMonthlyBudget = useCallback(
-    (v: number | null) => update({ monthlyBudget: v }),
+    (monthlyBudget: number | null) => update({ monthlyBudget }),
     [update],
   );
   const setColorScheme = useCallback(
-    (scheme: "light" | "dark" | "system") => {
-      applyColorScheme(scheme);
-      update({ colorScheme: scheme });
+    (colorScheme: ColorSchemePreference) => {
+      applyColorScheme(colorScheme);
+      update({ colorScheme });
     },
     [update],
   );
-  const restoreSettings = useCallback(async (data: PersistedSettings) => {
-    const vehicles = (data.vehicles ?? []).map((v) => ({
-      ...v,
-      fuelType: v.fuelType ?? DEFAULT_FUEL_TYPE,
-    }));
-    const next = { ...DEFAULT, ...data, vehicles };
-    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    setState(next);
-    applyColorScheme(next.colorScheme);
-  }, []);
+  const setActiveVehicleId = useCallback(
+    (activeVehicleId: string | null) => update({ activeVehicleId }),
+    [update],
+  );
+  const setRemindersEnabled = useCallback(
+    (remindersEnabled: boolean) => update({ remindersEnabled }),
+    [update],
+  );
+  const setReminderDaysBefore = useCallback(
+    (reminderDaysBefore: number) => update({ reminderDaysBefore }),
+    [update],
+  );
+
+  const completeOnboarding = useCallback(
+    (unitSystem: UnitSystem) =>
+      update({ unitSystem, hasCompletedOnboarding: true }),
+    [update],
+  );
 
   const addVehicle = useCallback(
     (data: Omit<Vehicle, "id">) => {
-      const newVehicle: Vehicle = {
+      const vehicle: Vehicle = {
         ...data,
         fuelType: data.fuelType ?? DEFAULT_FUEL_TYPE,
         id: createId(),
       };
       setState((prev) => {
-        const vehicles = [...prev.vehicles, newVehicle];
-        const activeVehicleId = prev.activeVehicleId ?? newVehicle.id;
-        const next = { ...prev, vehicles, activeVehicleId };
-        persist(next);
+        const next: PersistedSettings = {
+          ...prev,
+          vehicles: [...prev.vehicles, vehicle],
+          activeVehicleId: prev.activeVehicleId ?? vehicle.id,
+        };
+        queueWrite(StorageKeys.settings, next);
         return next;
       });
-      return newVehicle;
+      return vehicle;
     },
-    [persist],
+    [],
   );
 
   const updateVehicle = useCallback(
     (id: string, patch: Partial<Omit<Vehicle, "id">>) => {
       setState((prev) => {
-        const vehicles = prev.vehicles.map((v) =>
-          v.id === id ? { ...v, ...patch } : v,
-        );
-        const next = { ...prev, vehicles };
-        persist(next);
+        const next: PersistedSettings = {
+          ...prev,
+          vehicles: prev.vehicles.map((v) => (v.id === id ? { ...v, ...patch } : v)),
+        };
+        queueWrite(StorageKeys.settings, next);
         return next;
       });
     },
-    [persist],
+    [],
   );
 
-  const deleteVehicle = useCallback(
-    (id: string) => {
-      setState((prev) => {
-        const vehicles = prev.vehicles.filter((v) => v.id !== id);
-        const activeVehicleId =
-          prev.activeVehicleId === id
-            ? (vehicles[0]?.id ?? null)
-            : prev.activeVehicleId;
-        const next = { ...prev, vehicles, activeVehicleId };
-        persist(next);
-        return next;
-      });
-    },
-    [persist],
+  const setVehicleArchived = useCallback(
+    (id: string, archived: boolean) => updateVehicle(id, { archived }),
+    [updateVehicle],
   );
 
-  const setActiveVehicleId = useCallback(
-    (id: string | null) => update({ activeVehicleId: id }),
-    [update],
-  );
-
-  const setRemindersEnabled = useCallback(
-    (v: boolean) => update({ remindersEnabled: v }),
-    [update],
-  );
-
-  const setReminderDaysBefore = useCallback(
-    (v: number) => update({ reminderDaysBefore: v }),
-    [update],
-  );
+  // Deleting a vehicle used to silently orphan every fill-up it owned, which
+  // the user could not see or recover. Archiving is the default path; a real
+  // delete is still available but has to be asked for explicitly.
+  const deleteVehicle = useCallback((id: string) => {
+    setState((prev) => {
+      const vehicles = prev.vehicles.filter((v) => v.id !== id);
+      const stillExists = vehicles.some((v) => v.id === prev.activeVehicleId);
+      const next: PersistedSettings = {
+        ...prev,
+        vehicles,
+        activeVehicleId: stillExists
+          ? prev.activeVehicleId
+          : (vehicles[0]?.id ?? null),
+      };
+      queueWrite(StorageKeys.settings, next);
+      return next;
+    });
+  }, []);
 
   const addMaintenanceReminder = useCallback(
     (data: Omit<MaintenanceReminder, "id">) => {
-      const newReminder: MaintenanceReminder = {
-        ...data,
-        id: Date.now().toString() + Math.random().toString(36).slice(2, 7),
+      const reminder: MaintenanceReminder = { ...data, id: createId() };
+      setState((prev) => {
+        const next: PersistedSettings = {
+          ...prev,
+          maintenanceReminders: [...prev.maintenanceReminders, reminder],
+        };
+        queueWrite(StorageKeys.settings, next);
+        return next;
+      });
+      return reminder;
+    },
+    [],
+  );
+
+  const updateMaintenanceReminder = useCallback(
+    (id: string, patch: Partial<Omit<MaintenanceReminder, "id">>) => {
+      setState((prev) => {
+        const next: PersistedSettings = {
+          ...prev,
+          maintenanceReminders: prev.maintenanceReminders.map((r) =>
+            r.id === id ? { ...r, ...patch } : r,
+          ),
+        };
+        queueWrite(StorageKeys.settings, next);
+        return next;
+      });
+    },
+    [],
+  );
+
+  const deleteMaintenanceReminder = useCallback((id: string) => {
+    setState((prev) => {
+      const next: PersistedSettings = {
+        ...prev,
+        maintenanceReminders: prev.maintenanceReminders.filter((r) => r.id !== id),
+      };
+      queueWrite(StorageKeys.settings, next);
+      return next;
+    });
+  }, []);
+
+  const addMaintenanceRecord = useCallback(
+    (data: Omit<MaintenanceRecord, "id">) => {
+      const record: MaintenanceRecord = { ...data, id: createId() };
+      setState((prev) => {
+        const next: PersistedSettings = {
+          ...prev,
+          maintenanceRecords: [...prev.maintenanceRecords, record],
+        };
+        queueWrite(StorageKeys.settings, next);
+        return next;
+      });
+      return record;
+    },
+    [],
+  );
+
+  const deleteMaintenanceRecord = useCallback((id: string) => {
+    setState((prev) => {
+      const next: PersistedSettings = {
+        ...prev,
+        maintenanceRecords: prev.maintenanceRecords.filter((r) => r.id !== id),
+      };
+      queueWrite(StorageKeys.settings, next);
+      return next;
+    });
+  }, []);
+
+  /** Logging a service both records history and resets the interval. */
+  const completeMaintenance = useCallback(
+    (
+      reminder: MaintenanceReminder,
+      details: {
+        date: string;
+        odometer: number;
+        cost?: number;
+        vendor?: string;
+        notes?: string;
+      },
+    ) => {
+      const record: MaintenanceRecord = {
+        vehicleId: reminder.vehicleId,
+        name: reminder.name,
+        reminderId: reminder.id,
+        unitSystem: reminder.unitSystem,
+        ...details,
+        id: createId(),
       };
       setState((prev) => {
-        const maintenanceReminders = [
-          ...prev.maintenanceReminders,
-          newReminder,
-        ];
-        const next = { ...prev, maintenanceReminders };
-        persist(next);
+        const next: PersistedSettings = {
+          ...prev,
+          maintenanceRecords: [...prev.maintenanceRecords, record],
+          maintenanceReminders: prev.maintenanceReminders.map((r) =>
+            r.id === reminder.id
+              ? {
+                  ...r,
+                  lastServiceOdometer: details.odometer,
+                  lastServiceDate: details.date,
+                }
+              : r,
+          ),
+        };
+        queueWrite(StorageKeys.settings, next);
         return next;
       });
-      return newReminder;
+      return record;
     },
-    [persist],
+    [],
   );
 
-  const deleteMaintenanceReminder = useCallback(
-    (id: string) => {
+  const addTrip = useCallback((data: Omit<Trip, "id" | "createdAt">) => {
+    const trip: Trip = { ...data, id: createId(), createdAt: new Date().toISOString() };
+    setState((prev) => {
+      const next: PersistedSettings = { ...prev, trips: [...prev.trips, trip] };
+      queueWrite(StorageKeys.settings, next);
+      return next;
+    });
+    return trip;
+  }, []);
+
+  const updateTrip = useCallback(
+    (id: string, patch: Partial<Omit<Trip, "id" | "createdAt">>) => {
       setState((prev) => {
-        const maintenanceReminders = prev.maintenanceReminders.filter(
-          (r) => r.id !== id,
-        );
-        const next = { ...prev, maintenanceReminders };
-        persist(next);
+        const next: PersistedSettings = {
+          ...prev,
+          trips: prev.trips.map((t) => (t.id === id ? { ...t, ...patch } : t)),
+        };
+        queueWrite(StorageKeys.settings, next);
         return next;
       });
     },
-    [persist],
+    [],
   );
 
-  const markMaintenanceDone = useCallback(
-    (id: string, currentOdometer: number) => {
-      setState((prev) => {
-        const maintenanceReminders = prev.maintenanceReminders.map((r) =>
-          r.id === id ? { ...r, lastServiceOdometer: currentOdometer } : r,
-        );
-        const next = { ...prev, maintenanceReminders };
-        persist(next);
-        return next;
-      });
-    },
-    [persist],
-  );
-
-  const addTrip = useCallback(
-    (data: Omit<Trip, "id" | "createdAt">) => {
-      const newTrip: Trip = {
-        ...data,
-        id: Date.now().toString() + Math.random().toString(36).slice(2, 7),
-        createdAt: new Date().toISOString(),
-      };
-      setState((prev) => {
-        const trips = [...prev.trips, newTrip];
-        const next = { ...prev, trips };
-        persist(next);
-        return next;
-      });
-      return newTrip;
-    },
-    [persist],
-  );
-
-  const endTrip = useCallback(
-    (id: string) => {
-      setState((prev) => {
-        const trips = prev.trips.map((t) =>
+  const endTrip = useCallback((id: string) => {
+    setState((prev) => {
+      const next: PersistedSettings = {
+        ...prev,
+        trips: prev.trips.map((t) =>
           t.id === id ? { ...t, endedAt: new Date().toISOString() } : t,
-        );
-        const next = { ...prev, trips };
-        persist(next);
-        return next;
-      });
-    },
-    [persist],
-  );
+        ),
+      };
+      queueWrite(StorageKeys.settings, next);
+      return next;
+    });
+  }, []);
 
-  const deleteTrip = useCallback(
-    (id: string) => {
-      setState((prev) => {
-        const trips = prev.trips.filter((t) => t.id !== id);
-        const next = { ...prev, trips };
-        persist(next);
-        return next;
-      });
-    },
-    [persist],
-  );
+  const deleteTrip = useCallback((id: string) => {
+    setState((prev) => {
+      const next: PersistedSettings = {
+        ...prev,
+        trips: prev.trips.filter((t) => t.id !== id),
+      };
+      queueWrite(StorageKeys.settings, next);
+      return next;
+    });
+  }, []);
+
+  const replaceAll = useCallback(async (settings: PersistedSettings) => {
+    const next = { ...DEFAULT, ...settings };
+    queueWrite(StorageKeys.settings, next);
+    setState(next);
+    applyColorScheme(next.colorScheme);
+  }, []);
 
   const activeVehicle = useMemo(
     () => state.vehicles.find((v) => v.id === state.activeVehicleId) ?? null,
     [state.vehicles, state.activeVehicleId],
   );
 
+  const activeVehicles = useMemo(
+    () => state.vehicles.filter((v) => v.archived !== true),
+    [state.vehicles],
+  );
+  const archivedVehicles = useMemo(
+    () => state.vehicles.filter((v) => v.archived === true),
+    [state.vehicles],
+  );
+
+  const kgPerLitre = useMemo(
+    () => getEmissionFactor(activeVehicle?.fuelType ?? DEFAULT_FUEL_TYPE),
+    [activeVehicle],
+  );
+
+  const value = useMemo<SettingsContextValue>(
+    () => ({
+      ...state,
+      activeVehicle,
+      activeVehicles,
+      archivedVehicles,
+      kgPerLitre,
+      setUnitSystem,
+      setMonthlyBudget,
+      setColorScheme,
+      setActiveVehicleId,
+      completeOnboarding,
+      addVehicle,
+      updateVehicle,
+      setVehicleArchived,
+      deleteVehicle,
+      setRemindersEnabled,
+      setReminderDaysBefore,
+      addMaintenanceReminder,
+      updateMaintenanceReminder,
+      deleteMaintenanceReminder,
+      completeMaintenance,
+      addMaintenanceRecord,
+      deleteMaintenanceRecord,
+      addTrip,
+      updateTrip,
+      endTrip,
+      deleteTrip,
+      replaceAll,
+      loading,
+    }),
+    [
+      state,
+      activeVehicle,
+      activeVehicles,
+      archivedVehicles,
+      kgPerLitre,
+      setUnitSystem,
+      setMonthlyBudget,
+      setColorScheme,
+      setActiveVehicleId,
+      completeOnboarding,
+      addVehicle,
+      updateVehicle,
+      setVehicleArchived,
+      deleteVehicle,
+      setRemindersEnabled,
+      setReminderDaysBefore,
+      addMaintenanceReminder,
+      updateMaintenanceReminder,
+      deleteMaintenanceReminder,
+      completeMaintenance,
+      addMaintenanceRecord,
+      deleteMaintenanceRecord,
+      addTrip,
+      updateTrip,
+      endTrip,
+      deleteTrip,
+      replaceAll,
+      loading,
+    ],
+  );
+
   return (
-    <SettingsContext.Provider
-      value={{
-        ...state,
-        activeVehicle,
-        setUnitSystem,
-        setMonthlyBudget,
-        setColorScheme,
-        addVehicle,
-        updateVehicle,
-        deleteVehicle,
-        setActiveVehicleId,
-        setRemindersEnabled,
-        setReminderDaysBefore,
-        addMaintenanceReminder,
-        deleteMaintenanceReminder,
-        markMaintenanceDone,
-        addTrip,
-        endTrip,
-        deleteTrip,
-        restoreSettings,
-        loading,
-      }}
-    >
+    <SettingsContext.Provider value={value}>
       {children}
     </SettingsContext.Provider>
   );
 }
 
-export function useSettings() {
+export function useSettings(): SettingsContextValue {
   const ctx = useContext(SettingsContext);
   if (!ctx) throw new Error("useSettings must be used within SettingsProvider");
   return ctx;
+}
+
+/** Narrow selectors, so a component that only needs the unit system does not
+ *  re-render when an unrelated setting changes. */
+export function useUnitSystem(): UnitSystem {
+  return useSettings().unitSystem;
 }

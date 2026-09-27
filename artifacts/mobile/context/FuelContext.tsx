@@ -215,10 +215,10 @@ export function FuelProvider({ children }: { children: React.ReactNode }) {
         const prevEntry = sorted.filter((f) => f < data.odometer).pop();
 
         const raw =
-          prevEntry && !data.isPartial
+          prevEntry !== undefined && !data.isPartial
             ? computeEfficiency(
                 data.odometer,
-                prevEntry.odometer,
+                prevEntry,
                 convertVolume(data.volume, unitSystem, unitSystem),
                 unitSystem,
               )

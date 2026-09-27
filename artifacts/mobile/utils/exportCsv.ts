@@ -22,8 +22,8 @@ function escapeCell(val: string | number | null | undefined): string {
   return out;
 }
 
-function finiteNum(n: number | undefined, digits: number): string {
-  return Number.isFinite(n) ? n.toFixed(digits) : "";
+function finiteNum(n: number | null | undefined, digits: number): string {
+  return typeof n === "number" && Number.isFinite(n) ? n.toFixed(digits) : "";
 }
 
 function row(...cells: (string | number | null | undefined)[]): string {

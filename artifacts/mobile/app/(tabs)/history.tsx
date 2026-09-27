@@ -127,13 +127,16 @@ export default function HistoryScreen() {
     if (vehicleFillUps.length === 0) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setExporting(true);
-    try {
-      await shareCsv(vehicleFillUps);
-    } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : "Export failed.";
+    // No try/finally: Hermes V1 (the SDK 57 default) cannot lower a
+    // try statement with a finaliser, and the whole bundle fails to build.
+    const result = await shareCsv(vehicleFillUps).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    setExporting(false);
+    if (result) {
+      const msg = result instanceof Error ? result.message : "Export failed.";
       Alert.alert("Export Failed", msg);
-    } finally {
-      setExporting(false);
     }
   }
 

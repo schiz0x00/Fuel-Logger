@@ -1,22 +1,16 @@
 {
   "expo": {
-    "name": "Fuel Tracker",
+    "name": "Fuel Logger",
     "slug": "mobile",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "mobile",
     "userInterfaceStyle": "automatic",
-    "newArchEnabled": true,
-    "splash": {
-      "image": "./assets/images/icon.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#0f1117"
-    },
     "ios": {
       "supportsTablet": false,
       "infoPlist": {
-        "NSUserNotificationsUsageDescription": "Fuel Tracker sends reminders when your fill-up is due."
+        "NSUserNotificationsUsageDescription": "Fuel Logger reminds you when a fill-up is due based on your own refuelling history."
       }
     },
     "android": {
@@ -37,6 +31,15 @@
       ],
       "expo-font",
       "expo-web-browser",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/images/icon.png",
+          "imageWidth": 200,
+          "resizeMode": "contain",
+          "backgroundColor": "#0f1117"
+        }
+      ],
       [
         "expo-notifications",
         {

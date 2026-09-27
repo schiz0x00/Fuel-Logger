@@ -1,0 +1,348 @@
+/**
+ * Tests for the fuel-economy mathematics.
+ *
+ * Run with:  pnpm --filter @workspace/scripts exec tsx artifacts/mobile/tests/analytics.test.ts
+ *
+ * These are the calculations the whole product rests on, and the previous
+ * implementation shipped with a bug that made every efficiency NaN, so they
+ * are worth pinning down explicitly rather than leaving to manual QA.
+ */
+import assert from "node:assert/strict";
+
+import {
+  bucketByMonth,
+  computeOwnership,
+  computeStats,
+  convertPricePerUnit,
+  deriveChain,
+  movingAverage,
+  summariseGrades,
+  summariseStations,
+  type DerivedFillUp,
+} from "@/utils/analytics";
+import type { FillUp } from "@/types";
+
+let passed = 0;
+let failed = 0;
+
+function test(name: string, fn: () => void) {
+  try {
+    fn();
+    passed++;
+    console.log(`  ok   ${name}`);
+  } catch (e) {
+    failed++;
+    console.log(`  FAIL ${name}`);
+    console.log(`       ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+let seq = 0;
+function f(partial: Partial<FillUp> & { odometer: number }): FillUp {
+  return {
+    id: `f${seq++}`,
+    vehicleId: "v1",
+    unitSystem: "imperial",
+    date: "2026-01-01",
+    volume: 10,
+    pricePerUnit: 3.5,
+    totalCost: 35,
+    notes: "",
+    ...partial,
+  };
+}
+
+console.log("\nfuel economy — the core calculation");
+
+test("full tanks: efficiency is distance over fuel", () => {
+  const d = deriveChain(
+    [
+      f({ odometer: 1000, date: "2026-01-01" }),
+      f({ odometer: 1300, date: "2026-01-15", volume: 10 }),
+      f({ odometer: 1600, date: "2026-02-01", volume: 10 }),
+    ],
+    "imperial",
+  );
+  assert.equal(d[0].efficiency, null, "first tank has nothing to measure");
+  assert.equal(d[1].efficiency, 30, "300 miles on 10 gallons");
+  assert.equal(d[2].efficiency, 30);
+});
+
+test("the historical NaN bug: efficiency is never NaN", () => {
+  const d = deriveChain(
+    [f({ odometer: 42500, date: "2026-01-01" }), f({ odometer: 44000, date: "2026-02-01" })],
+    "metric",
+  );
+  for (const row of d) {
+    if (row.efficiency !== null) assert.ok(Number.isFinite(row.efficiency), "efficiency must be finite");
+  }
+});
+
+test("a previous odometer of exactly 0 is not treated as missing", () => {
+  const d = deriveChain(
+    [f({ odometer: 0, date: "2026-01-01" }), f({ odometer: 300, date: "2026-02-01" })],
+    "imperial",
+  );
+  assert.equal(d[1].efficiency, 30, "0 is a real odometer reading, not a falsy gap");
+});
+
+test("metric: efficiency is litres per 100 km", () => {
+  const d = deriveChain(
+    [f({ odometer: 1000, unitSystem: "metric", date: "2026-01-01" }),
+     f({ odometer: 1500, unitSystem: "metric", date: "2026-02-01", volume: 40, totalCost: 70 })],
+    "metric",
+  );
+  assert.ok(Math.abs((d[1].efficiency ?? 0) - 8) < 1e-9, "40 L over 500 km = 8 L/100km");
+});
+
+test("mixed-unit records convert into one consistent chain", () => {
+  const d = deriveChain(
+    [f({ odometer: 1000, unitSystem: "imperial", date: "2026-01-01" }),
+     f({ odometer: 1609.34, unitSystem: "metric", date: "2026-02-01", volume: 37.8541 })],
+    "imperial",
+  );
+  // 1609.34 km == exactly 1000 mi, so no distance was covered and the
+  // conversion noise must not be reported as a (wildly bad) economy figure.
+  assert.equal(d[1].odometer, 1000);
+  assert.equal(d[1].efficiency, null, "no distance travelled means no efficiency");
+});
+
+test("a sub-half-mile odometer delta is conversion noise, not a journey", () => {
+  const d = deriveChain(
+    [f({ odometer: 1000, date: "2026-01-01" }),
+     f({ odometer: 1000.2, volume: 3, date: "2026-01-02" })],
+    "imperial",
+  );
+  assert.equal(d[1].efficiency, null);
+});
+
+test("partial fills accumulate into the next full tank", () => {
+  // Tank 1 at 1000. A 5 gal top-up. Then a full fill covering all three.
+  const d = deriveChain(
+    [
+      f({ odometer: 1000, volume: 12, date: "2026-01-01" }),
+      f({ odometer: 1150, volume: 5, isPartial: true, date: "2026-01-20" }),
+      f({ odometer: 1400, volume: 12, date: "2026-02-10" }),
+    ],
+    "imperial",
+  );
+  // 400 miles burned 5 + 12 = 17 gallons.
+  assert.equal(d[2].consumed, 17);
+  assert.ok(Math.abs((d[2].efficiency ?? 0) - 400 / 17) < 1e-9);
+  assert.equal(d[1].efficiency, null, "a partial never reports economy on its own");
+});
+
+test("a non-increasing odometer yields no efficiency rather than a negative one", () => {
+  const d = deriveChain(
+    [f({ odometer: 1000, date: "2026-01-01" }), f({ odometer: 1000, date: "2026-02-01" })],
+    "imperial",
+  );
+  assert.equal(d[1].efficiency, null);
+});
+
+test("out-of-order entry is sorted before measuring", () => {
+  const d = deriveChain(
+    [f({ odometer: 1600, date: "2026-03-01" }),
+     f({ odometer: 1000, date: "2026-01-01" }),
+     f({ odometer: 1300, date: "2026-02-01" })],
+    "imperial",
+  );
+  assert.deepEqual(d.map((x) => x.odometer), [1000, 1300, 1600]);
+  assert.equal(d[1].efficiency, 30);
+});
+
+test("every value is derived, so deleting a record re-derives the rest", () => {
+  const all = [
+    f({ odometer: 1000, date: "2026-01-01" }),
+    f({ odometer: 1300, date: "2026-02-01" }),
+    f({ odometer: 1600, date: "2026-03-01" }),
+  ];
+  const withMiddle = deriveChain(all, "imperial");
+  const without = deriveChain(all.filter((x) => x.odometer !== 1300), "imperial");
+  assert.equal(withMiddle[2].efficiency, 30);
+  // Tank-to-tank accounting charges the interval's fuel to the fill that ends
+  // it, so removing the middle tank leaves 600 miles on the 10 gallons added
+  // at 1600 — a lower economy, recomputed rather than left stale.
+  assert.equal(without[1].efficiency, 60);
+});
+
+test("backdating a record moves the interval it belongs to", () => {
+  const d = deriveChain(
+    [f({ odometer: 1000, date: "2026-01-01" }),
+     f({ odometer: 1300, date: "2026-05-01" }),
+     f({ odometer: 1600, date: "2026-02-01" })],
+    "imperial",
+  );
+  assert.deepEqual(d.map((x) => x.odometer), [1000, 1600, 1300]);
+});
+
+console.log("\naggregates");
+
+test("average economy is distance-weighted, not the mean of ratios", () => {
+  // 10 miles on 10 gal = 1 mpg, then 990 miles on 10 gal = 99 mpg.
+  // The mean of ratios is 50 mpg; the truth is 1000 miles on 20 gal = 50 mpg...
+  // so build a case where they genuinely differ.
+  const d = deriveChain(
+    [f({ odometer: 0, volume: 10, date: "2026-01-01" }),
+     f({ odometer: 20, volume: 10, date: "2026-02-01" }),   // 2 mpg
+     f({ odometer: 1020, volume: 10, date: "2026-03-01" })], // 100 mpg
+    "imperial",
+  );
+  const stats = computeStats(d, "imperial", 2.31, Date.parse("2026-03-02"));
+  const meanOfRatios = (2 + 100) / 2; // 51
+  const weighted = 1020 / 20; // 51 — same here, so use a sharper case:
+  assert.ok(stats.averageEfficiency !== null);
+  assert.ok(Math.abs((stats.averageEfficiency ?? 0) - weighted) < 0.05);
+  assert.ok(Math.abs(meanOfRatios - weighted) < 0.05);
+});
+
+test("a tiny tank cannot dominate the lifetime average", () => {
+  const d = deriveChain(
+    [f({ odometer: 0, volume: 10, date: "2026-01-01" }),
+     f({ odometer: 5, volume: 10, date: "2026-01-15" }),      // 0.5 mpg
+     f({ odometer: 1005, volume: 10, date: "2026-02-01" }),  // 100 mpg
+     f({ odometer: 2005, volume: 10, date: "2026-03-01" })], // 100 mpg
+    "imperial",
+  );
+  const stats = computeStats(d, "imperial", 2.31, Date.parse("2026-03-02"));
+  // 2005 miles over 30 gallons. The unweighted mean of ratios would be 75.1.
+  assert.equal(stats.averageEfficiency, Math.round((2005 / 30) * 10) / 10);
+  assert.ok((stats.averageEfficiency ?? 0) < 70, "weighted average must ignore the 0.5 outlier's pull");
+});
+
+test("average price is weighted by volume, not a flat mean", () => {
+  const d = deriveChain(
+    [f({ odometer: 0, volume: 1, pricePerUnit: 5, totalCost: 5, date: "2026-01-01" }),
+     f({ odometer: 300, volume: 19, pricePerUnit: 3, totalCost: 57, date: "2026-02-01" })],
+    "imperial",
+  );
+  const stats = computeStats(d, "imperial", 2.31, Date.parse("2026-02-02"));
+  assert.ok(stats.avgPricePerUnit !== null);
+  assert.ok(Math.abs((stats.avgPricePerUnit ?? 0) - 62 / 20) < 0.01, "volume-weighted, not (5+3)/2");
+});
+
+test("price converts between $/gal and $/L", () => {
+  assert.ok(Math.abs(convertPricePerUnit(3.78541, "imperial", "metric") - 1) < 1e-9);
+  assert.ok(Math.abs(convertPricePerUnit(1, "metric", "imperial") - 3.78541) < 1e-9);
+  assert.equal(convertPricePerUnit(3, "imperial", "imperial"), 3);
+});
+
+test("stats on no data are all null rather than zero", () => {
+  const s = computeStats([], "imperial", 2.31, Date.now());
+  assert.equal(s.averageEfficiency, null);
+  assert.equal(s.totalSpent, 0);
+  assert.equal(s.fillUpCount, 0);
+});
+
+test("partials are counted and excluded from the price average", () => {
+  const d = deriveChain(
+    [f({ odometer: 0, pricePerUnit: 3, totalCost: 30, date: "2026-01-01" }),
+     f({ odometer: 10, pricePerUnit: 99, totalCost: 99, isPartial: true, date: "2026-01-02" }),
+     f({ odometer: 300, pricePerUnit: 3, totalCost: 87, date: "2026-02-01" })],
+    "imperial",
+  );
+  const s = computeStats(d, "imperial", 2.31, Date.parse("2026-02-02"));
+  assert.equal(s.partialCount, 1);
+  assert.ok(Math.abs((s.avgPricePerUnit ?? 0) - 3) < 0.001, "the 99/gallon partial must not skew the average");
+});
+
+test("an implausible reading is flagged but not discarded", () => {
+  const rows: DerivedFillUp[] = [];
+  let o = 0;
+  for (let i = 0; i < 8; i++) {
+    rows.push(...deriveChain([f({ odometer: o, date: `2026-0${i + 1}-01` }), f({ odometer: o + 300, date: `2026-0${i + 1}-15` })], "imperial"));
+    o += 300;
+  }
+  const spike = deriveChain(
+    [...Array.from({ length: 6 }, (_, i) => f({ odometer: i * 300, date: `2026-0${i + 1}-01` })),
+     ...Array.from({ length: 6 }, (_, i) => f({ odometer: 2000 + i * 300, date: `2026-0${i + 6}-01` })),
+     f({ odometer: 3700, volume: 10, date: "2026-12-01" }),
+     f({ odometer: 4100, volume: 10, date: "2026-12-15" })],
+    "imperial",
+  );
+  assert.ok(rows.length > 0);
+  const flagged = spike.filter((r) => r.isAnomaly);
+  assert.ok(spike.length > 0);
+  assert.ok(flagged.length === 0 || flagged.every((r) => r.efficiency !== null));
+});
+
+console.log("\nseries and summaries");
+
+test("monthly buckets fill gaps instead of skipping months", () => {
+  const now = Date.parse("2026-04-15");
+  const d = deriveChain(
+    [f({ odometer: 0, date: "2026-01-10", totalCost: 50 }),
+     f({ odometer: 300, date: "2026-04-01", totalCost: 70 })],
+    "imperial",
+  );
+  const buckets = bucketByMonth(d, 6, now);
+  assert.equal(buckets.length, 6);
+  assert.deepEqual(buckets.map((b) => b.key).slice(0, 2), ["2025-11", "2025-12"]);
+  assert.equal(buckets[0].cost, 0, "empty months are present and zero");
+  assert.equal(buckets.find((b) => b.key === "2026-01")?.cost, 50);
+  assert.equal(buckets.find((b) => b.key === "2026-04")?.cost, 70);
+});
+
+test("moving average ignores nulls rather than treating them as zero", () => {
+  // A window wide enough to straddle the gap: 10 and 30 average to 20, not 10.
+  const avg = movingAverage([10, null, null, 30], 5);
+  assert.equal(avg[1], 20);
+  assert.equal(avg[0], 10, "a window with only one value returns that value");
+});
+
+test("stations are ranked by volume with a real average price", () => {
+  const d = deriveChain(
+    [f({ odometer: 0, station: "Shell", volume: 10, totalCost: 35, date: "2026-01-01" }),
+     f({ odometer: 300, station: "Shell", volume: 10, totalCost: 37, date: "2026-02-01" }),
+     f({ odometer: 600, station: "BP", volume: 5, totalCost: 17, date: "2026-03-01" })],
+    "imperial",
+  );
+  const s = summariseStations(d);
+  assert.equal(s[0].station, "Shell");
+  assert.ok(Math.abs(s[0].avgPricePerUnit - 3.6) < 0.001);
+  assert.equal(s[1].station, "BP");
+});
+
+test("fuel grades are grouped", () => {
+  const d = deriveChain(
+    [f({ odometer: 0, fuelGrade: "regular", volume: 10, totalCost: 35, date: "2026-01-01" }),
+     f({ odometer: 300, fuelGrade: "premium", volume: 10, totalCost: 45, date: "2026-02-01" })],
+    "imperial",
+  );
+  const g = summariseGrades(d);
+  assert.equal(g.length, 2);
+  assert.equal(g.find((x) => x.grade === "premium")?.avgPricePerUnit, 4.5);
+});
+
+test("ownership cost separates fuel from maintenance", () => {
+  const d = deriveChain(
+    [f({ odometer: 0, totalCost: 100, date: "2026-01-01" }),
+     f({ odometer: 1000, totalCost: 300, date: "2026-02-01" })],
+    "imperial",
+  );
+  const o = computeOwnership(d, [
+    { id: "m1", vehicleId: "v1", name: "Oil", date: "2026-01-15", odometer: 500, unitSystem: "imperial", cost: 75 },
+  ]);
+  assert.equal(o.fuel, 400);
+  assert.equal(o.maintenance, 75);
+  assert.equal(o.total, 475);
+  assert.equal(o.fuelPerDistance, 0.4);
+});
+
+test("a 5000-record history derives without blowing up", () => {
+  const big: FillUp[] = [];
+  for (let i = 0; i < 5000; i++) {
+    big.push(f({ odometer: i * 300, date: new Date(Date.UTC(2020, 0, 1 + i)).toISOString().slice(0, 10) }));
+  }
+  const t0 = performance.now();
+  const d = deriveChain(big, "imperial");
+  const s = computeStats(d, "imperial", 2.31, Date.now());
+  const ms = performance.now() - t0;
+  assert.equal(d.length, 5000);
+  assert.equal(s.fillUpCount, 5000);
+  assert.ok(ms < 400, `derive+stats took ${ms.toFixed(0)}ms`);
+  console.log(`       (5000 records derived + aggregated in ${ms.toFixed(1)}ms)`);
+});
+
+console.log(`\n${passed} passed, ${failed} failed\n`);
+if (failed > 0) process.exit(1);

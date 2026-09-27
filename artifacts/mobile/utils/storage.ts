@@ -1,0 +1,170 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
+
+/**
+ * Persistence.
+ *
+ * Three things this fixes over writing a JSON blob by hand from each context:
+ *
+ *  1. Writes are debounced and serialised. Previously every single mutation
+ *     rewrote the entire history synchronously from inside a setState updater,
+ *     so a burst of edits meant a burst of full-history serialisations and a
+ *     race where the last writer was not necessarily the last edit.
+ *  2. Keys are split, so changing a setting does not rewrite every fill-up.
+ *  3. Every payload carries a version, so a future schema change has
+ *     something to migrate from instead of silently discarding a user's
+ *     history.
+ *
+ * NOTE: no try/catch with conditionals inside. Hermes V1 cannot compile it.
+ */
+
+const PREFIX = "@fuel_logger";
+const VERSION = 2;
+
+export const StorageKeys = {
+  fillUps: `${PREFIX}/fillups/v${VERSION}`,
+  settings: `${PREFIX}/settings/v${VERSION}`,
+  meta: `${PREFIX}/meta`,
+} as const;
+
+interface Envelope<T> {
+  v: number;
+  savedAt: number;
+  data: T;
+}
+
+export interface StorageStatus {
+  lastError: string | null;
+  lastSavedAt: number | null;
+  pendingWrites: number;
+}
+
+type Listener = (status: StorageStatus) => void;
+
+const status: StorageStatus = {
+  lastError: null,
+  lastSavedAt: null,
+  pendingWrites: 0,
+};
+const listeners = new Set<Listener>();
+
+function emit() {
+  for (const l of listeners) l({ ...status });
+}
+
+export function subscribeToStorageStatus(listener: Listener): () => void {
+  listeners.add(listener);
+  listener({ ...status });
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function getStorageStatus(): StorageStatus {
+  return { ...status };
+}
+
+/** Read a versioned payload, transparently accepting older shapes. */
+export async function loadJSON<T>(
+  key: string,
+  migrate: (raw: unknown) => T,
+  fallback: T,
+): Promise<T> {
+  const text = await AsyncStorage.getItem(key);
+  if (text === null) return fallback;
+
+  const parsed = JSON.parse(text) as unknown;
+  if (parsed !== null && typeof parsed === "object" && "data" in parsed) {
+    return migrate((parsed as Envelope<T>).data);
+  }
+  // Pre-versioning payloads were stored bare. Accept them rather than
+  // throwing the user's history away on upgrade.
+  return migrate(parsed);
+}
+
+interface QueueEntry {
+  key: string;
+  run: () => Promise<void>;
+}
+
+let queue: Promise<void> = Promise.resolve();
+const pending = new Map<string, QueueEntry>();
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+const DEBOUNCE_MS = 400;
+
+/**
+ * Queues a write. Repeated writes to the same key within the debounce window
+ * collapse into one, and writes never overlap, so the last edit is always the
+ * one that survives.
+ */
+export function queueWrite(key: string, data: unknown): void {
+  pending.set(key, {
+    key,
+    run: async () => {
+      const envelope: Envelope<unknown> = {
+        v: VERSION,
+        savedAt: Date.now(),
+        data,
+      };
+      await AsyncStorage.setItem(key, JSON.stringify(envelope));
+    },
+  });
+
+  status.pendingWrites = pending.size;
+  emit();
+
+  if (flushTimer) clearTimeout(flushTimer);
+  flushTimer = setTimeout(flush, DEBOUNCE_MS);
+}
+
+function flush(): void {
+  flushTimer = null;
+  const entries = [...pending.values()];
+  pending.clear();
+  status.pendingWrites = 0;
+  emit();
+
+  for (const entry of entries) {
+    queue = queue
+      .then(entry.run)
+      .then(() => {
+        status.lastSavedAt = Date.now();
+        status.lastError = null;
+        emit();
+      })
+      .catch((e: unknown) => {
+        status.lastError = e instanceof Error ? e.message : "Write failed";
+        emit();
+      });
+  }
+}
+
+/** Forces any debounced writes out now. Call before backgrounding the app. */
+export function flushWrites(): Promise<void> {
+  if (flushTimer) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  flush();
+  return queue;
+}
+
+export async function readAllKeys(): Promise<string[]> {
+  return AsyncStorage.getAllKeys();
+}
+
+export async function clearAll(): Promise<void> {
+  const keys = await AsyncStorage.getAllKeys();
+  const ours = keys.filter((k) => k.startsWith(PREFIX));
+  if (ours.length > 0) await AsyncStorage.multiRemove(ours);
+}
+
+/** Rough size of everything this app owns, for the Settings screen. */
+export async function measureUsage(): Promise<{ keys: number; bytes: number }> {
+  const keys = (await AsyncStorage.getAllKeys()).filter((k) =>
+    k.startsWith(PREFIX),
+  );
+  const entries = await AsyncStorage.multiGet(keys);
+  let bytes = 0;
+  for (const [, value] of entries) bytes += (value?.length ?? 0) * 2;
+  return { keys: keys.length, bytes };
+}

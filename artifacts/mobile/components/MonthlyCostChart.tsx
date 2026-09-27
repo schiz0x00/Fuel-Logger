@@ -25,7 +25,7 @@ const PAD_BOTTOM = 32;
 const NUM_MONTHS = 6;
 
 function niceMax(val: number): number {
-  if (val <= 0) return 100;
+  if (!Number.isFinite(val) || val <= 0) return 100;
   const mag = Math.pow(10, Math.floor(Math.log10(val)));
   const norm = val / mag;
   const nice = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10;
@@ -40,7 +40,11 @@ export default function MonthlyCostChart({ fillUps }: Props) {
 
   // Build last N months
   const months: MonthBucket[] = Array.from({ length: NUM_MONTHS }, (_, i) => {
-    const d = new Date(now.getFullYear(), now.getMonth() - (NUM_MONTHS - 1 - i), 1);
+    const d = new Date(
+      now.getFullYear(),
+      now.getMonth() - (NUM_MONTHS - 1 - i),
+      1,
+    );
     return {
       key: `${d.getFullYear()}-${d.getMonth()}`,
       label: d.toLocaleString("default", { month: "short" }),
@@ -54,9 +58,9 @@ export default function MonthlyCostChart({ fillUps }: Props) {
   for (const f of fillUps) {
     const d = new Date(f.date);
     const bucket = months.find(
-      (m) => m.year === d.getFullYear() && m.month === d.getMonth()
+      (m) => m.year === d.getFullYear() && m.month === d.getMonth(),
     );
-    if (bucket) {
+    if (bucket && Number.isFinite(f.totalCost)) {
       bucket.cost += f.totalCost;
       bucket.count += 1;
     }
@@ -116,7 +120,11 @@ export default function MonthlyCostChart({ fillUps }: Props) {
                     textAnchor="end"
                     fontFamily="Inter_400Regular"
                   >
-                    {tick === 0 ? "0" : tick >= 1000 ? `$${(tick / 1000).toFixed(1)}k` : `$${tick.toFixed(0)}`}
+                    {tick === 0
+                      ? "0"
+                      : tick >= 1000
+                        ? `$${(tick / 1000).toFixed(1)}k`
+                        : `$${tick.toFixed(0)}`}
                   </SvgText>
                 </G>
               );
@@ -130,7 +138,9 @@ export default function MonthlyCostChart({ fillUps }: Props) {
               const y = PAD_TOP + chartH - barH;
               const isCurrentMonth =
                 m.year === now.getFullYear() && m.month === now.getMonth();
-              const barColor = isCurrentMonth ? colors.primary : colors.primary + "88";
+              const barColor = isCurrentMonth
+                ? colors.primary
+                : colors.primary + "88";
 
               return (
                 <G key={m.key}>
@@ -191,9 +201,13 @@ export default function MonthlyCostChart({ fillUps }: Props) {
                     x={x + barW / 2}
                     y={PAD_TOP + chartH + 18}
                     fontSize={10}
-                    fill={isCurrentMonth ? colors.primary : colors.mutedForeground}
+                    fill={
+                      isCurrentMonth ? colors.primary : colors.mutedForeground
+                    }
                     textAnchor="middle"
-                    fontFamily={isCurrentMonth ? "Inter_700Bold" : "Inter_400Regular"}
+                    fontFamily={
+                      isCurrentMonth ? "Inter_700Bold" : "Inter_400Regular"
+                    }
                   >
                     {m.label}
                   </SvgText>
@@ -213,7 +227,7 @@ export default function MonthlyCostChart({ fillUps }: Props) {
               ? filled.reduce((s, m) => s + m.cost, 0) / filled.length
               : 0;
           const peak = months.reduce((best, m) =>
-            m.cost > best.cost ? m : best
+            m.cost > best.cost ? m : best,
           );
           return (
             <>
@@ -221,25 +235,41 @@ export default function MonthlyCostChart({ fillUps }: Props) {
                 <Text style={[styles.summaryVal, { color: colors.foreground }]}>
                   ${avgMonthly.toFixed(0)}
                 </Text>
-                <Text style={[styles.summaryLbl, { color: colors.mutedForeground }]}>
+                <Text
+                  style={[styles.summaryLbl, { color: colors.mutedForeground }]}
+                >
                   avg/month
                 </Text>
               </View>
-              <View style={[styles.summaryDivider, { backgroundColor: colors.border }]} />
+              <View
+                style={[
+                  styles.summaryDivider,
+                  { backgroundColor: colors.border },
+                ]}
+              />
               <View style={styles.summaryStat}>
                 <Text style={[styles.summaryVal, { color: colors.foreground }]}>
                   ${peak.cost.toFixed(0)}
                 </Text>
-                <Text style={[styles.summaryLbl, { color: colors.mutedForeground }]}>
+                <Text
+                  style={[styles.summaryLbl, { color: colors.mutedForeground }]}
+                >
                   peak ({peak.label})
                 </Text>
               </View>
-              <View style={[styles.summaryDivider, { backgroundColor: colors.border }]} />
+              <View
+                style={[
+                  styles.summaryDivider,
+                  { backgroundColor: colors.border },
+                ]}
+              />
               <View style={styles.summaryStat}>
                 <Text style={[styles.summaryVal, { color: colors.foreground }]}>
                   {months.reduce((s, m) => s + m.count, 0)}
                 </Text>
-                <Text style={[styles.summaryLbl, { color: colors.mutedForeground }]}>
+                <Text
+                  style={[styles.summaryLbl, { color: colors.mutedForeground }]}
+                >
                   fill-ups
                 </Text>
               </View>

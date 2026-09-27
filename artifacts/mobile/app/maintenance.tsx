@@ -17,7 +17,7 @@ import { KeyboardAwareScrollViewCompat } from "@/components/KeyboardAwareScrollV
 import { useSettings } from "@/context/SettingsContext";
 import { useFuel } from "@/context/FuelContext";
 import { useColors } from "@/hooks/useColors";
-import { distanceLabel } from "@/utils/units";
+import { distanceLabel, convertDistance } from "@/utils/units";
 
 const PRESET_NAMES = [
   "Oil Change",
@@ -44,15 +44,19 @@ export default function MaintenanceScreen() {
 
   const latestOdo =
     vehicleFillUps.length > 0
-      ? Math.max(...vehicleFillUps.map((f) => f.odometer))
+      ? Math.max(
+          ...vehicleFillUps.map((f) =>
+            convertDistance(f.odometer, f.unitSystem, unitSystem),
+          ),
+        )
       : 0;
 
   const [name, setName] = useState("");
   const [interval, setInterval] = useState(
-    String(PRESET_INTERVALS[unitSystem] ?? 5000)
+    String(PRESET_INTERVALS[unitSystem] ?? 5000),
   );
   const [lastOdo, setLastOdo] = useState(
-    latestOdo > 0 ? String(Math.round(latestOdo)) : ""
+    latestOdo > 0 ? String(Math.round(latestOdo)) : "",
   );
 
   const intervalRef = useRef<TextInput>(null);
@@ -70,7 +74,7 @@ export default function MaintenanceScreen() {
     if (!trimmedName) return;
     const intervalVal = parseFloat(interval);
     if (!intervalVal || intervalVal <= 0) return;
-    const lastOdoVal = parseFloat(lastOdo) || 0;
+    const lastOdoVal = parseFloat(lastOdo) || latestOdo;
 
     if (!activeVehicleId) return;
 
@@ -121,10 +125,8 @@ export default function MaintenanceScreen() {
                 style={({ pressed }) => [
                   styles.chip,
                   {
-                    backgroundColor:
-                      name === p ? colors.primary : colors.card,
-                    borderColor:
-                      name === p ? colors.primary : colors.border,
+                    backgroundColor: name === p ? colors.primary : colors.card,
+                    borderColor: name === p ? colors.primary : colors.border,
                     opacity: pressed ? 0.8 : 1,
                   },
                 ]}
@@ -202,9 +204,7 @@ export default function MaintenanceScreen() {
           <Text style={[styles.label, { color: colors.foreground }]}>
             Last service odometer ({distLbl})
           </Text>
-          <Text
-            style={[styles.fieldHint, { color: colors.mutedForeground }]}
-          >
+          <Text style={[styles.fieldHint, { color: colors.mutedForeground }]}>
             Leave blank to start from current odometer (
             {latestOdo > 0 ? Math.round(latestOdo).toLocaleString() : "no data"}
             )
@@ -213,9 +213,7 @@ export default function MaintenanceScreen() {
             ref={lastOdoRef}
             value={lastOdo}
             onChangeText={setLastOdo}
-            placeholder={
-              latestOdo > 0 ? String(Math.round(latestOdo)) : "0"
-            }
+            placeholder={latestOdo > 0 ? String(Math.round(latestOdo)) : "0"}
             placeholderTextColor={colors.mutedForeground}
             keyboardType="numeric"
             returnKeyType="done"

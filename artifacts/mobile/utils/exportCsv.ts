@@ -12,19 +12,27 @@ import { fillUpCo2Kg } from "@/utils/co2";
 function escapeCell(val: string | number | null | undefined): string {
   if (val === null || val === undefined) return "";
   const s = String(val);
+  let out = s;
   if (s.includes(",") || s.includes('"') || s.includes("\n")) {
-    return `"${s.replace(/"/g, '""')}"`;
+    out = `"${s.replace(/"/g, '""')}"`;
   }
-  return s;
+  if (/^[=+\-@]/.test(s)) {
+    out = "'" + out;
+  }
+  return out;
+}
+
+function finiteNum(n: number | undefined, digits: number): string {
+  return Number.isFinite(n) ? n.toFixed(digits) : "";
 }
 
 function row(...cells: (string | number | null | undefined)[]): string {
   return cells.map(escapeCell).join(",");
 }
 
-export function buildCsv(fillUps: FillUp[]): string {
+export function buildCsv(fillUps: FillUp[], kgPerLitre = 2.31): string {
   const sorted = [...fillUps].sort(
-    (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()
+    (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
   );
 
   const header = row(
@@ -40,7 +48,7 @@ export function buildCsv(fillUps: FillUp[]): string {
     "Efficiency Unit",
     "CO2 (kg)",
     "Notes",
-    "Vehicle ID"
+    "Vehicle ID",
   );
 
   const dataRows = sorted.map((f) =>
@@ -48,17 +56,17 @@ export function buildCsv(fillUps: FillUp[]): string {
       f.date,
       f.odometer,
       distanceLabel(f.unitSystem),
-      f.volume.toFixed(3),
+      finiteNum(f.volume, 3),
       volumeLabel(f.unitSystem),
-      f.pricePerUnit.toFixed(3),
+      finiteNum(f.pricePerUnit, 3),
       priceLabel(f.unitSystem),
-      f.totalCost.toFixed(2),
-      f.efficiency !== null ? f.efficiency.toFixed(2) : "",
+      finiteNum(f.totalCost, 2),
+      finiteNum(f.efficiency ?? undefined, 2),
       f.efficiency !== null ? efficiencyLabel(f.unitSystem) : "",
-      fillUpCo2Kg(f).toFixed(2),
+      finiteNum(fillUpCo2Kg(f, kgPerLitre), 2),
       f.notes,
-      f.vehicleId
-    )
+      f.vehicleId,
+    ),
   );
 
   return [header, ...dataRows].join("\r\n");
@@ -66,9 +74,10 @@ export function buildCsv(fillUps: FillUp[]): string {
 
 export async function shareCsv(
   fillUps: FillUp[],
-  filename = "fuel-history.csv"
+  filename = "fuel-history.csv",
+  kgPerLitre = 2.31,
 ): Promise<void> {
-  const csv = buildCsv(fillUps);
+  const csv = buildCsv(fillUps, kgPerLitre);
 
   if (Platform.OS === "web") {
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
@@ -83,7 +92,7 @@ export async function shareCsv(
     return;
   }
 
-  const FileSystem = await import("expo-file-system");
+  const FileSystem = await import("expo-file-system/legacy");
   const Sharing = await import("expo-sharing");
 
   const path = `${FileSystem.cacheDirectory}${filename}`;

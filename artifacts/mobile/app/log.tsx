@@ -46,7 +46,7 @@ function InputField({
   keyboardType: "numeric" | "decimal-pad" | "default";
   autoFocus?: boolean;
   hint?: string;
-  nextRef?: React.RefObject<TextInput>;
+  nextRef?: React.RefObject<TextInput | null>;
 }) {
   const colors = useColors();
   return (
@@ -120,7 +120,11 @@ export default function LogScreen() {
     vehicleFillUps.length > 0
       ? vehicleFillUps.reduce((best, f) => {
           const fOdo = convertDistance(f.odometer, f.unitSystem, unitSystem);
-          const bestOdo = convertDistance(best.odometer, best.unitSystem, unitSystem);
+          const bestOdo = convertDistance(
+            best.odometer,
+            best.unitSystem,
+            unitSystem,
+          );
           return fOdo > bestOdo ? f : best;
         })
       : null;
@@ -128,18 +132,29 @@ export default function LogScreen() {
     ? convertDistance(lastFillUp.odometer, lastFillUp.unitSystem, unitSystem)
     : null;
 
-  // Average gap between consecutive fill-ups (for gap warning)
-  const sortedByOdo = [...vehicleFillUps].sort(
-    (a, b) =>
-      convertDistance(a.odometer, a.unitSystem, unitSystem) -
-      convertDistance(b.odometer, b.unitSystem, unitSystem)
-  );
-  const gaps = sortedByOdo.slice(1).map((f, i) => {
-    return (
-      convertDistance(f.odometer, f.unitSystem, unitSystem) -
-      convertDistance(sortedByOdo[i].odometer, sortedByOdo[i].unitSystem, unitSystem)
+  // Average gap between consecutive fill-ups (for gap warning).
+  // Partial fill-ups don't reset the odometer and have null efficiency,
+  // so exclude them and skip negative/near-zero deltas.
+  const sortedByOdo = [...vehicleFillUps]
+    .filter((f) => !f.isPartial)
+    .sort(
+      (a, b) =>
+        convertDistance(a.odometer, a.unitSystem, unitSystem) -
+        convertDistance(b.odometer, b.unitSystem, unitSystem),
     );
-  });
+  const gaps = sortedByOdo
+    .slice(1)
+    .map((f, i) => {
+      return (
+        convertDistance(f.odometer, f.unitSystem, unitSystem) -
+        convertDistance(
+          sortedByOdo[i].odometer,
+          sortedByOdo[i].unitSystem,
+          unitSystem,
+        )
+      );
+    })
+    .filter((g) => g > 1);
   const avgGap =
     gaps.length > 0 ? gaps.reduce((a, b) => a + b, 0) / gaps.length : null;
 
@@ -160,7 +175,7 @@ export default function LogScreen() {
     lastFillUp !== null
       ? Math.floor(
           (Date.now() - new Date(lastFillUp.date).getTime()) /
-            (1000 * 60 * 60 * 24)
+            (1000 * 60 * 60 * 24),
         )
       : null;
 
@@ -203,14 +218,25 @@ export default function LogScreen() {
       return;
     }
     if (isNaN(vol) || vol <= 0) {
-      Alert.alert("Invalid volume", `Please enter a valid amount in ${volLabel}.`);
+      Alert.alert(
+        "Invalid volume",
+        `Please enter a valid amount in ${volLabel}.`,
+      );
       return;
     }
     if (isNaN(ppu) || ppu <= 0) {
       Alert.alert("Invalid price", `Please enter a valid price ${prLabel}.`);
       return;
     }
-    const finalCost = isNaN(cost) ? vol * ppu : cost;
+    let finalCost = vol * ppu;
+    if (isFinite(cost) && cost > 0) finalCost = cost;
+    if (!isFinite(finalCost) || finalCost <= 0) {
+      Alert.alert(
+        "Invalid total cost",
+        "Please enter a valid total cost, or leave it blank to auto-calculate.",
+      );
+      return;
+    }
 
     // Compute expected efficiency to check for personal best
     const expectedEff =
@@ -219,6 +245,7 @@ export default function LogScreen() {
         : null;
 
     const isPB =
+      !isPartial &&
       expectedEff !== null &&
       (stats.bestEfficiency === null ||
         (higher && expectedEff > stats.bestEfficiency) ||
@@ -267,7 +294,12 @@ export default function LogScreen() {
           }}
           style={[styles.settingsBtn, { backgroundColor: colors.primary }]}
         >
-          <Text style={[styles.settingsBtnText, { color: colors.primaryForeground }]}>
+          <Text
+            style={[
+              styles.settingsBtnText,
+              { color: colors.primaryForeground },
+            ]}
+          >
             Go to Settings
           </Text>
         </Pressable>
@@ -289,8 +321,14 @@ export default function LogScreen() {
         {/* Vehicle badge */}
         <View style={[styles.vehicleBadge, { backgroundColor: colors.accent }]}>
           <Feather name="truck" size={13} color={colors.accentForeground} />
-          <Text style={[styles.vehicleBadgeText, { color: colors.accentForeground }]}>
-            {activeVehicle.year} {activeVehicle.make} {activeVehicle.model} — {effLabel}
+          <Text
+            style={[
+              styles.vehicleBadgeText,
+              { color: colors.accentForeground },
+            ]}
+          >
+            {activeVehicle.year} {activeVehicle.make} {activeVehicle.model} —{" "}
+            {effLabel}
           </Text>
         </View>
 
@@ -303,13 +341,15 @@ export default function LogScreen() {
             ]}
           >
             <Feather name="info" size={13} color={colors.mutedForeground} />
-            <Text style={[styles.infoBannerText, { color: colors.mutedForeground }]}>
+            <Text
+              style={[styles.infoBannerText, { color: colors.mutedForeground }]}
+            >
               Last reading: {lastOdo.toLocaleString()} {distLabel}
               {daysSinceLast !== null && daysSinceLast > 0
                 ? ` · ${daysSinceLast}d ago`
                 : daysSinceLast === 0
-                ? " · today"
-                : ""}
+                  ? " · today"
+                  : ""}
             </Text>
           </View>
         )}
@@ -335,8 +375,8 @@ export default function LogScreen() {
           >
             <Text style={styles.warningIcon}>⚠️</Text>
             <Text style={[styles.warningText, { color: "#B45309" }]}>
-              Large gap ({gapToLast!.toFixed(0)} {distLabel}) — did you miss a fill-up?
-              Your average is {avgGap!.toFixed(0)} {distLabel}.
+              Large gap ({gapToLast!.toFixed(0)} {distLabel}) — did you miss a
+              fill-up? Your average is {avgGap!.toFixed(0)} {distLabel}.
             </Text>
           </View>
         )}
@@ -398,11 +438,14 @@ export default function LogScreen() {
           value={station}
           onChange={setStation}
           placeholder="e.g. Shell, Costco, BP"
+          keyboardType="default"
         />
 
         {/* Fill type */}
         <View style={styles.fieldWrapper}>
-          <Text style={[styles.fieldLabel, { color: colors.foreground }]}>Fill Type</Text>
+          <Text style={[styles.fieldLabel, { color: colors.foreground }]}>
+            Fill Type
+          </Text>
           <View style={styles.chipRow}>
             {([false, true] as const).map((partial) => {
               const active = isPartial === partial;
@@ -418,7 +461,16 @@ export default function LogScreen() {
                     },
                   ]}
                 >
-                  <Text style={[styles.typeChipText, { color: active ? colors.primaryForeground : colors.foreground }]}>
+                  <Text
+                    style={[
+                      styles.typeChipText,
+                      {
+                        color: active
+                          ? colors.primaryForeground
+                          : colors.foreground,
+                      },
+                    ]}
+                  >
                     {partial ? "Partial" : "Full Fill-Up"}
                   </Text>
                 </Pressable>
@@ -426,7 +478,9 @@ export default function LogScreen() {
             })}
           </View>
           {isPartial && (
-            <Text style={[styles.partialHint, { color: colors.mutedForeground }]}>
+            <Text
+              style={[styles.partialHint, { color: colors.mutedForeground }]}
+            >
               Efficiency won't be calculated for partial fill-ups
             </Text>
           )}
@@ -434,7 +488,9 @@ export default function LogScreen() {
 
         {/* Fuel grade */}
         <View style={styles.fieldWrapper}>
-          <Text style={[styles.fieldLabel, { color: colors.foreground }]}>Fuel Grade (optional)</Text>
+          <Text style={[styles.fieldLabel, { color: colors.foreground }]}>
+            Fuel Grade (optional)
+          </Text>
           <View style={styles.chipRow}>
             {(["regular", "midgrade", "premium"] as FuelGrade[]).map((g) => {
               const gradeLabel: Record<FuelGrade, string> = {
@@ -457,7 +513,16 @@ export default function LogScreen() {
                     },
                   ]}
                 >
-                  <Text style={[styles.typeChipText, { color: active ? colors.primaryForeground : colors.foreground }]}>
+                  <Text
+                    style={[
+                      styles.typeChipText,
+                      {
+                        color: active
+                          ? colors.primaryForeground
+                          : colors.foreground,
+                      },
+                    ]}
+                  >
                     {gradeLabel[g]}
                   </Text>
                 </Pressable>
@@ -469,7 +534,7 @@ export default function LogScreen() {
         {/* Trip picker */}
         {(() => {
           const vehicleActiveTrips = trips.filter(
-            (t) => t.vehicleId === activeVehicleId && !t.endedAt
+            (t) => t.vehicleId === activeVehicleId && !t.endedAt,
           );
           if (vehicleActiveTrips.length === 0) return null;
           return (
@@ -486,7 +551,9 @@ export default function LogScreen() {
                       backgroundColor:
                         selectedTripId === null ? colors.primary : colors.card,
                       borderColor:
-                        selectedTripId === null ? colors.primary : colors.border,
+                        selectedTripId === null
+                          ? colors.primary
+                          : colors.border,
                     },
                   ]}
                 >
@@ -512,9 +579,13 @@ export default function LogScreen() {
                       styles.tripChip,
                       {
                         backgroundColor:
-                          selectedTripId === t.id ? colors.primary : colors.card,
+                          selectedTripId === t.id
+                            ? colors.primary
+                            : colors.card,
                         borderColor:
-                          selectedTripId === t.id ? colors.primary : colors.border,
+                          selectedTripId === t.id
+                            ? colors.primary
+                            : colors.border,
                       },
                     ]}
                   >
@@ -559,7 +630,9 @@ export default function LogScreen() {
           ]}
         >
           <Feather name="check" size={18} color={colors.primaryForeground} />
-          <Text style={[styles.saveBtnText, { color: colors.primaryForeground }]}>
+          <Text
+            style={[styles.saveBtnText, { color: colors.primaryForeground }]}
+          >
             Save Fill-Up
           </Text>
         </Pressable>
@@ -596,13 +669,17 @@ export default function LogScreen() {
             )}
             <Pressable
               onPress={() => {
-                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                Haptics.notificationAsync(
+                  Haptics.NotificationFeedbackType.Success,
+                );
                 setShowPBModal(false);
                 router.back();
               }}
               style={[styles.pbBtn, { backgroundColor: colors.primary }]}
             >
-              <Text style={[styles.pbBtnText, { color: colors.primaryForeground }]}>
+              <Text
+                style={[styles.pbBtnText, { color: colors.primaryForeground }]}
+              >
                 Continue
               </Text>
             </Pressable>

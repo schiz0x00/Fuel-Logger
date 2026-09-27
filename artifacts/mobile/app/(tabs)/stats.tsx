@@ -15,10 +15,10 @@ import { useFuel } from "@/context/FuelContext";
 import { useColors } from "@/hooks/useColors";
 import {
   convertDistance,
+  convertEfficiency,
   convertVolume,
   distanceLabel,
   efficiencyLabel,
-  fromMpg,
   isHigherBetter,
   toMpg,
   volumeLabel,
@@ -38,7 +38,7 @@ import {
 type Period = "10" | "30d" | "90d" | "all";
 
 const PERIODS: { key: Period; label: string }[] = [
-  { key: "10",  label: "Last 10" },
+  { key: "10", label: "Last 10" },
   { key: "30d", label: "30 days" },
   { key: "90d", label: "90 days" },
   { key: "all", label: "All time" },
@@ -97,9 +97,7 @@ export default function StatsScreen() {
     }
     const days = period === "30d" ? 30 : 90;
     const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
-    return vehicleFillUps.filter(
-      (f) => new Date(f.date).getTime() >= cutoff
-    );
+    return vehicleFillUps.filter((f) => new Date(f.date).getTime() >= cutoff);
   }, [vehicleFillUps, period]);
 
   // Compute stats for filtered set
@@ -111,47 +109,50 @@ export default function StatsScreen() {
     const avgEff =
       effs.length > 0 ? effs.reduce((a, b) => a + b, 0) / effs.length : null;
     const bestEff =
-      effs.length > 0
-        ? higher
-          ? Math.max(...effs)
-          : Math.min(...effs)
-        : null;
+      effs.length > 0 ? (higher ? Math.max(...effs) : Math.min(...effs)) : null;
     const worstEff =
-      effs.length > 0
-        ? higher
-          ? Math.min(...effs)
-          : Math.max(...effs)
-        : null;
+      effs.length > 0 ? (higher ? Math.min(...effs) : Math.max(...effs)) : null;
 
     const totalSpent = filteredFillUps.reduce((s, f) => s + f.totalCost, 0);
     const totalVol = filteredFillUps.reduce(
       (s, f) => s + convertVolume(f.volume, f.unitSystem, unitSystem),
-      0
+      0,
     );
     const odos = filteredFillUps.map((f) =>
-      convertDistance(f.odometer, f.unitSystem, unitSystem)
+      convertDistance(f.odometer, f.unitSystem, unitSystem),
     );
     const totalDist =
       odos.length >= 2 ? Math.max(...odos) - Math.min(...odos) : 0;
     const costPerDist = totalDist > 0 ? totalSpent / totalDist : null;
 
-    return { avgEff, bestEff, worstEff, totalSpent, totalVol, totalDist, costPerDist };
+    return {
+      avgEff,
+      bestEff,
+      worstEff,
+      totalSpent,
+      totalVol,
+      totalDist,
+      costPerDist,
+    };
   }, [filteredFillUps, unitSystem, higher]);
 
   // Use filtered or all-time depending on period
-  const displayStats = period === "all" ? {
-    avgEff: stats.averageEfficiency,
-    bestEff: stats.bestEfficiency,
-    worstEff: stats.worstEfficiency,
-    totalSpent: stats.totalSpent,
-    totalVol: stats.totalVolume,
-    totalDist: stats.totalDistance,
-    costPerDist: stats.costPerDistance,
-    fillUpCount: stats.fillUpCount,
-  } : {
-    ...fStats,
-    fillUpCount: filteredFillUps.length,
-  };
+  const displayStats =
+    period === "all"
+      ? {
+          avgEff: stats.averageEfficiency,
+          bestEff: stats.bestEfficiency,
+          worstEff: stats.worstEfficiency,
+          totalSpent: stats.totalSpent,
+          totalVol: stats.totalVolume,
+          totalDist: stats.totalDistance,
+          costPerDist: stats.costPerDistance,
+          fillUpCount: stats.fillUpCount,
+        }
+      : {
+          ...fStats,
+          fillUpCount: filteredFillUps.length,
+        };
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -160,8 +161,7 @@ export default function StatsScreen() {
           styles.scroll,
           {
             paddingTop: topPad + 16,
-            paddingBottom:
-              Platform.OS === "web" ? 34 + 84 : insets.bottom + 84,
+            paddingBottom: Platform.OS === "web" ? 34 + 84 : insets.bottom + 84,
           },
         ]}
         showsVerticalScrollIndicator={false}
@@ -199,8 +199,11 @@ export default function StatsScreen() {
             );
           })}
           {period !== "all" && (
-            <Text style={[styles.periodCount, { color: colors.mutedForeground }]}>
-              {filteredFillUps.length} fill-up{filteredFillUps.length !== 1 ? "s" : ""}
+            <Text
+              style={[styles.periodCount, { color: colors.mutedForeground }]}
+            >
+              {filteredFillUps.length} fill-up
+              {filteredFillUps.length !== 1 ? "s" : ""}
             </Text>
           )}
         </View>
@@ -321,14 +324,14 @@ export default function StatsScreen() {
                     style={[styles.co2Hint, { color: colors.mutedForeground }]}
                   >
                     {activeVehicle
-                      ? (
+                      ? ((
                           {
                             gasoline: "gasoline",
                             diesel: "diesel",
                             e85: "E85",
                             hybrid: "hybrid",
                           } as Record<string, string>
-                        )[activeVehicle.fuelType] ?? "gasoline"
+                        )[activeVehicle.fuelType] ?? "gasoline")
                       : "gasoline"}{" "}
                     estimate
                   </Text>
@@ -372,10 +375,7 @@ export default function StatsScreen() {
                 </View>
 
                 <View
-                  style={[
-                    styles.co2Footer,
-                    { borderTopColor: colors.border },
-                  ]}
+                  style={[styles.co2Footer, { borderTopColor: colors.border }]}
                 >
                   <Text
                     style={[
@@ -406,92 +406,122 @@ export default function StatsScreen() {
         <MonthlyCostChart fillUps={vehicleFillUps} />
 
         {/* Fill-up frequency patterns */}
-        {vehicleFillUps.length >= 2 && (() => {
-          const sorted = [...vehicleFillUps].sort(
-            (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()
-          );
-          // Avg days between fill-ups
-          let totalGap = 0;
-          for (let i = 1; i < sorted.length; i++) {
-            totalGap +=
-              (new Date(sorted[i].date).getTime() -
-                new Date(sorted[i - 1].date).getTime()) /
-              (1000 * 60 * 60 * 24);
-          }
-          const avgDays = totalGap / (sorted.length - 1);
+        {vehicleFillUps.length >= 2 &&
+          (() => {
+            const sorted = [...vehicleFillUps].sort(
+              (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
+            );
+            // Avg days between fill-ups
+            let totalGap = 0;
+            for (let i = 1; i < sorted.length; i++) {
+              totalGap +=
+                (new Date(sorted[i].date).getTime() -
+                  new Date(sorted[i - 1].date).getTime()) /
+                (1000 * 60 * 60 * 24);
+            }
+            const avgDays = totalGap / (sorted.length - 1);
 
-          // Most active day of week
-          const dayCounts: Record<number, number> = {};
-          for (const f of vehicleFillUps) {
-            const d = new Date(f.date).getDay();
-            dayCounts[d] = (dayCounts[d] ?? 0) + 1;
-          }
-          const peakDay = Object.entries(dayCounts).sort(
-            ([, a], [, b]) => b - a
-          )[0];
-          const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-          const peakDayName = peakDay ? dayNames[Number(peakDay[0])] : "—";
+            // Most active day of week
+            const dayCounts: Record<number, number> = {};
+            for (const f of vehicleFillUps) {
+              const d = new Date(f.date).getDay();
+              dayCounts[d] = (dayCounts[d] ?? 0) + 1;
+            }
+            const peakDay = Object.entries(dayCounts).sort(
+              ([, a], [, b]) => b - a,
+            )[0];
+            const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+            const peakDayName = peakDay ? dayNames[Number(peakDay[0])] : "—";
 
-          // Fill-ups per month average
-          const firstDate = new Date(sorted[0].date);
-          const lastDate = new Date(sorted[sorted.length - 1].date);
-          const monthsSpanned =
-            (lastDate.getFullYear() - firstDate.getFullYear()) * 12 +
-            (lastDate.getMonth() - firstDate.getMonth()) +
-            1;
-          const fillUpsPerMonth =
-            monthsSpanned > 0
-              ? vehicleFillUps.length / monthsSpanned
-              : vehicleFillUps.length;
+            // Fill-ups per month average
+            const firstDate = new Date(sorted[0].date);
+            const lastDate = new Date(sorted[sorted.length - 1].date);
+            const monthsSpanned =
+              (lastDate.getFullYear() - firstDate.getFullYear()) * 12 +
+              (lastDate.getMonth() - firstDate.getMonth()) +
+              1;
+            const fillUpsPerMonth =
+              monthsSpanned > 0
+                ? vehicleFillUps.length / monthsSpanned
+                : vehicleFillUps.length;
 
-          return (
-            <View
-              style={[
-                styles.patternCard,
-                { backgroundColor: colors.card, borderColor: colors.border },
-              ]}
-            >
-              <Text style={[styles.patternTitle, { color: colors.foreground }]}>
-                Fill-up Patterns
-              </Text>
-              <View style={styles.patternGrid}>
-                <View style={styles.patternItem}>
-                  <Feather name="clock" size={16} color={colors.primary} />
-                  <Text style={[styles.patternVal, { color: colors.foreground }]}>
-                    {avgDays.toFixed(1)}d
-                  </Text>
-                  <Text style={[styles.patternLbl, { color: colors.mutedForeground }]}>
-                    avg gap
-                  </Text>
-                </View>
-                <View
-                  style={[styles.patternDivider, { backgroundColor: colors.border }]}
-                />
-                <View style={styles.patternItem}>
-                  <Feather name="calendar" size={16} color={colors.primary} />
-                  <Text style={[styles.patternVal, { color: colors.foreground }]}>
-                    {peakDayName}
-                  </Text>
-                  <Text style={[styles.patternLbl, { color: colors.mutedForeground }]}>
-                    busiest day
-                  </Text>
-                </View>
-                <View
-                  style={[styles.patternDivider, { backgroundColor: colors.border }]}
-                />
-                <View style={styles.patternItem}>
-                  <Feather name="repeat" size={16} color={colors.primary} />
-                  <Text style={[styles.patternVal, { color: colors.foreground }]}>
-                    {fillUpsPerMonth.toFixed(1)}
-                  </Text>
-                  <Text style={[styles.patternLbl, { color: colors.mutedForeground }]}>
-                    /month
-                  </Text>
+            return (
+              <View
+                style={[
+                  styles.patternCard,
+                  { backgroundColor: colors.card, borderColor: colors.border },
+                ]}
+              >
+                <Text
+                  style={[styles.patternTitle, { color: colors.foreground }]}
+                >
+                  Fill-up Patterns
+                </Text>
+                <View style={styles.patternGrid}>
+                  <View style={styles.patternItem}>
+                    <Feather name="clock" size={16} color={colors.primary} />
+                    <Text
+                      style={[styles.patternVal, { color: colors.foreground }]}
+                    >
+                      {avgDays.toFixed(1)}d
+                    </Text>
+                    <Text
+                      style={[
+                        styles.patternLbl,
+                        { color: colors.mutedForeground },
+                      ]}
+                    >
+                      avg gap
+                    </Text>
+                  </View>
+                  <View
+                    style={[
+                      styles.patternDivider,
+                      { backgroundColor: colors.border },
+                    ]}
+                  />
+                  <View style={styles.patternItem}>
+                    <Feather name="calendar" size={16} color={colors.primary} />
+                    <Text
+                      style={[styles.patternVal, { color: colors.foreground }]}
+                    >
+                      {peakDayName}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.patternLbl,
+                        { color: colors.mutedForeground },
+                      ]}
+                    >
+                      busiest day
+                    </Text>
+                  </View>
+                  <View
+                    style={[
+                      styles.patternDivider,
+                      { backgroundColor: colors.border },
+                    ]}
+                  />
+                  <View style={styles.patternItem}>
+                    <Feather name="repeat" size={16} color={colors.primary} />
+                    <Text
+                      style={[styles.patternVal, { color: colors.foreground }]}
+                    >
+                      {fillUpsPerMonth.toFixed(1)}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.patternLbl,
+                        { color: colors.mutedForeground },
+                      ]}
+                    >
+                      /month
+                    </Text>
+                  </View>
                 </View>
               </View>
-            </View>
-          );
-        })()}
+            );
+          })()}
 
         {vehicleFillUps.length === 0 && (
           <View style={styles.empty}>
@@ -509,17 +539,25 @@ export default function StatsScreen() {
           </View>
         )}
 
-        {period !== "all" && filteredFillUps.length === 0 && vehicleFillUps.length > 0 && (
-          <View style={styles.empty}>
-            <Feather name="calendar" size={40} color={colors.mutedForeground} />
-            <Text style={[styles.emptyTitle, { color: colors.foreground }]}>
-              No fill-ups in this period
-            </Text>
-            <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>
-              Try a wider time range
-            </Text>
-          </View>
-        )}
+        {period !== "all" &&
+          filteredFillUps.length === 0 &&
+          vehicleFillUps.length > 0 && (
+            <View style={styles.empty}>
+              <Feather
+                name="calendar"
+                size={40}
+                color={colors.mutedForeground}
+              />
+              <Text style={[styles.emptyTitle, { color: colors.foreground }]}>
+                No fill-ups in this period
+              </Text>
+              <Text
+                style={[styles.emptyText, { color: colors.mutedForeground }]}
+              >
+                Try a wider time range
+              </Text>
+            </View>
+          )}
       </ScrollView>
     </View>
   );

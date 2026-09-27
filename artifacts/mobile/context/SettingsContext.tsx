@@ -9,6 +9,8 @@ import React, {
 } from "react";
 import { Appearance } from "react-native";
 
+import { normalizeSettings } from "@/utils/dataValidation";
+import { createId } from "@/utils/id";
 import { UnitSystem } from "@/utils/units";
 import { FuelType, DEFAULT_FUEL_TYPE } from "@/utils/co2";
 
@@ -76,7 +78,9 @@ interface SettingsContextType {
   setActiveVehicleId: (id: string | null) => void;
   setRemindersEnabled: (v: boolean) => void;
   setReminderDaysBefore: (v: number) => void;
-  addMaintenanceReminder: (data: Omit<MaintenanceReminder, "id">) => MaintenanceReminder;
+  addMaintenanceReminder: (
+    data: Omit<MaintenanceReminder, "id">,
+  ) => MaintenanceReminder;
   deleteMaintenanceReminder: (id: string) => void;
   markMaintenanceDone: (id: string, currentOdometer: number) => void;
   addTrip: (data: Omit<Trip, "id" | "createdAt">) => Trip;
@@ -113,19 +117,16 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     AsyncStorage.getItem(STORAGE_KEY)
       .then((raw) => {
-        if (raw) {
-          const parsed = JSON.parse(raw) as Partial<PersistedSettings>;
-          // Back-fill fuelType for vehicles saved before this field existed
-          const vehicles = (parsed.vehicles ?? []).map((v) => ({
-            ...v,
-            fuelType: v.fuelType ?? DEFAULT_FUEL_TYPE,
-          }));
-          const next = { ...DEFAULT, ...parsed, vehicles };
+        if (!raw) return;
+        try {
+          const next = normalizeSettings(JSON.parse(raw));
           setState(next);
           applyColorScheme(next.colorScheme);
+        } catch (e) {
+          console.warn("Failed to parse settings", e);
         }
       })
-      .catch(() => {})
+      .catch((e) => console.warn("Failed to load settings", e))
       .finally(() => setLoading(false));
   }, []);
 
@@ -141,17 +142,23 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         return next;
       });
     },
-    [persist]
+    [persist],
   );
 
-  const setUnitSystem = useCallback((u: UnitSystem) => update({ unitSystem: u }), [update]);
-  const setMonthlyBudget = useCallback((v: number | null) => update({ monthlyBudget: v }), [update]);
+  const setUnitSystem = useCallback(
+    (u: UnitSystem) => update({ unitSystem: u }),
+    [update],
+  );
+  const setMonthlyBudget = useCallback(
+    (v: number | null) => update({ monthlyBudget: v }),
+    [update],
+  );
   const setColorScheme = useCallback(
     (scheme: "light" | "dark" | "system") => {
       applyColorScheme(scheme);
       update({ colorScheme: scheme });
     },
-    [update]
+    [update],
   );
   const restoreSettings = useCallback(async (data: PersistedSettings) => {
     const vehicles = (data.vehicles ?? []).map((v) => ({
@@ -167,9 +174,9 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const addVehicle = useCallback(
     (data: Omit<Vehicle, "id">) => {
       const newVehicle: Vehicle = {
-        fuelType: DEFAULT_FUEL_TYPE,
         ...data,
-        id: Date.now().toString() + Math.random().toString(36).slice(2, 7),
+        fuelType: data.fuelType ?? DEFAULT_FUEL_TYPE,
+        id: createId(),
       };
       setState((prev) => {
         const vehicles = [...prev.vehicles, newVehicle];
@@ -180,21 +187,21 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       });
       return newVehicle;
     },
-    [persist]
+    [persist],
   );
 
   const updateVehicle = useCallback(
     (id: string, patch: Partial<Omit<Vehicle, "id">>) => {
       setState((prev) => {
         const vehicles = prev.vehicles.map((v) =>
-          v.id === id ? { ...v, ...patch } : v
+          v.id === id ? { ...v, ...patch } : v,
         );
         const next = { ...prev, vehicles };
         persist(next);
         return next;
       });
     },
-    [persist]
+    [persist],
   );
 
   const deleteVehicle = useCallback(
@@ -202,28 +209,30 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       setState((prev) => {
         const vehicles = prev.vehicles.filter((v) => v.id !== id);
         const activeVehicleId =
-          prev.activeVehicleId === id ? (vehicles[0]?.id ?? null) : prev.activeVehicleId;
+          prev.activeVehicleId === id
+            ? (vehicles[0]?.id ?? null)
+            : prev.activeVehicleId;
         const next = { ...prev, vehicles, activeVehicleId };
         persist(next);
         return next;
       });
     },
-    [persist]
+    [persist],
   );
 
   const setActiveVehicleId = useCallback(
     (id: string | null) => update({ activeVehicleId: id }),
-    [update]
+    [update],
   );
 
   const setRemindersEnabled = useCallback(
     (v: boolean) => update({ remindersEnabled: v }),
-    [update]
+    [update],
   );
 
   const setReminderDaysBefore = useCallback(
     (v: number) => update({ reminderDaysBefore: v }),
-    [update]
+    [update],
   );
 
   const addMaintenanceReminder = useCallback(
@@ -233,40 +242,45 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         id: Date.now().toString() + Math.random().toString(36).slice(2, 7),
       };
       setState((prev) => {
-        const maintenanceReminders = [...prev.maintenanceReminders, newReminder];
+        const maintenanceReminders = [
+          ...prev.maintenanceReminders,
+          newReminder,
+        ];
         const next = { ...prev, maintenanceReminders };
         persist(next);
         return next;
       });
       return newReminder;
     },
-    [persist]
+    [persist],
   );
 
   const deleteMaintenanceReminder = useCallback(
     (id: string) => {
       setState((prev) => {
-        const maintenanceReminders = prev.maintenanceReminders.filter((r) => r.id !== id);
-        const next = { ...prev, maintenanceReminders };
-        persist(next);
-        return next;
-      });
-    },
-    [persist]
-  );
-
-  const markMaintenanceDone = useCallback(
-    (id: string, currentOdometer: number) => {
-      setState((prev) => {
-        const maintenanceReminders = prev.maintenanceReminders.map((r) =>
-          r.id === id ? { ...r, lastServiceOdometer: currentOdometer } : r
+        const maintenanceReminders = prev.maintenanceReminders.filter(
+          (r) => r.id !== id,
         );
         const next = { ...prev, maintenanceReminders };
         persist(next);
         return next;
       });
     },
-    [persist]
+    [persist],
+  );
+
+  const markMaintenanceDone = useCallback(
+    (id: string, currentOdometer: number) => {
+      setState((prev) => {
+        const maintenanceReminders = prev.maintenanceReminders.map((r) =>
+          r.id === id ? { ...r, lastServiceOdometer: currentOdometer } : r,
+        );
+        const next = { ...prev, maintenanceReminders };
+        persist(next);
+        return next;
+      });
+    },
+    [persist],
   );
 
   const addTrip = useCallback(
@@ -284,21 +298,21 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       });
       return newTrip;
     },
-    [persist]
+    [persist],
   );
 
   const endTrip = useCallback(
     (id: string) => {
       setState((prev) => {
         const trips = prev.trips.map((t) =>
-          t.id === id ? { ...t, endedAt: new Date().toISOString() } : t
+          t.id === id ? { ...t, endedAt: new Date().toISOString() } : t,
         );
         const next = { ...prev, trips };
         persist(next);
         return next;
       });
     },
-    [persist]
+    [persist],
   );
 
   const deleteTrip = useCallback(
@@ -310,12 +324,12 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         return next;
       });
     },
-    [persist]
+    [persist],
   );
 
   const activeVehicle = useMemo(
     () => state.vehicles.find((v) => v.id === state.activeVehicleId) ?? null,
-    [state.vehicles, state.activeVehicleId]
+    [state.vehicles, state.activeVehicleId],
   );
 
   return (

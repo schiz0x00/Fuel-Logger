@@ -31,7 +31,9 @@ interface Props {
 }
 
 function formatDate(iso: string) {
-  return new Date(iso).toLocaleDateString(undefined, {
+  const t = new Date(iso);
+  if (Number.isNaN(t.getTime())) return "—";
+  return t.toLocaleDateString(undefined, {
     month: "short",
     day: "numeric",
     year: "numeric",
@@ -53,7 +55,11 @@ export default function FillUpCard({
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     Alert.alert("Delete Fill-Up", "Remove this fill-up entry?", [
       { text: "Cancel", style: "cancel" },
-      { text: "Delete", style: "destructive", onPress: () => onDelete(fillUp.id) },
+      {
+        text: "Delete",
+        style: "destructive",
+        onPress: () => onDelete(fillUp.id),
+      },
     ]);
   }
 
@@ -85,8 +91,8 @@ export default function FillUpCard({
     displayUnitSystem === undefined || fillUp.unitSystem === displayUnitSystem
       ? fillUp.pricePerUnit
       : fillUp.unitSystem === "imperial"
-      ? fillUp.pricePerUnit / L_PER_GAL
-      : fillUp.pricePerUnit * L_PER_GAL;
+        ? fillUp.pricePerUnit / L_PER_GAL
+        : fillUp.pricePerUnit * L_PER_GAL;
 
   const priceDelta =
     avgPricePerUnit && avgPricePerUnit > 0
@@ -98,8 +104,8 @@ export default function FillUpCard({
       ? priceDelta > 0.05
         ? { arrow: "▲", color: "#DC2626" }
         : priceDelta < -0.05
-        ? { arrow: "▼", color: "#16A34A" }
-        : null
+          ? { arrow: "▼", color: "#16A34A" }
+          : null
       : null;
 
   return (
@@ -131,15 +137,20 @@ export default function FillUpCard({
         <View style={styles.badgeGroup}>
           {fillUp.isPartial && (
             <View style={[styles.badge, { backgroundColor: colors.muted }]}>
-              <Text style={[styles.badgeText, { color: colors.mutedForeground }]}>
+              <Text
+                style={[styles.badgeText, { color: colors.mutedForeground }]}
+              >
                 Partial
               </Text>
             </View>
           )}
           {fillUp.fuelGrade && (
             <View style={[styles.badge, { backgroundColor: colors.accent }]}>
-              <Text style={[styles.badgeText, { color: colors.accentForeground }]}>
-                {fillUp.fuelGrade.charAt(0).toUpperCase() + fillUp.fuelGrade.slice(1)}
+              <Text
+                style={[styles.badgeText, { color: colors.accentForeground }]}
+              >
+                {fillUp.fuelGrade.charAt(0).toUpperCase() +
+                  fillUp.fuelGrade.slice(1)}
               </Text>
             </View>
           )}
@@ -179,7 +190,9 @@ export default function FillUpCard({
               ${fillUp.pricePerUnit.toFixed(2)}
             </Text>
             {priceIndicator && (
-              <Text style={[styles.priceArrow, { color: priceIndicator.color }]}>
+              <Text
+                style={[styles.priceArrow, { color: priceIndicator.color }]}
+              >
                 {priceIndicator.arrow}
               </Text>
             )}
@@ -199,7 +212,7 @@ export default function FillUpCard({
         </View>
       </View>
 
-      {fillUp.notes.length > 0 && (
+      {(fillUp.notes ?? "").length > 0 && (
         <Text
           numberOfLines={1}
           style={[styles.notes, { color: colors.mutedForeground }]}

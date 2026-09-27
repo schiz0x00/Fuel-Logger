@@ -27,12 +27,7 @@
 # ============================================================================
 minimumReleaseAge: 1440
 
-minimumReleaseAgeExclude:
-  # Exclude @replit scoped packages from the minimum release age check.
-  # These are published by Replit and trusted — the supply-chain attack vector
-  # this setting guards against does not apply to our own packages.
-  - '@replit/*'
-  - stripe-replit-sync
+minimumReleaseAgeExclude: []
 
 packages:
   - artifacts/*
@@ -41,9 +36,6 @@ packages:
   - scripts
 
 catalog:
-  '@replit/vite-plugin-cartographer': ^0.5.21
-  '@replit/vite-plugin-dev-banner': ^0.1.1
-  '@replit/vite-plugin-runtime-error-modal': ^0.0.6
   '@tailwindcss/vite': ^4.1.14
   '@tanstack/react-query': ^5.90.21
   '@types/node': ^25.3.3
@@ -68,11 +60,11 @@ catalog:
 
 autoInstallPeers: false
 
-onlyBuiltDependencies:
-  - '@swc/core'
-  - esbuild
-  - msw
-  - unrs-resolver
+allowBuilds:
+  '@swc/core': true
+  esbuild: true
+  msw: true
+  unrs-resolver: true
 
 overrides:
   # replit uses linux-x64 only, we can exclude all other platforms
@@ -160,7 +152,20 @@ overrides:
   esbuild: "0.28.1"
   # Security: force pinned minimal patched versions of vulnerable transitive dependencies
   uuid: "11.1.1"
-  postcss: "8.5.10"
   qs: "6.15.2"
-  js-yaml: "4.2.0"
   markdown-it: "14.2.0"
+  postcss: "8.5.26"
+  js-yaml: "4.3.1"
+  body-parser: "2.3.0"
+  tar: "7.5.22"
+  shell-quote: "^1.8.5"
+  linkify-it: "5.0.2"
+  fast-uri: "3.1.5"
+  undici: "6.28.0"
+  nanoid: "3.3.17"
+  "minimatch@3>brace-expansion": "1.1.18"
+  "minimatch@9>brace-expansion": "2.1.4"
+  "minimatch@10>brace-expansion": "2.1.4"
+  "minimatch@11>brace-expansion": "5.0.9"
+  "minimatch@12>brace-expansion": "5.0.9"
+  "minimatch@13>brace-expansion": "5.0.9"

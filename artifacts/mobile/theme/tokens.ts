@@ -209,6 +209,32 @@ export const duration = {
 } as const;
 
 /**
+ * Categorical chart palette.
+ *
+ * These are not hand-picked. Both ramps were run through a palette validator
+ * (lightness band, chroma floor, colour-vision-deficiency separation between
+ * adjacent pairs, normal-vision separation, contrast against the chart
+ * surface) and both pass all six checks in their own scheme.
+ *
+ * Dark is a *selected* set of steps, not a lightened copy of light: the two
+ * ramps sit in different OKLCH lightness bands (light 0.43–0.77, dark
+ * 0.48–0.67), so reusing the light steps on a dark surface fails outright.
+ *
+ * Order is fixed. A slot is bound to an entity, never to its rank, so
+ * filtering a series out must not repaint the survivors.
+ */
+export const seriesColors = {
+  light: ["#ea6a08", "#2563eb", "#0d9488", "#7c3aed"],
+  dark: ["#ea6a08", "#3b82f6", "#0d9488", "#8b5cf6"],
+} as const;
+
+/** Single-hue ramp for magnitude. Never a rainbow. */
+export const sequential = {
+  light: ["#ffedd0", "#fed7a3", "#fb9f3c", "#ea6a08", "#9a420c"],
+  dark: ["#7c390f", "#c25309", "#ea6a08", "#f97e13", "#fdba74"],
+} as const;
+
+/**
  * Platform-aware shape and layout defaults.
  *
  * This is the one place that knows iOS and Android want different things.

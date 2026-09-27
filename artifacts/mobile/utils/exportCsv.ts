@@ -1,13 +1,21 @@
 import { Platform } from "react-native";
 
-import { FillUp } from "@/context/FuelContext";
+import { buildBackup, type BackupFile } from "@/utils/dataValidation";
+import type { DerivedFillUp } from "@/utils/analytics";
+import type { PersistedSettings } from "@/types";
 import {
   distanceLabel,
   efficiencyLabel,
   priceLabel,
   volumeLabel,
 } from "@/utils/units";
-import { fillUpCo2Kg } from "@/utils/co2";
+
+/**
+ * Export.
+ *
+ * Economy is included from the DERIVED chain, not from the record, so a
+ * spreadsheet never disagrees with what the app shows.
+ */
 
 function escapeCell(val: string | number | null | undefined): string {
   if (val === null || val === undefined) return "";
@@ -16,13 +24,13 @@ function escapeCell(val: string | number | null | undefined): string {
   if (s.includes(",") || s.includes('"') || s.includes("\n")) {
     out = `"${s.replace(/"/g, '""')}"`;
   }
-  if (/^[=+\-@]/.test(s)) {
-    out = "'" + out;
-  }
+  // Formula injection: a cell beginning with = + - @ is executed by Excel and
+  // Sheets. A user-supplied station name must never become a live formula.
+  if (/^[=+\-@\t\r]/.test(s)) out = `'${out}`;
   return out;
 }
 
-function finiteNum(n: number | null | undefined, digits: number): string {
+function num(n: number | null | undefined, digits: number): string {
   return typeof n === "number" && Number.isFinite(n) ? n.toFixed(digits) : "";
 }
 
@@ -30,57 +38,67 @@ function row(...cells: (string | number | null | undefined)[]): string {
   return cells.map(escapeCell).join(",");
 }
 
-export function buildCsv(fillUps: FillUp[], kgPerLitre = 2.31): string {
-  const sorted = [...fillUps].sort(
-    (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
-  );
+export function buildCsv(rows: DerivedFillUp[]): string {
+  const first = rows[0];
+  const unit = first?.fillUp.unitSystem ?? "imperial";
 
   const header = row(
     "Date",
     "Odometer",
     "Distance Unit",
+    "Distance Since Full Tank",
     "Volume",
     "Volume Unit",
     "Price Per Unit",
     "Price Unit",
-    "Total Cost ($)",
+    "Total Cost",
     "Efficiency",
     "Efficiency Unit",
-    "CO2 (kg)",
+    "Full Tank",
+    "Flagged",
+    "Station",
+    "Fuel Grade",
+    "Trip",
     "Notes",
     "Vehicle ID",
   );
 
-  const dataRows = sorted.map((f) =>
+  const body = rows.map((d) =>
     row(
-      f.date,
-      f.odometer,
-      distanceLabel(f.unitSystem),
-      finiteNum(f.volume, 3),
-      volumeLabel(f.unitSystem),
-      finiteNum(f.pricePerUnit, 3),
-      priceLabel(f.unitSystem),
-      finiteNum(f.totalCost, 2),
-      finiteNum(f.efficiency ?? undefined, 2),
-      f.efficiency !== null ? efficiencyLabel(f.unitSystem) : "",
-      finiteNum(fillUpCo2Kg(f, kgPerLitre), 2),
-      f.notes,
-      f.vehicleId,
+      d.fillUp.date,
+      num(d.odometer, 1),
+      distanceLabel(unit),
+      num(d.distance, 1),
+      num(d.volume, 3),
+      volumeLabel(unit),
+      num(d.pricePerUnit, 4),
+      priceLabel(unit),
+      num(d.fillUp.totalCost, 2),
+      num(d.efficiency, 2),
+      d.efficiency === null ? "" : efficiencyLabel(unit),
+      d.isFullTank ? "yes" : "partial",
+      d.isAnomaly ? "check reading" : "",
+      d.fillUp.station ?? "",
+      d.fillUp.fuelGrade ?? "",
+      d.fillUp.tripId ?? "",
+      d.fillUp.notes,
+      d.fillUp.vehicleId,
     ),
   );
 
-  return [header, ...dataRows].join("\r\n");
+  // Prepend a BOM so Excel opens UTF-8 station names correctly.
+  return "﻿" + [header, ...body].join("\r\n");
 }
 
-export async function shareCsv(
-  fillUps: FillUp[],
-  filename = "fuel-history.csv",
-  kgPerLitre = 2.31,
+async function writeAndShare(
+  contents: string,
+  filename: string,
+  mimeType: string,
+  dialogTitle: string,
+  uti?: string,
 ): Promise<void> {
-  const csv = buildCsv(fillUps, kgPerLitre);
-
   if (Platform.OS === "web") {
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const blob = new Blob([contents], { type: `${mimeType};charset=utf-8;` });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
@@ -92,22 +110,59 @@ export async function shareCsv(
     return;
   }
 
+  // Legacy API: the modern File/Directory API has no write-then-share path on
+  // web, and expo-file-system is only imported on native anyway.
   const FileSystem = await import("expo-file-system/legacy");
   const Sharing = await import("expo-sharing");
 
-  const path = `${FileSystem.cacheDirectory}${filename}`;
-  await FileSystem.writeAsStringAsync(path, csv, {
+  const dir = FileSystem.documentDirectory ?? FileSystem.cacheDirectory;
+  if (!dir) throw new Error("No writable directory is available on this device.");
+  const path = dir + filename;
+
+  if (await FileSystem.getInfoAsync(path).then((i) => i.exists)) {
+    await FileSystem.deleteAsync(path, { idempotent: true });
+  }
+  await FileSystem.writeAsStringAsync(path, contents, {
     encoding: FileSystem.EncodingType.UTF8,
   });
 
-  const canShare = await Sharing.isAvailableAsync();
-  if (!canShare) {
+  if (!(await Sharing.isAvailableAsync())) {
     throw new Error("Sharing is not available on this device.");
   }
 
   await Sharing.shareAsync(path, {
-    mimeType: "text/csv",
-    dialogTitle: "Export Fill-Up History",
-    UTI: "public.comma-separated-values-text",
+    mimeType,
+    dialogTitle,
+    ...(uti ? { UTI: uti } : {}),
   });
+}
+
+export async function shareCsv(rows: DerivedFillUp[]): Promise<void> {
+  if (rows.length === 0) throw new Error("There is nothing to export yet.");
+  await writeAndShare(
+    buildCsv(rows),
+    "fuel-history.csv",
+    "text/csv",
+    "Export Fill-Up History",
+    "public.comma-separated-values-text",
+  );
+}
+
+export async function shareBackup(backup: BackupFile): Promise<void> {
+  await writeAndShare(
+    JSON.stringify(backup, null, 2),
+    `fuel-logger-backup-${backup.exportedAt.slice(0, 10)}.json`,
+    "application/json",
+    "Save Fuel Logger Backup",
+  );
+}
+
+export function makeBackup(
+  rows: DerivedFillUp[],
+  settings: PersistedSettings,
+): BackupFile {
+  return buildBackup(
+    rows.map((d) => d.fillUp),
+    settings,
+  );
 }

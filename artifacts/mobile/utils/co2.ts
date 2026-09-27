@@ -1,15 +1,25 @@
-import { FillUp } from "@/context/FuelContext";
+import type { DerivedFillUp } from "@/utils/analytics";
+import { FUEL_TYPES, type FuelType } from "@/types";
+import { convertVolume } from "@/utils/units";
 
-// ─── Fuel types ─────────────────────────────────────────────────────────────
+/**
+ * CO2 estimates.
+ *
+ * These are emission factors, not measurements: the honest framing is "about
+ * N kg", and the UI says so. Volume is converted to litres first, so a
+ * metric record and an imperial record of the same fuel agree.
+ */
 
-export type FuelType = "gasoline" | "diesel" | "e85" | "hybrid";
+export type { FuelType };
+export { FUEL_TYPES };
 
 export interface FuelTypeOption {
   value: FuelType;
   label: string;
   sublabel: string;
-  emoji: string;
-  /** kg CO₂ emitted per litre burned */
+  /** Plain-text glyph; emoji render inconsistently across platforms. */
+  glyph: string;
+  /** kg CO2 emitted per litre burned. */
   kgPerLitre: number;
 }
 
@@ -17,82 +27,70 @@ export const FUEL_TYPE_OPTIONS: FuelTypeOption[] = [
   {
     value: "gasoline",
     label: "Gasoline",
-    sublabel: "Regular / premium",
-    emoji: "⛽",
+    sublabel: "Regular, mid or premium",
+    glyph: "P",
     kgPerLitre: 2.31,
   },
   {
     value: "diesel",
     label: "Diesel",
-    sublabel: "ULSD / biodiesel",
-    emoji: "🛢️",
+    sublabel: "ULSD or biodiesel",
+    glyph: "D",
     kgPerLitre: 2.68,
   },
   {
     value: "e85",
     label: "E85",
-    sublabel: "Flex-fuel / ethanol",
-    emoji: "🌽",
+    sublabel: "Flex fuel",
+    glyph: "E",
     kgPerLitre: 1.55,
   },
   {
     value: "hybrid",
     label: "Hybrid",
-    sublabel: "Gas-electric",
-    emoji: "🔋",
-    kgPerLitre: 2.31,
+    sublabel: "Gasoline-electric",
+    glyph: "H",
+    kgPerLitre: 2.0,
   },
 ];
 
-export const DEFAULT_FUEL_TYPE: FuelType = "gasoline";
-
 export function getFuelTypeOption(fuelType?: FuelType): FuelTypeOption {
   return (
-    FUEL_TYPE_OPTIONS.find((o) => o.value === (fuelType ?? DEFAULT_FUEL_TYPE)) ??
+    FUEL_TYPE_OPTIONS.find((o) => o.value === fuelType) ??
     FUEL_TYPE_OPTIONS[0]
   );
 }
 
-/** kg CO₂ per litre for the given fuel type */
 export function getEmissionFactor(fuelType?: FuelType): number {
   return getFuelTypeOption(fuelType).kgPerLitre;
 }
 
-// ─── Calculation helpers ─────────────────────────────────────────────────────
-
-const L_PER_GAL = 3.78541;
-
-/** Returns volume in litres regardless of the fill-up's unit system */
-export function toVolumeInLitres(fillUp: FillUp): number {
-  return fillUp.unitSystem === "imperial"
-    ? fillUp.volume * L_PER_GAL
-    : fillUp.volume;
+/** Volume in litres, whatever unit system the record was entered in. */
+export function volumeInLitres(row: DerivedFillUp): number {
+  return convertVolume(row.volume, row.fillUp.unitSystem, "metric");
 }
 
-/** kg CO₂ emitted for a single fill-up.
- *  Pass the vehicle's emission factor (kg/L); defaults to gasoline. */
-export function fillUpCo2Kg(fillUp: FillUp, kgPerLitre = 2.31): number {
-  return toVolumeInLitres(fillUp) * kgPerLitre;
+export function fillUpCo2Kg(row: DerivedFillUp, kgPerLitre = 2.31): number {
+  return volumeInLitres(row) * kgPerLitre;
 }
 
-/** Total kg CO₂ across an array of fill-ups */
-export function totalCo2Kg(fillUps: FillUp[], kgPerLitre = 2.31): number {
-  return fillUps.reduce((sum, f) => sum + fillUpCo2Kg(f, kgPerLitre), 0);
+export function totalCo2Kg(rows: DerivedFillUp[], kgPerLitre = 2.31): number {
+  return rows.reduce((s, d) => s + volumeInLitres(d) * kgPerLitre, 0);
 }
 
-/** Format CO₂ mass for display: < 1 t → "X.X kg", ≥ 1000 kg → "X.XX t" */
 export function formatCo2(kg: number): string {
-  if (kg >= 1000) return `${(kg / 1000).toFixed(2)} t`;
+  if (kg >= 1000) return `${(kg / 1000).toFixed(1)} t`;
   if (kg >= 100) return `${Math.round(kg)} kg`;
+  if (kg >= 10) return `${kg.toFixed(0)} kg`;
   return `${kg.toFixed(1)} kg`;
 }
 
-/** Trees that must grow for one year to absorb the CO₂ (≈21 kg/tree/yr, EPA) */
+/** Mature trees absorb roughly 21 kg CO2 a year; a rough, honest comparison. */
 export function co2ToTrees(kg: number): number {
-  return Math.round(kg / 21);
+  return kg / 21;
 }
 
-/** Equivalent km in a typical passenger car (avg ~120 g CO₂/km) */
 export function co2ToEquivKm(kg: number): number {
-  return Math.round((kg * 1000) / 120);
+  // A mid-size car emits roughly 0.17 kg/km.
+  return kg / 0.17;
 }

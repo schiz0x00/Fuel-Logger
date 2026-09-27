@@ -1,80 +1,142 @@
 import { z } from "zod";
 
-import type { FillUp } from "@/context/FuelContext";
-import type {
-  MaintenanceReminder,
-  PersistedSettings,
-  Trip,
-  Vehicle,
-} from "@/context/SettingsContext";
-import { DEFAULT_FUEL_TYPE } from "@/utils/co2";
+import {
+  COLOR_SCHEMES,
+  FUEL_GRADES,
+  FUEL_TYPES,
+  type MaintenanceRecord,
+  type MaintenanceReminder,
+  type PersistedSettings,
+  type Trip,
+  type Vehicle,
+} from "@/types";
+import type { FillUp } from "@/types";
+
+/**
+ * Import/backup validation.
+ *
+ * Every path that brings data into the app from outside goes through here, and
+ * nothing is silently dropped: a record that fails validation is reported to
+ * the caller so the user learns their backup was partly rejected instead of
+ * discovering months later that entries quietly vanished.
+ */
 
 const UNIT_SYSTEMS = ["imperial", "metric"] as const;
-const FUEL_GRADES = [
-  "regular",
-  "midgrade",
-  "premium",
-  "diesel",
-  "e85",
-] as const;
-const FUEL_TYPES = ["gasoline", "diesel", "e85", "hybrid"] as const;
-const COLOR_SCHEMES = ["light", "dark", "system"] as const;
 
 export const FillUpSchema = z.object({
-  id: z.string(),
+  id: z.string().min(1),
   vehicleId: z.string(),
   unitSystem: z.enum(UNIT_SYSTEMS),
-  date: z.string(),
-  odometer: z.number().finite(),
-  volume: z.number().finite().positive(),
-  pricePerUnit: z.number().finite(),
-  totalCost: z.number().finite(),
-  notes: z
+  date: z
     .string()
-    .nullish()
-    .transform((v) => v ?? ""),
-  efficiency: z
-    .number()
-    .finite()
-    .nullish()
-    .transform((v) => v ?? null),
-  tripId: z
-    .string()
-    .nullish()
-    .transform((v) => v ?? undefined),
+    .regex(/^\d{4}-\d{2}-\d{2}/, "date must be ISO YYYY-MM-DD")
+    .transform((v) => v.slice(0, 10)),
+  odometer: z.number().finite().nonnegative(),
+  volume: z.number().finite().nonnegative(),
+  pricePerUnit: z.number().finite().nonnegative(),
+  totalCost: z.number().finite().nonnegative(),
+  notes: z.string().nullish().transform((v) => v ?? ""),
+  tripId: z.string().nullish().transform((v) => v ?? undefined),
   station: z
     .string()
     .nullish()
-    .transform((v) => v ?? undefined),
-  isPartial: z
-    .boolean()
-    .nullish()
-    .transform((v) => v ?? undefined),
-  fuelGrade: z
-    .enum(FUEL_GRADES)
-    .nullish()
-    .transform((v) => v ?? undefined),
+    .transform((v) => {
+      const t = v?.trim();
+      return t ? t : undefined;
+    }),
+  isPartial: z.boolean().nullish().transform((v) => v ?? undefined),
+  fuelGrade: z.enum(FUEL_GRADES).nullish().transform((v) => v ?? undefined),
 });
 
+export interface NormalizeResult<T> {
+  items: T[];
+  /** Records that were dropped, with the reason. Surfaced to the user. */
+  rejected: { index: number; reason: string }[];
+}
+
 export function normalizeFillUps(raw: unknown): FillUp[] {
-  if (!Array.isArray(raw)) return [];
-  const result: FillUp[] = [];
-  for (const item of raw) {
+  return normalizeFillUpsWithReport(raw).items;
+}
+
+export function normalizeFillUpsWithReport(raw: unknown): NormalizeResult<FillUp> {
+  const items: FillUp[] = [];
+  const rejected: { index: number; reason: string }[] = [];
+  if (!Array.isArray(raw)) return { items, rejected };
+
+  raw.forEach((item, index) => {
     const parsed = FillUpSchema.safeParse(item);
-    if (parsed.success) result.push(parsed.data);
-  }
-  return result;
+    if (parsed.success) {
+      items.push(parsed.data);
+      return;
+    }
+    // A v1 backup carries the derived `efficiency` field. It is recomputed on
+    // read now, so drop it rather than rejecting the record over it.
+    if (item !== null && typeof item === "object" && "efficiency" in item) {
+      const { efficiency: _ignored, ...rest } = item as Record<string, unknown>;
+      const retry = FillUpSchema.safeParse(rest);
+      if (retry.success) {
+        items.push(retry.data);
+        return;
+      }
+    }
+    const issue = parsed.error.issues[0];
+    rejected.push({
+      index,
+      reason: issue ? `${issue.path.join(".")}: ${issue.message}` : "invalid",
+    });
+  });
+
+  return { items, rejected };
 }
 
 const vehicleSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  make: z.string(),
-  model: z.string(),
-  year: z.string(),
+  id: z.string().min(1),
+  name: z.string().default(""),
+  make: z.string().default(""),
+  model: z.string().default(""),
+  year: z.string().default(""),
   fuelType: z.enum(FUEL_TYPES).optional(),
-  tankSize: z.number().finite().optional(),
+  tankSize: z.number().finite().positive().optional(),
   tankSizeUnit: z.enum(UNIT_SYSTEMS).optional(),
+  archived: z.boolean().optional(),
+  colorIndex: z.number().int().optional(),
+});
+
+const reminderSchema = z.object({
+  id: z.string().min(1),
+  vehicleId: z.string(),
+  name: z.string(),
+  intervalDistance: z.number().finite().positive(),
+  unitSystem: z.enum(UNIT_SYSTEMS),
+  lastServiceOdometer: z.number().finite().nonnegative(),
+  lastServiceDate: z.string().optional(),
+  intervalMonths: z.number().finite().positive().optional(),
+});
+
+const recordSchema = z.object({
+  id: z.string().min(1),
+  vehicleId: z.string(),
+  name: z.string(),
+  date: z.string(),
+  odometer: z.number().finite().nonnegative(),
+  unitSystem: z.enum(UNIT_SYSTEMS),
+  cost: z.number().finite().nonnegative().optional(),
+  reminderId: z.string().optional(),
+  notes: z.string().optional(),
+  vendor: z.string().optional(),
+});
+
+const tripSchema = z.object({
+  id: z.string().min(1),
+  vehicleId: z.string(),
+  name: z.string().default("Trip"),
+  createdAt: z.string(),
+  endedAt: z.string().optional(),
+  startOdometer: z.number().finite().nonnegative().optional(),
+  endOdometer: z.number().finite().nonnegative().optional(),
+  startUnitSystem: z.enum(UNIT_SYSTEMS).optional(),
+  cost: z.number().finite().nonnegative().optional(),
+  notes: z.string().optional(),
 });
 
 export const PersistedSettingsSchema = z.object({
@@ -82,51 +144,74 @@ export const PersistedSettingsSchema = z.object({
   vehicles: z.array(vehicleSchema).optional(),
   activeVehicleId: z.string().nullish(),
   remindersEnabled: z.boolean().optional(),
-  reminderDaysBefore: z.number().optional(),
-  maintenanceReminders: z.array(z.unknown()).optional(),
-  trips: z.array(z.unknown()).optional(),
-  monthlyBudget: z.number().nullish(),
+  reminderDaysBefore: z.number().int().min(0).max(30).optional(),
+  maintenanceReminders: z.array(reminderSchema).optional(),
+  maintenanceRecords: z.array(recordSchema).optional(),
+  trips: z.array(tripSchema).optional(),
+  monthlyBudget: z.number().finite().nonnegative().nullish(),
   colorScheme: z.enum(COLOR_SCHEMES).optional(),
+  hasCompletedOnboarding: z.boolean().optional(),
+  odometerReminderEnabled: z.boolean().optional(),
 });
 
-const DEFAULT_SETTINGS: PersistedSettings = {
+export const DEFAULT_SETTINGS: PersistedSettings = {
   unitSystem: "imperial",
   vehicles: [],
   activeVehicleId: null,
   remindersEnabled: false,
   reminderDaysBefore: 2,
   maintenanceReminders: [],
+  maintenanceRecords: [],
   trips: [],
   monthlyBudget: null,
   colorScheme: "system",
+  hasCompletedOnboarding: false,
+  odometerReminderEnabled: false,
 };
 
 export function normalizeSettings(raw: unknown): PersistedSettings {
   let parsed: Partial<PersistedSettings> = {};
   if (raw !== null && typeof raw === "object") {
     const result = PersistedSettingsSchema.safeParse(raw);
-    if (result.success) {
-      parsed = result.data as Partial<PersistedSettings>;
-    }
+    if (result.success) parsed = result.data as Partial<PersistedSettings>;
   }
+
   const vehicles: Vehicle[] = (parsed.vehicles ?? []).map((v) => ({
+    archived: false,
     ...v,
-    fuelType: v.fuelType ?? DEFAULT_FUEL_TYPE,
+    fuelType: v.fuelType ?? "gasoline",
   }));
+
   return {
     ...DEFAULT_SETTINGS,
     ...parsed,
     vehicles,
     maintenanceReminders: (parsed.maintenanceReminders ??
       []) as MaintenanceReminder[],
+    maintenanceRecords: (parsed.maintenanceRecords ?? []) as MaintenanceRecord[],
     trips: (parsed.trips ?? []) as Trip[],
   };
 }
 
-export function parseBackup(
-  rawText: string,
-): { fillUps: FillUp[]; settings?: PersistedSettings } | null {
-  let raw: unknown;
+export interface ParsedBackup {
+  fillUps: FillUp[];
+  settings?: PersistedSettings;
+  /** Human-readable summary shown before anything is written. */
+  summary: {
+    fillUpCount: number;
+    rejectedCount: number;
+    vehicleCount: number;
+    hasSettings: boolean;
+  };
+  rejected: { index: number; reason: string }[];
+}
+
+/**
+ * Parses a pasted or picked backup. Returns null only when the payload is not
+ * a backup at all; a partly-valid backup parses, and reports what it dropped.
+ */
+export function parseBackup(rawText: string): ParsedBackup | null {
+  let raw: unknown = null;
   try {
     raw = JSON.parse(rawText);
   } catch {
@@ -134,12 +219,45 @@ export function parseBackup(
   }
   if (typeof raw !== "object" || raw === null) return null;
   const obj = raw as Record<string, unknown>;
-  if (obj.version !== 1 || !Array.isArray(obj.fillUps)) return null;
-  const settings =
+  if (!Array.isArray(obj.fillUps)) return null;
+
+  const { items, rejected } = normalizeFillUpsWithReport(obj.fillUps);
+  const hasSettings =
     obj.settings !== undefined &&
-    typeof obj.settings === "object" &&
-    obj.settings !== null
-      ? normalizeSettings(obj.settings)
-      : undefined;
-  return { fillUps: normalizeFillUps(obj.fillUps), settings };
+    obj.settings !== null &&
+    typeof obj.settings === "object";
+
+  return {
+    fillUps: items,
+    settings: hasSettings ? normalizeSettings(obj.settings) : undefined,
+    summary: {
+      fillUpCount: items.length,
+      rejectedCount: rejected.length,
+      vehicleCount: hasSettings
+        ? normalizeSettings(obj.settings).vehicles.length
+        : 0,
+      hasSettings,
+    },
+    rejected,
+  };
+}
+
+/** The shape written by "Export Backup". */
+export interface BackupFile {
+  version: 2;
+  exportedAt: string;
+  fillUps: FillUp[];
+  settings: PersistedSettings;
+}
+
+export function buildBackup(
+  fillUps: FillUp[],
+  settings: PersistedSettings,
+): BackupFile {
+  return {
+    version: 2,
+    exportedAt: new Date().toISOString(),
+    fillUps,
+    settings,
+  };
 }

@@ -1,10 +1,17 @@
-import { FillUp } from "@/context/FuelContext";
-import { UnitSystem, convertDistance, convertVolume } from "@/utils/units";
+import { type DerivedFillUp } from "@/utils/analytics";
 
-const MS_PER_DAY = 1000 * 60 * 60 * 24;
-const L_PER_GAL = 3.78541;
+/**
+ * "When am I due next, and what will it cost?"
+ *
+ * Derived from the user's own history rather than a fixed assumption, and it
+ * states its own confidence: with two fill-ups a projection is a guess, and
+ * the UI is told so rather than being handed a confident number.
+ */
+
+const MS_PER_DAY = 86_400_000;
 
 export interface ForecastResult {
+  /** Distance covered per day, averaged over the whole history. */
   avgDailyDistance: number | null;
   avgFillUpIntervalDays: number | null;
   avgFillUpVolume: number | null;
@@ -13,7 +20,11 @@ export interface ForecastResult {
   nextFillUpDate: Date | null;
   estimatedCost: number | null;
   estimatedVolume: number | null;
+  /** Distance remaining before the next fill-up, from the last reading. */
+  distanceRemaining: number | null;
   hasEnoughData: boolean;
+  /** 0 = nothing logged, 1 = a handful of fill-ups, 2 = a real history. */
+  confidence: 0 | 1 | 2;
 }
 
 const EMPTY: ForecastResult = {
@@ -25,83 +36,60 @@ const EMPTY: ForecastResult = {
   nextFillUpDate: null,
   estimatedCost: null,
   estimatedVolume: null,
+  distanceRemaining: null,
   hasEnoughData: false,
+  confidence: 0,
 };
 
 export function computeForecast(
-  fillUps: FillUp[],
-  displayUnit: UnitSystem
+  chain: DerivedFillUp[],
+  now: number = Date.now(),
 ): ForecastResult {
-  if (fillUps.length < 2) return EMPTY;
+  if (chain.length < 2) return EMPTY;
 
-  const sorted = [...fillUps].sort(
-    (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()
+  const first = chain[0].timestamp;
+  const last = chain[chain.length - 1].timestamp;
+  const spanDays = (last - first) / MS_PER_DAY;
+  const totalDistance = Math.max(
+    0,
+    chain[chain.length - 1].odometer - chain[0].odometer,
   );
+  if (spanDays <= 0 || totalDistance <= 0) return EMPTY;
 
-  // Average fill-up interval in days
+  const avgDailyDistance = totalDistance / spanDays;
+
   const intervals: number[] = [];
-  for (let i = 1; i < sorted.length; i++) {
-    const diff =
-      (new Date(sorted[i].date).getTime() -
-        new Date(sorted[i - 1].date).getTime()) /
-      MS_PER_DAY;
-    if (diff > 0) intervals.push(diff);
+  for (let i = 1; i < chain.length; i++) {
+    const days = (chain[i].timestamp - chain[i - 1].timestamp) / MS_PER_DAY;
+    if (days > 0) intervals.push(days);
   }
   const avgFillUpIntervalDays =
     intervals.length > 0
       ? intervals.reduce((a, b) => a + b, 0) / intervals.length
       : null;
 
-  // Average daily distance
-  const firstDate = new Date(sorted[0].date);
-  const lastDate = new Date(sorted[sorted.length - 1].date);
-  const spanDays = (lastDate.getTime() - firstDate.getTime()) / MS_PER_DAY;
-  const firstOdo = convertDistance(
-    sorted[0].odometer,
-    sorted[0].unitSystem,
-    displayUnit
-  );
-  const lastOdo = convertDistance(
-    sorted[sorted.length - 1].odometer,
-    sorted[sorted.length - 1].unitSystem,
-    displayUnit
-  );
-  const totalDistance = lastOdo - firstOdo;
-  const avgDailyDistance =
-    spanDays > 0 && totalDistance > 0 ? totalDistance / spanDays : null;
+  const fullTanks = chain.filter((d) => d.isFullTank);
+  const volumes = fullTanks.map((d) => d.volume);
+  const avgFillUpVolume =
+    volumes.length > 0
+      ? volumes.reduce((a, b) => a + b, 0) / volumes.length
+      : null;
 
-  // Average fill-up volume in display units
-  const volumes = sorted.map((f) =>
-    convertVolume(f.volume, f.unitSystem, displayUnit)
-  );
-  const avgFillUpVolume = volumes.reduce((a, b) => a + b, 0) / volumes.length;
+  // Volume-weighted, so one expensive small fill cannot skew the estimate.
+  const priceWeight = volumes.reduce((a, b) => a + b, 0);
+  const avgPricePerUnit =
+    priceWeight > 0
+      ? fullTanks.reduce(
+          (s, d) => s + d.pricePerUnit * d.volume,
+          0,
+        ) / priceWeight
+      : null;
 
-  // Average price per unit, normalised to display unit
-  const prices = sorted.map((f) => {
-    if (f.unitSystem === displayUnit) return f.pricePerUnit;
-    return f.unitSystem === "imperial"
-      ? f.pricePerUnit / L_PER_GAL
-      : f.pricePerUnit * L_PER_GAL;
-  });
-  const avgPricePerUnit = prices.reduce((a, b) => a + b, 0) / prices.length;
-
-  // Days until next fill-up
-  const lastFillUpDate = new Date(sorted[sorted.length - 1].date);
-  const now = new Date();
-  const daysSinceLast =
-    (now.getTime() - lastFillUpDate.getTime()) / MS_PER_DAY;
-
+  const daysSinceLast = Math.max(0, (now - last) / MS_PER_DAY);
   const daysUntilNextFillUp =
-    avgFillUpIntervalDays !== null
-      ? Math.max(0, avgFillUpIntervalDays - daysSinceLast)
-      : null;
-
-  const nextFillUpDate =
-    daysUntilNextFillUp !== null
-      ? new Date(now.getTime() + daysUntilNextFillUp * MS_PER_DAY)
-      : null;
-
-  const estimatedCost = avgFillUpVolume * avgPricePerUnit;
+    avgFillUpIntervalDays === null
+      ? null
+      : Math.max(0, avgFillUpIntervalDays - daysSinceLast);
 
   return {
     avgDailyDistance,
@@ -109,24 +97,35 @@ export function computeForecast(
     avgFillUpVolume,
     avgPricePerUnit,
     daysUntilNextFillUp,
-    nextFillUpDate,
-    estimatedCost,
+    nextFillUpDate:
+      daysUntilNextFillUp === null
+        ? null
+        : new Date(now + daysUntilNextFillUp * MS_PER_DAY),
+    estimatedCost:
+      avgFillUpVolume !== null && avgPricePerUnit !== null
+        ? avgFillUpVolume * avgPricePerUnit
+        : null,
     estimatedVolume: avgFillUpVolume,
+    distanceRemaining:
+      daysUntilNextFillUp !== null
+        ? avgDailyDistance * daysUntilNextFillUp
+        : null,
     hasEnoughData: true,
+    confidence: chain.length >= 8 ? 2 : 1,
   };
 }
 
 export function formatDaysUntil(days: number | null): string {
   if (days === null) return "—";
-  if (days < 1) return "Today";
+  if (days < 0.5) return "Due now";
   if (days < 1.5) return "Tomorrow";
-  return `In ${Math.round(days)} days`;
+  if (days < 14) return `In ${Math.round(days)} days`;
+  const weeks = Math.round(days / 7);
+  if (weeks < 9) return `In ${weeks} week${weeks === 1 ? "" : "s"}`;
+  return `In ${Math.round(days / 30)} months`;
 }
 
-export function formatDate(date: Date | null): string {
+export function formatShortDate(date: Date | null): string {
   if (!date) return "—";
-  return date.toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-  });
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }

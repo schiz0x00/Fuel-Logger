@@ -148,7 +148,7 @@ export function flushWrites(): Promise<void> {
   return queue;
 }
 
-export async function readAllKeys(): Promise<string[]> {
+export async function readAllKeys(): Promise<readonly string[]> {
   return AsyncStorage.getAllKeys();
 }
 

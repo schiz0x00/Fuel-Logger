@@ -1,14 +1,13 @@
-import { FillUp } from "@/context/FuelContext";
-import {
-  UnitSystem,
-  convertDistance,
-  convertVolume,
-  distanceLabel,
-  efficiencyLabel,
-  fromMpg,
-  toMpg,
-  volumeLabel,
-} from "@/utils/units";
+import { type DerivedFillUp, computeStats } from "@/utils/analytics";
+import type { UnitSystem } from "@/utils/units";
+
+/**
+ * Per-trip rollups.
+ *
+ * A trip is a label the user puts on fill-ups, so its stats are the same
+ * economy maths restricted to that subset. It goes through computeStats so a
+ * trip can never disagree with the vehicle-level figure for the same records.
+ */
 
 export interface TripStats {
   fillUpCount: number;
@@ -18,64 +17,40 @@ export interface TripStats {
   avgEfficiency: number | null;
   startDate: string | null;
   endDate: string | null;
+  days: number | null;
 }
 
+const EMPTY: TripStats = {
+  fillUpCount: 0,
+  totalDistance: 0,
+  totalCost: 0,
+  totalVolume: 0,
+  avgEfficiency: null,
+  startDate: null,
+  endDate: null,
+  days: null,
+};
+
 export function computeTripStats(
-  fillUps: FillUp[],
+  chain: DerivedFillUp[],
   displayUnit: UnitSystem,
 ): TripStats {
-  if (fillUps.length === 0) {
-    return {
-      fillUpCount: 0,
-      totalDistance: 0,
-      totalCost: 0,
-      totalVolume: 0,
-      avgEfficiency: null,
-      startDate: null,
-      endDate: null,
-    };
-  }
+  if (chain.length === 0) return EMPTY;
 
-  const sorted = [...fillUps].sort(
-    (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
-  );
-
-  const totalCost = fillUps.reduce((s, f) => s + f.totalCost, 0);
-
-  const totalVolume = fillUps.reduce(
-    (s, f) => s + convertVolume(f.volume, f.unitSystem, displayUnit),
-    0,
-  );
-
-  const odometersInDisplay = sorted.map((f) =>
-    convertDistance(f.odometer, f.unitSystem, displayUnit),
-  );
-  let totalDistance = 0;
-  for (let i = 1; i < odometersInDisplay.length; i++) {
-    const delta = odometersInDisplay[i] - odometersInDisplay[i - 1];
-    if (delta > 0) totalDistance += delta;
-  }
-
-  const effInMpg = fillUps
-    .filter((f) => f.efficiency !== null)
-    .map((f) => toMpg(f.efficiency!, f.unitSystem));
-
-  const avgMpg =
-    effInMpg.length > 0
-      ? effInMpg.reduce((a, b) => a + b, 0) / effInMpg.length
-      : null;
-
-  const avgEfficiency =
-    avgMpg !== null ? Math.round(fromMpg(avgMpg, displayUnit) * 10) / 10 : null;
+  const stats = computeStats(chain, displayUnit);
+  const first = chain[0].timestamp;
+  const last = chain[chain.length - 1].timestamp;
+  const days = Math.max(0, Math.round((last - first) / 86_400_000));
 
   return {
-    fillUpCount: fillUps.length,
-    totalDistance,
-    totalCost,
-    totalVolume,
-    avgEfficiency,
-    startDate: sorted[0].date,
-    endDate: sorted[sorted.length - 1].date,
+    fillUpCount: chain.length,
+    totalDistance: stats.totalDistance,
+    totalCost: stats.totalSpent,
+    totalVolume: Math.round(stats.totalVolume * 100) / 100,
+    avgEfficiency: stats.averageEfficiency,
+    startDate: chain[0].fillUp.date,
+    endDate: chain[chain.length - 1].fillUp.date,
+    days,
   };
 }
 
@@ -85,12 +60,7 @@ export function formatTripDateRange(
 ): string {
   if (!startDate) return "No fill-ups yet";
   const fmt = (d: string) =>
-    new Date(d).toLocaleDateString(undefined, {
-      month: "short",
-      day: "numeric",
-    });
+    new Date(d).toLocaleDateString(undefined, { month: "short", day: "numeric" });
   if (!endDate || startDate === endDate) return fmt(startDate);
   return `${fmt(startDate)} – ${fmt(endDate)}`;
 }
-
-export { distanceLabel, efficiencyLabel, volumeLabel };

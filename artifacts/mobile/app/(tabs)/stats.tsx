@@ -15,10 +15,10 @@ import { useFuel } from "@/context/FuelContext";
 import { useColors } from "@/hooks/useColors";
 import {
   convertDistance,
-  convertEfficiency,
   convertVolume,
   distanceLabel,
   efficiencyLabel,
+  fromMpg,
   isHigherBetter,
   toMpg,
   volumeLabel,

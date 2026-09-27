@@ -30,8 +30,9 @@ export default function BudgetCard({ monthlyBudget, vehicleFillUps }: Props) {
   const remaining = budget !== null ? budget - spent : null;
   const pct = budget !== null && budget > 0 ? Math.min(spent / budget, 1) : 0;
 
-  const isOver = budget !== null && spent > budget;
-  const isClose = !isOver && pct >= 0.8;
+  const overAmount = budget !== null && spent > budget ? spent - budget : null;
+  const isOver = overAmount !== null;
+  const isClose = remaining !== null && !isOver && pct >= 0.8;
 
   const barColor = isOver
     ? colors.destructive
@@ -131,8 +132,8 @@ export default function BudgetCard({ monthlyBudget, vehicleFillUps }: Props) {
               { color: isOver ? colors.destructive : "#F59E0B" },
             ]}
           >
-            {isOver
-              ? `$${Math.abs(remaining).toFixed(2)} over budget this month`
+            {overAmount !== null
+              ? `$${Math.abs(overAmount).toFixed(2)} over budget this month`
               : `${Math.round((1 - pct) * 100)}% remaining — approaching limit`}
           </Text>
         </View>

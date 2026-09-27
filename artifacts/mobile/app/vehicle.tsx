@@ -1,7 +1,7 @@
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Platform,
   Pressable,
@@ -16,6 +16,7 @@ import { KeyboardAwareScrollViewCompat } from "@/components/KeyboardAwareScrollV
 import { useSettings } from "@/context/SettingsContext";
 import { useColors } from "@/hooks/useColors";
 import { FuelType, FUEL_TYPE_OPTIONS, DEFAULT_FUEL_TYPE } from "@/utils/co2";
+import { UnitSystem } from "@/utils/units";
 
 function InputField({
   label,
@@ -31,7 +32,7 @@ function InputField({
   onChange: (v: string) => void;
   placeholder: string;
   autoFocus?: boolean;
-  nextRef?: React.RefObject<TextInput>;
+  nextRef?: React.RefObject<TextInput | null>;
   keyboardType?: "default" | "numeric";
 }) {
   const colors = useColors();
@@ -68,7 +69,9 @@ export default function VehicleScreen() {
   const { addVehicle, updateVehicle, vehicles, unitSystem } = useSettings();
   const { id } = useLocalSearchParams<{ id?: string }>();
 
-  const existingVehicle = id ? vehicles.find((v) => v.id === id) ?? null : null;
+  const existingVehicle = id
+    ? (vehicles.find((v) => v.id === id) ?? null)
+    : null;
   const isEditing = existingVehicle !== null;
 
   const [name, setName] = useState(existingVehicle?.name ?? "");
@@ -76,11 +79,25 @@ export default function VehicleScreen() {
   const [model, setModel] = useState(existingVehicle?.model ?? "");
   const [year, setYear] = useState(existingVehicle?.year ?? "");
   const [fuelType, setFuelType] = useState<FuelType>(
-    existingVehicle?.fuelType ?? DEFAULT_FUEL_TYPE
+    existingVehicle?.fuelType ?? DEFAULT_FUEL_TYPE,
   );
   const [tankSizeStr, setTankSizeStr] = useState(
-    existingVehicle?.tankSize?.toString() ?? ""
+    existingVehicle?.tankSize?.toString() ?? "",
   );
+  const [tankSizeUnit, setTankSizeUnit] = useState<UnitSystem>(
+    existingVehicle?.tankSizeUnit ?? unitSystem,
+  );
+
+  useEffect(() => {
+    setName(existingVehicle?.name ?? "");
+    setMake(existingVehicle?.make ?? "");
+    setModel(existingVehicle?.model ?? "");
+    setYear(existingVehicle?.year ?? "");
+    setFuelType(existingVehicle?.fuelType ?? DEFAULT_FUEL_TYPE);
+    setTankSizeStr(existingVehicle?.tankSize?.toString() ?? "");
+    setTankSizeUnit(existingVehicle?.tankSizeUnit ?? unitSystem);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, existingVehicle?.id]);
 
   const makeRef = useRef<TextInput>(null);
   const modelRef = useRef<TextInput>(null);
@@ -95,7 +112,7 @@ export default function VehicleScreen() {
     const tankSizeNum = parseFloat(tankSizeStr);
     const tankData =
       !isNaN(tankSizeNum) && tankSizeNum > 0
-        ? { tankSize: tankSizeNum, tankSizeUnit: unitSystem }
+        ? { tankSize: tankSizeNum, tankSizeUnit: tankSizeUnit }
         : { tankSize: undefined, tankSizeUnit: undefined };
 
     if (isEditing && existingVehicle) {
@@ -140,9 +157,16 @@ export default function VehicleScreen() {
         </View>
 
         {isEditing && (
-          <View style={[styles.editBanner, { backgroundColor: colors.muted, borderColor: colors.border }]}>
+          <View
+            style={[
+              styles.editBanner,
+              { backgroundColor: colors.muted, borderColor: colors.border },
+            ]}
+          >
             <Feather name="edit-2" size={14} color={colors.mutedForeground} />
-            <Text style={[styles.editBannerText, { color: colors.mutedForeground }]}>
+            <Text
+              style={[styles.editBannerText, { color: colors.mutedForeground }]}
+            >
               Editing "{existingVehicle!.name}"
             </Text>
           </View>
@@ -178,10 +202,10 @@ export default function VehicleScreen() {
           keyboardType="numeric"
         />
         <InputField
-          label={`Tank Size (${unitSystem === "imperial" ? "gallons" : "liters"}) — optional`}
+          label={`Tank Size (${tankSizeUnit === "imperial" ? "gallons" : "liters"}) — optional`}
           value={tankSizeStr}
           onChange={setTankSizeStr}
-          placeholder={unitSystem === "imperial" ? "e.g. 14.5" : "e.g. 55"}
+          placeholder={tankSizeUnit === "imperial" ? "e.g. 14.5" : "e.g. 55"}
           keyboardType="numeric"
         />
 
@@ -217,7 +241,11 @@ export default function VehicleScreen() {
                     <Text
                       style={[
                         styles.fuelChipLabel,
-                        { color: selected ? colors.primaryForeground : colors.foreground },
+                        {
+                          color: selected
+                            ? colors.primaryForeground
+                            : colors.foreground,
+                        },
                       ]}
                     >
                       {opt.label}
@@ -226,7 +254,9 @@ export default function VehicleScreen() {
                       style={[
                         styles.fuelChipSub,
                         {
-                          color: selected ? colors.primaryForeground : colors.mutedForeground,
+                          color: selected
+                            ? colors.primaryForeground
+                            : colors.mutedForeground,
                           opacity: selected ? 0.8 : 1,
                         },
                       ]}
@@ -235,7 +265,11 @@ export default function VehicleScreen() {
                     </Text>
                   </View>
                   {selected && (
-                    <Feather name="check" size={14} color={colors.primaryForeground} />
+                    <Feather
+                      name="check"
+                      size={14}
+                      color={colors.primaryForeground}
+                    />
                   )}
                 </Pressable>
               );
@@ -262,7 +296,11 @@ export default function VehicleScreen() {
           <Text
             style={[
               styles.saveBtnText,
-              { color: canSave ? colors.primaryForeground : colors.mutedForeground },
+              {
+                color: canSave
+                  ? colors.primaryForeground
+                  : colors.mutedForeground,
+              },
             ]}
           >
             {isEditing ? "Save Changes" : "Add Vehicle"}

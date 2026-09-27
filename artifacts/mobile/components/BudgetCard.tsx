@@ -22,18 +22,22 @@ export default function BudgetCard({ monthlyBudget, vehicleFillUps }: Props) {
       d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth()
     );
   });
-  const spent = thisMonthFillUps.reduce((s, f) => s + f.totalCost, 0);
-  const remaining = monthlyBudget - spent;
-  const pct = Math.min(spent / monthlyBudget, 1);
+  const spent = thisMonthFillUps.reduce(
+    (s, f) => (Number.isFinite(f.totalCost) ? s + f.totalCost : s),
+    0,
+  );
+  const budget = Number.isFinite(monthlyBudget) ? monthlyBudget : null;
+  const remaining = budget !== null ? budget - spent : null;
+  const pct = budget !== null && budget > 0 ? Math.min(spent / budget, 1) : 0;
 
-  const isOver = spent > monthlyBudget;
+  const isOver = budget !== null && spent > budget;
   const isClose = !isOver && pct >= 0.8;
 
   const barColor = isOver
     ? colors.destructive
     : isClose
-    ? "#F59E0B"
-    : "#22C55E";
+      ? "#F59E0B"
+      : "#22C55E";
 
   const monthName = now.toLocaleDateString(undefined, {
     month: "long",
@@ -55,10 +59,7 @@ export default function BudgetCard({ monthlyBudget, vehicleFillUps }: Props) {
             Monthly Budget
           </Text>
         </View>
-        <Pressable
-          onPress={() => router.push("/(tabs)/settings")}
-          hitSlop={8}
-        >
+        <Pressable onPress={() => router.push("/(tabs)/settings")} hitSlop={8}>
           <Feather name="settings" size={14} color={colors.mutedForeground} />
         </Pressable>
       </View>
@@ -90,7 +91,7 @@ export default function BudgetCard({ monthlyBudget, vehicleFillUps }: Props) {
         <View style={styles.separator} />
         <View style={styles.col}>
           <Text style={[styles.amount, { color: colors.foreground }]}>
-            ${monthlyBudget.toFixed(2)}
+            ${budget !== null ? budget.toFixed(2) : "—"}
           </Text>
           <Text style={[styles.label, { color: colors.mutedForeground }]}>
             budget
@@ -99,7 +100,8 @@ export default function BudgetCard({ monthlyBudget, vehicleFillUps }: Props) {
         <View style={styles.separator} />
         <View style={styles.col}>
           <Text style={[styles.amount, { color: barColor }]}>
-            {isOver ? "−" : "+"}${Math.abs(remaining).toFixed(2)}
+            {isOver ? "−" : "+"}$
+            {remaining !== null ? Math.abs(remaining).toFixed(2) : "—"}
           </Text>
           <Text style={[styles.label, { color: colors.mutedForeground }]}>
             {isOver ? "over" : "remaining"}
@@ -113,9 +115,7 @@ export default function BudgetCard({ monthlyBudget, vehicleFillUps }: Props) {
           style={[
             styles.banner,
             {
-              backgroundColor: isOver
-                ? colors.destructive + "20"
-                : "#F59E0B20",
+              backgroundColor: isOver ? colors.destructive + "20" : "#F59E0B20",
               borderColor: isOver ? colors.destructive + "40" : "#F59E0B40",
             },
           ]}

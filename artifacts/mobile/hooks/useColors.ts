@@ -2,6 +2,33 @@ import { useColorScheme } from "react-native";
 
 import colors from "@/constants/colors";
 
+export interface ColorPalette {
+  text: string;
+  tint: string;
+  background: string;
+  foreground: string;
+  card: string;
+  cardForeground: string;
+  primary: string;
+  primaryForeground: string;
+  secondary: string;
+  secondaryForeground: string;
+  muted: string;
+  mutedForeground: string;
+  accent: string;
+  accentForeground: string;
+  destructive: string;
+  destructiveForeground: string;
+  border: string;
+  input: string;
+}
+
+interface Theme {
+  light: ColorPalette;
+  dark?: ColorPalette;
+  radius: number;
+}
+
 /**
  * Returns the design tokens for the current color scheme.
  *
@@ -14,11 +41,9 @@ import colors from "@/constants/colors";
  * key, this hook will automatically switch palettes based on the
  * device's appearance setting.
  */
-export function useColors() {
+export function useColors(): ColorPalette & { radius: number } {
   const scheme = useColorScheme();
-  const palette =
-    scheme === "dark" && "dark" in colors
-      ? (colors as Record<string, typeof colors.light>).dark
-      : colors.light;
-  return { ...palette, radius: colors.radius };
+  const theme: Theme = colors;
+  const palette = scheme === "dark" && theme.dark ? theme.dark : theme.light;
+  return { ...palette, radius: theme.radius };
 }

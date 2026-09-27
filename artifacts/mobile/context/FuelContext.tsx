@@ -8,6 +8,8 @@ import React, {
   useState,
 } from "react";
 
+import { normalizeFillUps } from "@/utils/dataValidation";
+import { createId } from "@/utils/id";
 import {
   UnitSystem,
   computeEfficiency,
@@ -75,13 +77,24 @@ function computeStats(fillUps: FillUp[], displayUnit: UnitSystem): FuelStats {
     return s + convertVolume(f.volume, f.unitSystem, displayUnit);
   }, 0);
 
-  const odometersInDisplay = fillUps.map((f) =>
-    convertDistance(f.odometer, f.unitSystem, displayUnit)
+  const sortedByDateAll = [...fillUps].sort(
+    (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
   );
-  const totalDistance =
-    fillUps.length >= 2
-      ? Math.max(...odometersInDisplay) - Math.min(...odometersInDisplay)
-      : 0;
+  let totalDistance = 0;
+  for (let i = 1; i < sortedByDateAll.length; i++) {
+    const delta =
+      convertDistance(
+        sortedByDateAll[i].odometer,
+        sortedByDateAll[i].unitSystem,
+        displayUnit,
+      ) -
+      convertDistance(
+        sortedByDateAll[i - 1].odometer,
+        sortedByDateAll[i - 1].unitSystem,
+        displayUnit,
+      );
+    if (delta > 0) totalDistance += delta;
+  }
 
   const effInMpg = fillUps
     .filter((f) => f.efficiency !== null)
@@ -101,16 +114,20 @@ function computeStats(fillUps: FillUp[], displayUnit: UnitSystem): FuelStats {
     sortedByDate.length > 0
       ? toMpg(
           sortedByDate[sortedByDate.length - 1].efficiency!,
-          sortedByDate[sortedByDate.length - 1].unitSystem
+          sortedByDate[sortedByDate.length - 1].unitSystem,
         )
       : null;
 
   const round1 = (n: number) => Math.round(n * 10) / 10;
 
-  const averageEfficiency = avgMpg !== null ? round1(fromMpg(avgMpg, displayUnit)) : null;
-  const bestEfficiency = bestMpg !== null ? round1(fromMpg(bestMpg, displayUnit)) : null;
-  const worstEfficiency = worstMpg !== null ? round1(fromMpg(worstMpg, displayUnit)) : null;
-  const lastEfficiency = lastMpg !== null ? round1(fromMpg(lastMpg, displayUnit)) : null;
+  const averageEfficiency =
+    avgMpg !== null ? round1(fromMpg(avgMpg, displayUnit)) : null;
+  const bestEfficiency =
+    bestMpg !== null ? round1(fromMpg(bestMpg, displayUnit)) : null;
+  const worstEfficiency =
+    worstMpg !== null ? round1(fromMpg(worstMpg, displayUnit)) : null;
+  const lastEfficiency =
+    lastMpg !== null ? round1(fromMpg(lastMpg, displayUnit)) : null;
 
   const pricesConverted = fillUps.map((f) => {
     if (f.unitSystem === displayUnit) return f.pricePerUnit;
@@ -141,7 +158,9 @@ interface FuelContextType {
   fillUps: FillUp[];
   vehicleFillUps: FillUp[];
   stats: FuelStats;
-  addFillUp: (data: Omit<FillUp, "id" | "efficiency" | "vehicleId" | "unitSystem">) => void;
+  addFillUp: (
+    data: Omit<FillUp, "id" | "efficiency" | "vehicleId" | "unitSystem">,
+  ) => void;
   deleteFillUp: (id: string) => void;
   restoreData: (fillUps: FillUp[]) => Promise<void>;
   loading: boolean;
@@ -158,9 +177,14 @@ export function FuelProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     AsyncStorage.getItem(STORAGE_KEY)
       .then((raw) => {
-        if (raw) setFillUps(JSON.parse(raw) as FillUp[]);
+        if (!raw) return;
+        try {
+          setFillUps(normalizeFillUps(JSON.parse(raw)));
+        } catch (e) {
+          console.warn("Failed to parse fill-ups", e);
+        }
       })
-      .catch(() => {})
+      .catch((e) => console.warn("Failed to load fill-ups", e))
       .finally(() => setLoading(false));
   }, []);
 
@@ -170,12 +194,12 @@ export function FuelProvider({ children }: { children: React.ReactNode }) {
 
   const vehicleFillUps = useMemo(
     () => fillUps.filter((f) => f.vehicleId === activeVehicleId),
-    [fillUps, activeVehicleId]
+    [fillUps, activeVehicleId],
   );
 
   const stats = useMemo(
     () => computeStats(vehicleFillUps, unitSystem),
-    [vehicleFillUps, unitSystem]
+    [vehicleFillUps, unitSystem],
   );
 
   const addFillUp = useCallback(
@@ -183,27 +207,26 @@ export function FuelProvider({ children }: { children: React.ReactNode }) {
       if (!activeVehicleId) return;
       setFillUps((prev) => {
         const vehicleEntries = prev.filter(
-          (f) => f.vehicleId === activeVehicleId && f.unitSystem === unitSystem
+          (f) => f.vehicleId === activeVehicleId,
         );
-        const sorted = [...vehicleEntries].sort(
-          (a, b) => a.odometer - b.odometer
-        );
-        const prevEntry = sorted.filter((f) => f.odometer < data.odometer).pop();
+        const sorted = [...vehicleEntries]
+          .map((f) => convertDistance(f.odometer, f.unitSystem, unitSystem))
+          .sort((a, b) => a - b);
+        const prevEntry = sorted.filter((f) => f < data.odometer).pop();
 
-        const raw = (prevEntry && !data.isPartial)
-          ? computeEfficiency(
-              data.odometer,
-              prevEntry.odometer,
-              data.volume,
-              unitSystem
-            )
-          : null;
+        const raw =
+          prevEntry && !data.isPartial
+            ? computeEfficiency(
+                data.odometer,
+                prevEntry.odometer,
+                convertVolume(data.volume, unitSystem, unitSystem),
+                unitSystem,
+              )
+            : null;
 
         const newEntry: FillUp = {
           ...data,
-          id:
-            Date.now().toString() +
-            Math.random().toString(36).slice(2, 9),
+          id: createId(),
           vehicleId: activeVehicleId,
           unitSystem,
           efficiency: raw !== null ? Math.round(raw * 10) / 10 : null,
@@ -214,7 +237,7 @@ export function FuelProvider({ children }: { children: React.ReactNode }) {
         return updated;
       });
     },
-    [persist, activeVehicleId, unitSystem]
+    [persist, activeVehicleId, unitSystem],
   );
 
   const deleteFillUp = useCallback(
@@ -225,25 +248,31 @@ export function FuelProvider({ children }: { children: React.ReactNode }) {
         return updated;
       });
     },
-    [persist]
+    [persist],
   );
 
-  const restoreData = useCallback(
-    async (data: FillUp[]) => {
-      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-      setFillUps(data);
-    },
-    []
-  );
+  const restoreData = useCallback(async (data: FillUp[]) => {
+    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    setFillUps(data);
+  }, []);
 
   const fillUpsForTrip = useCallback(
     (tripId: string) => fillUps.filter((f) => f.tripId === tripId),
-    [fillUps]
+    [fillUps],
   );
 
   return (
     <FuelContext.Provider
-      value={{ fillUps, vehicleFillUps, stats, addFillUp, deleteFillUp, restoreData, loading, fillUpsForTrip }}
+      value={{
+        fillUps,
+        vehicleFillUps,
+        stats,
+        addFillUp,
+        deleteFillUp,
+        restoreData,
+        loading,
+        fillUpsForTrip,
+      }}
     >
       {children}
     </FuelContext.Provider>

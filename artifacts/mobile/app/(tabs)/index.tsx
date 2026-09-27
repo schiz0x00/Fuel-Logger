@@ -21,6 +21,8 @@ import { useSettings } from "@/context/SettingsContext";
 import { useFuel } from "@/context/FuelContext";
 import { useColors } from "@/hooks/useColors";
 import {
+  convertDistance,
+  convertVolume,
   distanceLabel,
   efficiencyLabel,
   priceLabel,
@@ -62,27 +64,32 @@ export default function DashboardScreen() {
     gradeDelta === null
       ? null
       : gradeDelta > 0.1
-      ? "A"
-      : gradeDelta > 0.02
-      ? "B"
-      : gradeDelta > -0.05
-      ? "C"
-      : gradeDelta > -0.1
-      ? "D"
-      : "F";
+        ? "A"
+        : gradeDelta > 0.02
+          ? "B"
+          : gradeDelta > -0.05
+            ? "C"
+            : gradeDelta > -0.1
+              ? "D"
+              : "F";
   const gradeColor =
-    grade === "A" ? "#16A34A"
-    : grade === "B" ? "#65A30D"
-    : grade === "C" ? "#D97706"
-    : grade === "D" ? "#EA580C"
-    : grade === "F" ? "#DC2626"
-    : null;
+    grade === "A"
+      ? "#16A34A"
+      : grade === "B"
+        ? "#65A30D"
+        : grade === "C"
+          ? "#D97706"
+          : grade === "D"
+            ? "#EA580C"
+            : grade === "F"
+              ? "#DC2626"
+              : null;
 
   // Annual cost projection (needs ≥3 fill-ups spanning ≥1 month)
   const projectedAnnual = useMemo(() => {
     if (vehicleFillUps.length < 3) return null;
     const sorted = [...vehicleFillUps].sort(
-      (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()
+      (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
     );
     const first = new Date(sorted[0].date);
     const last = new Date(sorted[sorted.length - 1].date);
@@ -97,14 +104,14 @@ export default function DashboardScreen() {
   const lastFillUpDate =
     vehicleFillUps.length > 0
       ? vehicleFillUps.reduce((latest, f) =>
-          new Date(f.date) > new Date(latest.date) ? f : latest
+          new Date(f.date) > new Date(latest.date) ? f : latest,
         ).date
       : null;
   const daysSinceLastFillUp =
     lastFillUpDate !== null
       ? Math.floor(
           (Date.now() - new Date(lastFillUpDate).getTime()) /
-            (1000 * 60 * 60 * 24)
+            (1000 * 60 * 60 * 24),
         )
       : null;
 
@@ -131,16 +138,26 @@ export default function DashboardScreen() {
   const forecast = computeForecast(vehicleFillUps, unitSystem);
 
   const vehicleReminders = maintenanceReminders.filter(
-    (r) => r.vehicleId === activeVehicleId
+    (r) => r.vehicleId === activeVehicleId,
   );
 
-  const latestFillUp = vehicleFillUps.length > 0
-    ? vehicleFillUps.reduce((best, f) =>
-        f.odometer > best.odometer ? f : best
+  const latestFillUp =
+    vehicleFillUps.length > 0
+      ? vehicleFillUps.reduce((best, f) =>
+          convertDistance(f.odometer, f.unitSystem, unitSystem) >
+          convertDistance(best.odometer, best.unitSystem, unitSystem)
+            ? f
+            : best,
+        )
+      : null;
+  const currentOdometer = latestFillUp
+    ? convertDistance(
+        latestFillUp.odometer,
+        latestFillUp.unitSystem,
+        unitSystem,
       )
     : null;
-  const currentOdometer = latestFillUp ? latestFillUp.odometer : null;
-  const currentOdoUnit = latestFillUp ? latestFillUp.unitSystem : unitSystem;
+  const currentOdoUnit = unitSystem;
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -171,10 +188,14 @@ export default function DashboardScreen() {
             {activeVehicle
               ? `${activeVehicle.year} ${activeVehicle.make} ${activeVehicle.model}`
               : vehicles.length === 0
-              ? "Add a vehicle to get started"
-              : "Select a vehicle in Settings"}
+                ? "Add a vehicle to get started"
+                : "Select a vehicle in Settings"}
           </Text>
-          <Feather name="chevron-right" size={14} color={colors.mutedForeground} />
+          <Feather
+            name="chevron-right"
+            size={14}
+            color={colors.mutedForeground}
+          />
         </Pressable>
 
         {/* Hero efficiency */}
@@ -187,9 +208,7 @@ export default function DashboardScreen() {
           >
             {unitSystem === "imperial" ? "Current MPG" : "Current Consumption"}
           </Text>
-          <Text
-            style={[styles.heroValue, { color: colors.primaryForeground }]}
-          >
+          <Text style={[styles.heroValue, { color: colors.primaryForeground }]}>
             {stats.lastEfficiency !== null
               ? stats.lastEfficiency.toFixed(1)
               : "—"}
@@ -203,7 +222,12 @@ export default function DashboardScreen() {
             {effLabel}
           </Text>
           {grade !== null && gradeColor !== null && (
-            <View style={[styles.gradeBadge, { backgroundColor: gradeColor + "40" }]}>
+            <View
+              style={[
+                styles.gradeBadge,
+                { backgroundColor: gradeColor + "40" },
+              ]}
+            >
               <Text style={[styles.gradeText, { color: gradeColor }]}>
                 Grade {grade}
               </Text>
@@ -239,8 +263,8 @@ export default function DashboardScreen() {
               {daysSinceLastFillUp === 0
                 ? "Last fill-up: today"
                 : daysSinceLastFillUp === 1
-                ? "Last fill-up: yesterday"
-                : `Last fill-up: ${daysSinceLastFillUp}d ago`}
+                  ? "Last fill-up: yesterday"
+                  : `Last fill-up: ${daysSinceLastFillUp}d ago`}
             </Text>
           )}
         </View>
@@ -303,47 +327,70 @@ export default function DashboardScreen() {
           >
             <View style={styles.projectionLeft}>
               <Feather name="calendar" size={15} color={colors.primary} />
-              <Text style={[styles.projectionLabel, { color: colors.mutedForeground }]}>
+              <Text
+                style={[
+                  styles.projectionLabel,
+                  { color: colors.mutedForeground },
+                ]}
+              >
                 Projected annual spend
               </Text>
             </View>
-            <Text style={[styles.projectionValue, { color: colors.foreground }]}>
-              ${projectedAnnual.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+            <Text
+              style={[styles.projectionValue, { color: colors.foreground }]}
+            >
+              $
+              {projectedAnnual.toLocaleString(undefined, {
+                maximumFractionDigits: 0,
+              })}
             </Text>
           </View>
         )}
 
         {/* Range estimator */}
-        {activeVehicle?.tankSize && stats.averageEfficiency !== null && (() => {
-          const ts = activeVehicle.tankSize!;
-          const tsu = activeVehicle.tankSizeUnit ?? "imperial";
-          let range: number;
-          if (unitSystem === "imperial") {
-            const gallons = tsu === "imperial" ? ts : ts / 3.78541;
-            range = gallons * stats.averageEfficiency;
-          } else {
-            const liters = tsu === "metric" ? ts : ts * 3.78541;
-            range = (liters / stats.averageEfficiency) * 100;
-          }
-          return (
-            <View
-              style={[
-                styles.projectionCard,
-                { backgroundColor: colors.card, borderColor: colors.border },
-              ]}
-            >
-              <View style={styles.projectionLeft}>
-                <Feather name="battery-charging" size={15} color={colors.primary} />
-                <Text style={[styles.projectionLabel, { color: colors.mutedForeground }]}>
-                  Est. full-tank range
+        {activeVehicle?.tankSize &&
+          stats.averageEfficiency !== null &&
+          (() => {
+            const ts = activeVehicle.tankSize!;
+            const tsu = activeVehicle.tankSizeUnit ?? "imperial";
+            const tankInDisplay = convertVolume(ts, tsu, unitSystem);
+            const range =
+              unitSystem === "imperial"
+                ? tankInDisplay * stats.averageEfficiency
+                : (tankInDisplay / stats.averageEfficiency) * 100;
+            return (
+              <View
+                style={[
+                  styles.projectionCard,
+                  { backgroundColor: colors.card, borderColor: colors.border },
+                ]}
+              >
+                <View style={styles.projectionLeft}>
+                  <Feather
+                    name="battery-charging"
+                    size={15}
+                    color={colors.primary}
+                  />
+                  <Text
+                    style={[
+                      styles.projectionLabel,
+                      { color: colors.mutedForeground },
+                    ]}
+                  >
+                    Est. full-tank range
+                  </Text>
+                </View>
+                <Text
+                  style={[styles.projectionValue, { color: colors.foreground }]}
+                >
+                  {range.toLocaleString(undefined, {
+                    maximumFractionDigits: 0,
+                  })}{" "}
+                  {distLabel}
                 </Text>
               </View>
-              <Text style={[styles.projectionValue, { color: colors.foreground }]}>
-                {range.toLocaleString(undefined, { maximumFractionDigits: 0 })} {distLabel}
-              </Text>
-            </View>
-          );
-        })()}
+            );
+          })()}
 
         {/* Lifetime summary */}
         {activeVehicle && vehicleFillUps.length >= 2 && (
@@ -391,7 +438,11 @@ export default function DashboardScreen() {
                 { backgroundColor: colors.card, borderColor: colors.border },
               ]}
             >
-              <Feather name="droplet" size={32} color={colors.mutedForeground} />
+              <Feather
+                name="droplet"
+                size={32}
+                color={colors.mutedForeground}
+              />
               <Text style={[styles.emptyTitle, { color: colors.foreground }]}>
                 {activeVehicle ? "No fill-ups yet" : "No vehicle selected"}
               </Text>
@@ -425,9 +476,7 @@ export default function DashboardScreen() {
           {
             backgroundColor: colors.primary,
             bottom:
-              Platform.OS === "web"
-                ? 34 + 84 + 16
-                : insets.bottom + 84 + 16,
+              Platform.OS === "web" ? 34 + 84 + 16 : insets.bottom + 84 + 16,
             opacity: pressed ? 0.85 : 1,
             transform: [{ scale: pressed ? 0.95 : 1 }],
           },

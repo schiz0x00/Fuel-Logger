@@ -22,7 +22,7 @@ export interface TripStats {
 
 export function computeTripStats(
   fillUps: FillUp[],
-  displayUnit: UnitSystem
+  displayUnit: UnitSystem,
 ): TripStats {
   if (fillUps.length === 0) {
     return {
@@ -37,23 +37,24 @@ export function computeTripStats(
   }
 
   const sorted = [...fillUps].sort(
-    (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()
+    (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
   );
 
   const totalCost = fillUps.reduce((s, f) => s + f.totalCost, 0);
 
   const totalVolume = fillUps.reduce(
     (s, f) => s + convertVolume(f.volume, f.unitSystem, displayUnit),
-    0
+    0,
   );
 
-  const odometersInDisplay = fillUps.map((f) =>
-    convertDistance(f.odometer, f.unitSystem, displayUnit)
+  const odometersInDisplay = sorted.map((f) =>
+    convertDistance(f.odometer, f.unitSystem, displayUnit),
   );
-  const totalDistance =
-    fillUps.length >= 2
-      ? Math.max(...odometersInDisplay) - Math.min(...odometersInDisplay)
-      : 0;
+  let totalDistance = 0;
+  for (let i = 1; i < odometersInDisplay.length; i++) {
+    const delta = odometersInDisplay[i] - odometersInDisplay[i - 1];
+    if (delta > 0) totalDistance += delta;
+  }
 
   const effInMpg = fillUps
     .filter((f) => f.efficiency !== null)
@@ -80,7 +81,7 @@ export function computeTripStats(
 
 export function formatTripDateRange(
   startDate: string | null,
-  endDate: string | null
+  endDate: string | null,
 ): string {
   if (!startDate) return "No fill-ups yet";
   const fmt = (d: string) =>

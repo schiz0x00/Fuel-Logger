@@ -13,7 +13,7 @@ export interface MaintenanceStatusInfo {
 export function getMaintenanceStatus(
   reminder: MaintenanceReminder,
   currentOdometer: number | null,
-  currentOdoUnitSystem: UnitSystem
+  currentOdoUnitSystem: UnitSystem,
 ): MaintenanceStatusInfo {
   const nextDueOdometer =
     reminder.lastServiceOdometer + reminder.intervalDistance;
@@ -30,10 +30,23 @@ export function getMaintenanceStatus(
   const currentInReminderUnits = convertDistance(
     currentOdometer,
     currentOdoUnitSystem,
-    reminder.unitSystem
+    reminder.unitSystem,
   );
 
   const remaining = nextDueOdometer - currentInReminderUnits;
+
+  // Odometer reset or unit switch: remaining larger than the full interval
+  // means the reading no longer tracks the service odometer — don't report
+  // a wildly wrong "overdue", treat as valid/safe instead.
+  if (remaining > reminder.intervalDistance) {
+    return {
+      status: "ok",
+      remaining: null,
+      nextDueOdometer,
+      percentUsed: null,
+    };
+  }
+
   const warnThreshold = reminder.intervalDistance * 0.15;
   const traveled = currentInReminderUnits - reminder.lastServiceOdometer;
   const percentUsed =
@@ -55,7 +68,7 @@ export function getMaintenanceStatus(
 
 export function statusColor(
   status: MaintenanceStatus,
-  primaryColor: string
+  primaryColor: string,
 ): string {
   if (status === "overdue") return "#ef4444";
   if (status === "due_soon") return "#f59e0b";

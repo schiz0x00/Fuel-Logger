@@ -34,6 +34,7 @@ import {
 } from "@/components/ui";
 import { useFuel } from "@/context/FuelContext";
 import type { DerivedFillUp } from "@/utils/analytics";
+import { useMoney } from "@/hooks/useMoney";
 import { useSettings } from "@/context/SettingsContext";
 import { useTheme } from "@/theme";
 import type { MaintenanceReminder, Vehicle } from "@/types";
@@ -66,12 +67,6 @@ import {
  *   during a first week, and it is a different sentence from "0.0 mpg".
  */
 
-const CURRENCY_SYMBOL = "$";
-const money0 = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
-const price2 = new Intl.NumberFormat(undefined, {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
 const whole = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
 const oneDp = new Intl.NumberFormat(undefined, {
   minimumFractionDigits: 1,
@@ -943,6 +938,7 @@ function SecondaryStats({
   totalDistance: number;
 }) {
   const theme = useTheme();
+  const money = useMoney();
   const distLabel = distanceLabel(unitSystem);
 
   // A tile is omitted rather than filled with a zero. Three boxes reading
@@ -952,7 +948,7 @@ function SecondaryStats({
   if (fillUpCount > 0) {
     tiles.push({
       key: "spent",
-      value: `${CURRENCY_SYMBOL}${money0.format(totalSpent)}`,
+      value: money.formatCompact(totalSpent),
       label: "Spent",
       caption: `over ${fillUpCount} fill-ups`,
     });
@@ -960,7 +956,7 @@ function SecondaryStats({
   if (avgPricePerUnit !== null) {
     tiles.push({
       key: "price",
-      value: `${CURRENCY_SYMBOL}${price2.format(avgPricePerUnit)}`,
+      value: money.formatUnit(avgPricePerUnit),
       label: unitSystem === "imperial" ? "Per gallon" : "Per litre",
       caption: "average unit price",
     });
@@ -968,7 +964,7 @@ function SecondaryStats({
   if (costPerDistance !== null) {
     tiles.push({
       key: "cost",
-      value: `${CURRENCY_SYMBOL}${price2.format(costPerDistance)}`,
+      value: money.formatUnit(costPerDistance),
       label: `Per ${distLabel}`,
       caption: "fuel cost to drive",
     });

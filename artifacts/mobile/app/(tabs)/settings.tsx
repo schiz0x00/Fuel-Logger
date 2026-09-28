@@ -30,12 +30,14 @@ import {
 } from "@/components/ui";
 import { useFuel } from "@/context/FuelContext";
 import { useSettings } from "@/context/SettingsContext";
+import { useMoney } from "@/hooks/useMoney";
 import { useNotificationPermission } from "@/hooks/useReminders";
 import { CONTACT_LEGAL, CONTACT_PRIVACY } from "@/legal/content";
 import { useTheme, type Theme } from "@/theme";
 import { deriveChain } from "@/utils/analytics";
 import type { ColorSchemePreference, PersistedSettings, Vehicle } from "@/types";
 import { getFuelTypeOption } from "@/utils/co2";
+import { CURRENCY_OPTIONS, currencySymbol } from "@/utils/currency";
 import { parseBackup, type ParsedBackup } from "@/utils/dataValidation";
 import { makeBackup, shareBackup, shareCsv } from "@/utils/exportCsv";
 import {
@@ -109,6 +111,9 @@ interface SettingRowProps {
   first?: boolean;
   disabled?: boolean;
   accessibilityHint?: string;
+  /** Marks the row as one choice of a set, so it reads as a radio and
+   *  announces its state instead of being an unlabelled button. */
+  selected?: boolean;
 }
 
 function SettingRow({
@@ -122,6 +127,7 @@ function SettingRow({
   first,
   disabled,
   accessibilityHint,
+  selected,
 }: SettingRowProps) {
   const theme = useTheme();
 
@@ -175,7 +181,8 @@ function SettingRow({
       onPress={onPress}
       scaleOnPress={false}
       haptic="none"
-      accessibilityRole="button"
+      accessibilityRole={selected === undefined ? "button" : "radio"}
+      accessibilityState={selected === undefined ? undefined : { selected }}
       accessibilityLabel={value ? `${title}, ${value}` : title}
       accessibilityHint={accessibilityHint ?? subtitle}
       style={{
@@ -345,10 +352,16 @@ function BudgetControl({
   setMonthlyBudget: (next: number | null) => void;
 }) {
   const theme = useTheme();
+  const { code } = useMoney();
   const [text, setText] = useState(
     monthlyBudget !== null ? String(monthlyBudget) : "",
   );
   const [error, setError] = useState<string | null>(null);
+
+  // The field takes a bare number so it can be typed into; the symbol beside it
+  // and the label VoiceOver reads both come from the user's own currency, so
+  // a euro budget never announces itself in dollars.
+  const symbol = currencySymbol(code);
 
   const commit = useCallback(() => {
     const raw = text.trim();
@@ -373,7 +386,7 @@ function BudgetControl({
       <ControlRow first>
         <View style={styles.budgetRow}>
           <Txt variant="title3" color="textSecondary">
-            $
+            {symbol}
           </Txt>
           <TextInput
             value={text}
@@ -387,7 +400,7 @@ function BudgetControl({
             placeholderTextColor={theme.colors.placeholder}
             keyboardType="decimal-pad"
             returnKeyType="done"
-            accessibilityLabel="Monthly fuel budget in dollars"
+            accessibilityLabel={`Monthly fuel budget in ${code}`}
             style={[
               styles.budgetInput,
               {
@@ -1027,6 +1040,101 @@ function ImportSheet({
   );
 }
 
+// ─── currency sheet ─────────────────────────────────────────────────────────
+
+/**
+ * The currency picker, as a sheet rather than a segmented control: there are
+ * more than a handful of choices, and a segment that narrow is unreadable.
+ * Fuel is bought in local currency almost everywhere, so this is a real
+ * setting rather than a cosmetic one — getting it wrong misreports every
+ * figure the user has.
+ */
+function CurrencySheet({
+  visible,
+  value,
+  onChange,
+  onClose,
+}: {
+  visible: boolean;
+  value: string;
+  onChange: (code: string) => void;
+  onClose: () => void;
+}) {
+  const theme = useTheme();
+  const insets = useSafeAreaInsets();
+
+  return (
+    <Modal
+      visible={visible}
+      animationType="slide"
+      presentationStyle="pageSheet"
+      onRequestClose={onClose}
+    >
+      <View style={[styles.sheet, { backgroundColor: theme.colors.background }]}>
+        <View
+          style={[
+            styles.sheetHeader,
+            { borderBottomColor: theme.colors.separator },
+          ]}
+        >
+          <View style={styles.sheetSide}>
+            <Touchable
+              onPress={onClose}
+              scaleOnPress={false}
+              haptic="light"
+              accessibilityRole="button"
+              accessibilityLabel="Cancel currency change"
+              style={{
+                minHeight: theme.platform.minTouch,
+                justifyContent: "center",
+                alignItems: "flex-start",
+              }}
+            >
+              <Txt variant="subhead" color="primary">
+                Cancel
+              </Txt>
+            </Touchable>
+          </View>
+          <Txt variant="headline">Currency</Txt>
+          <View style={styles.sheetSide} />
+        </View>
+
+        <ScrollView
+          contentContainerStyle={[
+            styles.sheetBody,
+            { paddingBottom: insets.bottom + theme.space.xl },
+          ]}
+        >
+          <View style={styles.group}>
+            {CURRENCY_OPTIONS.map((option, index) => {
+              const selected = option.code === value;
+              return (
+                <SettingRow
+                  key={option.code}
+                  title={option.label}
+                  value={option.symbol}
+                  first={index === 0}
+                  onPress={() => onChange(option.code)}
+                  selected={selected}
+                  accessibilityHint="Shows every price in this currency"
+                  trailing={
+                    selected ? (
+                      <Glyph
+                        name={sym("checkmark", "check")}
+                        color={theme.colors.primary}
+                      />
+                    ) : undefined
+                  }
+                />
+              );
+            })}
+          </View>
+        </ScrollView>
+      </View>
+    </Modal>
+  );
+}
+
 function SummaryFigure({
   label,
   value,
@@ -1112,6 +1220,7 @@ export default function SettingsScreen() {
 
   const [confirm, setConfirm] = useState<ConfirmSpec | null>(null);
   const [importVisible, setImportVisible] = useState(false);
+  const [currencyVisible, setCurrencyVisible] = useState(false);
   const [importStage, setImportStage] = useState<ImportStage>("paste");
   const [parsed, setParsed] = useState<ParsedBackup | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
@@ -1125,6 +1234,14 @@ export default function SettingsScreen() {
     () => vehicles.filter((v) => v.archived === true),
     [vehicles],
   );
+
+  // The Units row names the currency in words, not with a bare symbol: "€"
+  // alone next to a row called Currency tells the reader nothing they did not
+  // already know, and four of the supported currencies share it.
+  const currencyLabel = useMemo(() => {
+    const match = CURRENCY_OPTIONS.find((c) => c.code === currency);
+    return match ? `${match.symbol} ${match.label}` : currency;
+  }, [currency]);
 
   // One pass over the history, not one per row.
   const fillUpCounts = useMemo(() => {
@@ -1260,6 +1377,7 @@ export default function SettingsScreen() {
     }),
     [
       unitSystem,
+      currency,
       vehicles,
       activeVehicleId,
       remindersEnabled,
@@ -1297,9 +1415,10 @@ export default function SettingsScreen() {
 
   const runExportCsv = useCallback(() => {
     // `chain` is already converted to the display unit, so the export is
-    // labelled in the display unit too.
-    shareCsv(chain, unitSystem).then(undefined, reportFailure("The export failed."));
-  }, [chain, unitSystem, reportFailure]);
+    // labelled in the display unit too. The currency rides along in its own
+    // column, or the spreadsheet cannot tell a euro total from a dollar one.
+    shareCsv(chain, unitSystem, currency).then(undefined, reportFailure("The export failed."));
+  }, [chain, unitSystem, currency, reportFailure]);
 
   const runExportBackup = useCallback(() => {
     if (fullChain.length === 0) {
@@ -1337,6 +1456,27 @@ export default function SettingsScreen() {
     setImportStage("paste");
     setImportVisible(true);
   }, []);
+
+  // ── currency ─────────────────────────────────────────────────────────────
+
+  const openCurrency = useCallback(() => {
+    setCurrencyVisible(true);
+  }, []);
+
+  const closeCurrency = useCallback(() => {
+    setCurrencyVisible(false);
+  }, []);
+
+  // Picking from the sheet is the whole interaction, so the sheet closes
+  // rather than leaving the user to dismiss it themselves.
+  const chooseCurrency = useCallback(
+    (code: string) => {
+      Haptics.selectionAsync();
+      setCurrency(code);
+      setCurrencyVisible(false);
+    },
+    [setCurrency],
+  );
 
   // ── reminders ────────────────────────────────────────────────────────────
 
@@ -1610,7 +1750,7 @@ export default function SettingsScreen() {
         {/* ── UNITS ── */}
         <SettingsGroup
           title="Units"
-          footer="This changes how NEW fill-ups are recorded. Anything you have already logged keeps the units you entered it in and is converted for display, so no history is rewritten and no reading changes."
+          footer="This changes how NEW fill-ups are recorded. Anything you have already logged keeps the units you entered it in and is converted for display, so no history is rewritten and no reading changes. Currency changes how every price reads, not what it is — no amount you have logged is altered."
         >
           <ControlRow first>
             <Segmented
@@ -1623,6 +1763,13 @@ export default function SettingsScreen() {
               accessibilityLabel="Unit system"
             />
           </ControlRow>
+          <SettingRow
+            title="Currency"
+            icon={sym("creditcard", "credit-card")}
+            value={currencyLabel}
+            onPress={openCurrency}
+            accessibilityHint="Choose the currency every price is shown in"
+          />
         </SettingsGroup>
 
         {/* ── APPEARANCE ── */}
@@ -1845,6 +1992,13 @@ export default function SettingsScreen() {
       ) : null}
 
       <ConfirmDialog spec={confirm} onCancel={() => setConfirm(null)} />
+
+      <CurrencySheet
+        visible={currencyVisible}
+        value={currency}
+        onChange={chooseCurrency}
+        onClose={closeCurrency}
+      />
 
       <ImportSheet
         visible={importVisible}

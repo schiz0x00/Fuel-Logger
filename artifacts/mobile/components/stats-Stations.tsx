@@ -3,7 +3,8 @@ import { StyleSheet, Text, View } from "react-native";
 
 import { Card, EmptyState } from "@/components/ui";
 import { DecoIcon, iconName } from "@/components/stats-Deco";
-import { money, number } from "@/components/stats-utils";
+import { number } from "@/components/stats-utils";
+import { useMoney } from "@/hooks/useMoney";
 import type { StationSummary } from "@/utils/analytics";
 import { volumeLabel, type UnitSystem } from "@/utils/units";
 import { useTheme } from "@/theme";
@@ -31,6 +32,7 @@ function StationsImpl({
   totalVolume: number;
 }) {
   const theme = useTheme();
+  const { formatCompact, formatUnit } = useMoney();
   const vol = volumeLabel(unitSystem);
   const unitWord = unitSystem === "imperial" ? "gallon" : "litre";
 
@@ -109,9 +111,8 @@ function StationsImpl({
                 style={styles.stationValue}
                 accessible
                 accessibilityRole="text"
-                accessibilityLabel={`${station.station}: ${money(
+                accessibilityLabel={`${station.station}: ${formatUnit(
                   station.avgPricePerUnit,
-                  3,
                 )} per ${unitWord} across ${station.count} fill-ups. ${
                   isCheapest ? "Cheapest." : isDearest ? "Most expensive." : ""
                 }`}
@@ -119,7 +120,7 @@ function StationsImpl({
                 <Text
                   style={[theme.type.callout, { color: theme.colors.text }]}
                 >
-                  {money(station.avgPricePerUnit, 3)}
+                  {formatUnit(station.avgPricePerUnit)}
                 </Text>
                 <Text
                   style={[
@@ -155,16 +156,15 @@ function StationsImpl({
           <Text
             style={[theme.type.subhead, { color: theme.colors.text }]}
           >
-            {cheapest.station} charges {money(gap, 3)} less per {vol} than{" "}
+            {cheapest.station} charges {formatUnit(gap)} less per {vol} than{" "}
             {dearest.station}.
           </Text>
           <Text
             style={[theme.type.caption, { color: theme.colors.textSecondary }]}
           >
             {totalVolume > 0
-              ? `Had all ${number(totalVolume, 1)} ${vol} of this range been bought at the dearer price, that is ${money(
+              ? `Had all ${number(totalVolume, 1)} ${vol} of this range been bought at the dearer price, that is ${formatCompact(
                   potential,
-                  0,
                 )} more.`
               : "Switching the bulk of your fill-ups to the cheaper one would put that difference back in your pocket."}
           </Text>

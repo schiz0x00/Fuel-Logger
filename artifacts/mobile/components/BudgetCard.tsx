@@ -2,6 +2,7 @@ import React, { useCallback, useMemo } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 
 import { Icon, Touchable, Txt } from "@/components/ui";
+import { useMoney } from "@/hooks/useMoney";
 import { useTheme } from "@/theme";
 import { type DerivedFillUp, bucketByMonth } from "@/utils/analytics";
 
@@ -26,11 +27,6 @@ export interface BudgetCardProps {
   onEdit?: () => void;
 }
 
-const CURRENCY_SYMBOL = "$";
-const money2 = new Intl.NumberFormat(undefined, {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
 const monthLabel = new Intl.DateTimeFormat(undefined, {
   month: "long",
   year: "numeric",
@@ -43,6 +39,7 @@ const gearGlyph = Platform.select({ ios: "gearshape", default: "settings" });
 
 function BudgetCardComponent({ monthlyBudget, chain, onEdit }: BudgetCardProps) {
   const theme = useTheme();
+  const money = useMoney();
 
   // One bucket, one month. bucketByMonth already backfills the missing
   // months, so an empty month is an honest zero rather than a hole.
@@ -71,11 +68,11 @@ function BudgetCardComponent({ monthlyBudget, chain, onEdit }: BudgetCardProps) 
       ? theme.colors.warning
       : theme.colors.good;
 
-  const spentText = `${CURRENCY_SYMBOL}${money2.format(spent)}`;
-  const budgetText = `${CURRENCY_SYMBOL}${money2.format(budget)}`;
+  const spentText = money.format(spent);
+  const budgetText = money.format(budget);
   const statusText = over
-    ? `${CURRENCY_SYMBOL}${money2.format(Math.abs(remaining))} over`
-    : `${CURRENCY_SYMBOL}${money2.format(remaining)} left`;
+    ? `${money.format(Math.abs(remaining))} over`
+    : `${money.format(remaining)} left`;
 
   const period = monthLabel.format(new Date());
   const detail =

@@ -5,6 +5,7 @@ import ReanimatedSwipeable, {
 } from "react-native-gesture-handler/ReanimatedSwipeable";
 
 import { Icon, Touchable, Txt } from "@/components/ui";
+import { useMoney } from "@/hooks/useMoney";
 import { useTheme } from "@/theme";
 import type { DerivedFillUp } from "@/utils/analytics";
 import {
@@ -58,15 +59,8 @@ const MEANINGFUL_DELTA = 0.05;
 
 // Formatters are built once, at module scope. Constructing an Intl object per
 // row is the single most expensive thing a 1,272-row history can do on scroll.
-const CURRENCY_SYMBOL = "$";
-const money2 = new Intl.NumberFormat(undefined, {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
-const unitPrice = new Intl.NumberFormat(undefined, {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 3,
-});
+// The money formatters are cached per currency code in `utils/currency`, so
+// `useMoney` costs a lookup rather than a construction.
 const whole = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
 const oneDp = new Intl.NumberFormat(undefined, {
   minimumFractionDigits: 1,
@@ -156,6 +150,7 @@ function FillUpCardComponent({
   first,
 }: FillUpCardProps) {
   const theme = useTheme();
+  const money = useMoney();
   const swipeRef = useRef<SwipeableMethods>(null);
 
   const { fillUp, efficiency, distance, isAnomaly, isFullTank } = entry;
@@ -163,8 +158,8 @@ function FillUpCardComponent({
   const dateText = formatDate(fillUp.date);
   const volumeText = `${oneDp.format(entry.volume)} ${volumeLabel(unitSystem)}`;
   const odometerText = `${whole.format(entry.odometer)} ${distanceLabel(unitSystem)}`;
-  const priceText = `${CURRENCY_SYMBOL}${unitPrice.format(entry.pricePerUnit)}${priceLabel(unitSystem)}`;
-  const totalText = `${CURRENCY_SYMBOL}${money2.format(fillUp.totalCost)}`;
+  const priceText = `${money.formatUnit(entry.pricePerUnit)}${priceLabel(unitSystem)}`;
+  const totalText = money.format(fillUp.totalCost);
 
   const hasEconomy = efficiency !== null && Number.isFinite(efficiency);
 

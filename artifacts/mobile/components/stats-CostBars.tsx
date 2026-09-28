@@ -3,7 +3,7 @@ import { StyleSheet, Text, View } from "react-native";
 
 import { BarChart, type BarDatum, ChartFrame } from "@/components/charts";
 import { Card } from "@/components/ui";
-import { money } from "@/components/stats-utils";
+import { useMoney } from "@/hooks/useMoney";
 import { useTheme } from "@/theme";
 
 /**
@@ -29,6 +29,7 @@ function CostBarsImpl({
   emptyMessage: string;
 }) {
   const theme = useTheme();
+  const { format, formatCompact } = useMoney();
 
   const total = useMemo(
     () => data.reduce((sum, d) => sum + d.value, 0),
@@ -46,7 +47,7 @@ function CostBarsImpl({
           data={data}
           color={theme.colors.primary}
           emptyMessage={emptyMessage}
-          format={(v) => money(v, 0)}
+          format={formatCompact}
         />
       </ChartFrame>
       <View style={styles.readout}>
@@ -56,13 +57,13 @@ function CostBarsImpl({
           {captionValue.toUpperCase()}
         </Text>
         <Text style={[theme.type.title3, { color: theme.colors.text }]}>
-          {total > 0 ? money(total, 2) : "No spend recorded"}
+          {total > 0 ? format(total) : "No spend recorded"}
         </Text>
         <Text
           style={[theme.type.caption, { color: theme.colors.textSecondary }]}
         >
           {peak && peak.value > 0
-            ? `Busiest: ${peak.label}, ${money(peak.value, 2)}.`
+            ? `Busiest: ${peak.label}, ${format(peak.value)}.`
             : "Once you log a fill-up, each period gets a bar here."}
         </Text>
       </View>

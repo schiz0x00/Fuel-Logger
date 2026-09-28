@@ -26,7 +26,9 @@ import {
 } from "@/components/ui";
 import { useFuel } from "@/context/FuelContext";
 import { useSettings, type MaintenanceRecord, type MaintenanceReminder } from "@/context/SettingsContext";
+import { useMoney } from "@/hooks/useMoney";
 import { useTheme, type Theme } from "@/theme";
+import { moneyLabel } from "@/utils/currency";
 import { getMaintenanceStatus } from "@/utils/maintenance";
 import {
   convertDistance,
@@ -133,6 +135,7 @@ function Field({
   keyboardType = "default",
   multiline,
   onBlur,
+  suffix,
 }: {
   label: string;
   value: string;
@@ -148,12 +151,23 @@ function Field({
   keyboardType?: "default" | "numeric" | "decimal-pad";
   multiline?: boolean;
   onBlur?: () => void;
+  /** A currency symbol, shown in the label so a bare amount is not ambiguous. */
+  suffix?: string;
 }) {
   const theme = useTheme();
+  const hasSuffix = typeof suffix === "string" && suffix !== "";
+  // The visible label carries the suffix, so the spoken one must too —
+  // otherwise VoiceOver reads "COST" and never says which currency.
+  const spokenLabel = [
+    label,
+    ...(hasSuffix ? [suffix] : []),
+    ...(optional ? [] : ["required"]),
+  ].join(", ");
   return (
     <View style={styles.field}>
       <Txt variant="footnote" color="textSecondary">
         {label.toUpperCase()}
+        {hasSuffix ? ` (${suffix})` : ""}
         {optional ? " — OPTIONAL" : ""}
       </Txt>
       <TextInput
@@ -169,7 +183,7 @@ function Field({
         textAlignVertical={multiline === true ? "top" : "center"}
         returnKeyType={nextRef ? "next" : "done"}
         onSubmitEditing={() => nextRef?.current?.focus()}
-        accessibilityLabel={optional ? label : `${label}, required`}
+        accessibilityLabel={spokenLabel}
         accessibilityHint={hint}
         style={[
           styles.input,
@@ -301,9 +315,46 @@ function formatDate(iso: string): string {
   });
 }
 
-function formatMoney(value: number | undefined): string | null {
+/**
+ * A recorded cost, or nothing at all when the service was logged without one.
+ * The distinction matters: the shared formatter answers "—" for a missing
+ * value, which in a history row would claim we do not know the cost when what
+ * actually happened is that none was entered. The formatter is passed in
+ * rather than imported so the row stays bound to the user's currency.
+ */
+function costLabel(
+  value: number | undefined,
+  format: (n: number | null | undefined) => string,
+): string | null {
   if (value === undefined || !Number.isFinite(value)) return null;
-  return `$${value.toFixed(0)}`;
+  return format(value);
+}
+
+/**
+ * The trailing "· <amount> total" clause for the history summary, or "" when
+ * there is no honest total to print.
+ *
+ * Summing `r.cost ?? 0` treats a service logged without a cost as a service
+ * that cost nothing, so a car whose services were all logged without a price
+ * would claim "$0.00 total" — a factual claim about money that is false. When
+ * only some records carry a cost the sum is real but partial, so it says which
+ * records it covers rather than under-reporting silently.
+ */
+function totalClause(
+  records: MaintenanceRecord[],
+  formatCompact: (n: number | null | undefined) => string,
+): string {
+  const priced = records.filter(
+    (r) => r.cost !== undefined && Number.isFinite(r.cost),
+  );
+  if (priced.length === 0) return "";
+  const sum = priced.reduce((acc, r) => acc + (r.cost ?? 0), 0);
+  if (priced.length === records.length) {
+    return ` · ${formatCompact(sum)} total`;
+  }
+  return ` · ${formatCompact(sum)} total for the ${priced.length} of ${
+    records.length
+  } with a cost`;
 }
 
 /**
@@ -541,7 +592,8 @@ const HistoryRow = memo(function HistoryRow({
   swipeEnabled: boolean;
 }) {
   const theme = useTheme();
-  const cost = formatMoney(record.cost);
+  const { format } = useMoney();
+  const cost = costLabel(record.cost, format);
   // The odometer is stored in the unit it was entered in, tagged on the record.
   // It is converted to the app's current unit on read, the same way the
   // fill-up chain does, so a service logged in miles never reads as kilometres
@@ -734,6 +786,7 @@ export default function MaintenanceScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const { formatCompact, code } = useMoney();
   const params = useLocalSearchParams<{ mode?: string; reminderId?: string }>();
 
   const {
@@ -1368,6 +1421,7 @@ export default function MaintenanceScreen() {
               />
               <Field
                 label="Cost"
+                suffix={moneyLabel(code)}
                 value={serviceCost}
                 onChange={setServiceCost}
                 placeholder="0.00"
@@ -1477,14 +1531,9 @@ export default function MaintenanceScreen() {
         {vehicleRecords.length > 0 ? (
           <Card>
             <Txt variant="footnote" color="textSecondary">
-              {vehicleRecords.length}{" "}
-              {vehicleRecords.length === 1 ? "service" : "services"} logged ·
-              {` ${formatMoney(
-                vehicleRecords.reduce(
-                  (sum, r) => sum + (r.cost ?? 0),
-                  0,
-                ),
-              ) ?? "$0"} total`}
+              {`${vehicleRecords.length} ${
+                vehicleRecords.length === 1 ? "service" : "services"
+              } logged${totalClause(vehicleRecords, formatCompact)}`}
             </Txt>
           </Card>
         ) : null}

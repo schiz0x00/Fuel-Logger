@@ -3,7 +3,8 @@ import { StyleSheet, Text, View } from "react-native";
 
 import { Card, Stat } from "@/components/ui";
 import { DecoIcon } from "@/components/stats-Deco";
-import { money, number } from "@/components/stats-utils";
+import { number } from "@/components/stats-utils";
+import { useMoney } from "@/hooks/useMoney";
 import { co2ToEquivKm, co2ToTrees, formatCo2 } from "@/utils/co2";
 import type { OwnershipCost } from "@/utils/analytics";
 import { distanceLabel, type UnitSystem } from "@/utils/units";
@@ -36,6 +37,7 @@ function OwnershipImpl({
   co2Kg: number;
 }) {
   const theme = useTheme();
+  const { format, formatUnit } = useMoney();
   const dist = distanceLabel(unitSystem);
   const per = `per ${dist}`;
 
@@ -60,7 +62,7 @@ function OwnershipImpl({
           ]}
         >
           {ownership.fuel > 0
-            ? `You have spent ${money(ownership.fuel)} on fuel, but there is no distance between two readings yet, so there is nothing to divide it by.`
+            ? `You have spent ${format(ownership.fuel)} on fuel, but there is no distance between two readings yet, so there is nothing to divide it by.`
             : "Log a fill-up with an odometer reading to start this."}
         </Text>
       </Card>
@@ -94,7 +96,7 @@ function OwnershipImpl({
             max: 100,
             now: Math.round(fuelShare * 100),
           }}
-          accessibilityLabel={`Of ${money(ownership.total)} total running cost, ${Math.round(
+          accessibilityLabel={`Of ${format(ownership.total)} total running cost, ${Math.round(
             fuelShare * 100,
           )} percent is fuel and ${Math.round(maintShare * 100)} percent is servicing.`}
         >
@@ -151,7 +153,7 @@ function OwnershipImpl({
       <View style={styles.stats}>
         <View style={styles.statCell}>
           <Stat
-            value={money(ownership.totalPerDistance, 3)}
+            value={formatUnit(ownership.totalPerDistance)}
             unit={per}
             label="Total"
             size="title3"
@@ -159,7 +161,7 @@ function OwnershipImpl({
         </View>
         <View style={styles.statCell}>
           <Stat
-            value={money(ownership.fuelPerDistance ?? 0, 3)}
+            value={formatUnit(ownership.fuelPerDistance ?? 0)}
             unit={per}
             label="Fuel"
             size="title3"
@@ -167,7 +169,7 @@ function OwnershipImpl({
         </View>
         <View style={styles.statCell}>
           <Stat
-            value={money(ownership.maintenancePerDistance ?? 0, 3)}
+            value={formatUnit(ownership.maintenancePerDistance ?? 0)}
             unit={per}
             label="Servicing"
             size="title3"
@@ -179,7 +181,7 @@ function OwnershipImpl({
         style={[theme.type.caption, { color: theme.colors.textTertiary, marginTop: 12 }]}
       >
         {maintenanceCount > 0
-          ? `${money(ownership.total)} in total over ${number(distance)} ${dist}, including ${maintenanceCount} service record${
+          ? `${format(ownership.total)} in total over ${number(distance)} ${dist}, including ${maintenanceCount} service record${
               maintenanceCount === 1 ? "" : "s"
             }.`
           : `No servicing recorded in this range, so this is fuel only. Add what the car costs to keep and it will appear here.`}

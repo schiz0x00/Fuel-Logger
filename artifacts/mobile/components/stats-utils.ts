@@ -125,38 +125,20 @@ export function bucketByYear(chain: DerivedFillUp[]): YearBucket[] {
   return [...map.values()].sort((a, b) => Number(a.key) - Number(b.key));
 }
 
-// Formatters are built once at module scope. Constructing an Intl object per
-// row is one of the classic ways to make a list feel slow.
+// Plain-number formatters are built once at module scope. Constructing an Intl
+// object per row is one of the classic ways to make a list feel slow.
+//
+// Money is NOT formatted here. This file used to own a USD-hardcoded
+// `money()` helper, which meant a screen could not honour the currency the
+// user picked — the symbol was baked in at module load, before any setting was
+// read. Money goes through useMoney()/utils/currency instead, so there is one
+// formatting path rather than two.
 
-const MONEY_0 = new Intl.NumberFormat(undefined, {
-  style: "currency",
-  currency: "USD",
-  maximumFractionDigits: 0,
-});
-const MONEY_2 = new Intl.NumberFormat(undefined, {
-  style: "currency",
-  currency: "USD",
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
-const MONEY_3 = new Intl.NumberFormat(undefined, {
-  style: "currency",
-  currency: "USD",
-  minimumFractionDigits: 3,
-  maximumFractionDigits: 3,
-});
 const NUMBER_0 = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
 const NUMBER_1 = new Intl.NumberFormat(undefined, {
   minimumFractionDigits: 1,
   maximumFractionDigits: 1,
 });
-
-export function money(value: number, decimals: 0 | 2 | 3 = 2): string {
-  if (!Number.isFinite(value)) return "—";
-  if (decimals === 0) return MONEY_0.format(value);
-  if (decimals === 3) return MONEY_3.format(value);
-  return MONEY_2.format(value);
-}
 
 export function number(value: number | null, decimals: 0 | 1 = 0): string {
   if (value === null || !Number.isFinite(value)) return "—";

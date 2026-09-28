@@ -37,6 +37,7 @@ function SeriesChartImpl({
   readingsLabel,
   averageText,
   emptyMessage,
+  formatValue,
 }: {
   title: string;
   caption: string;
@@ -51,6 +52,18 @@ function SeriesChartImpl({
   /** The screen's own average, pre-formatted. Null when there is not one. */
   averageText: string | null;
   emptyMessage: string;
+  /**
+   * Renders a plotted value inside the chart itself: the axis extremes, the
+   * scrub tooltip and the range read out loud.
+   *
+   * Required, and passed the same formatter the screen used to build
+   * `valueText`, because the chart and the readout beneath it describe the same
+   * data point. Left to the chart's own default, a price series would draw
+   * "3.500 per gal" on the line while the readout said "€3.500 per gal" — one
+   * screen, two currencies, at the same instant. Use `formatUnit` for money
+   * series and `formatTick` for the rest.
+   */
+  formatValue: (value: number) => string;
 }) {
   const theme = useTheme();
   const [active, setActive] = useState<number | null>(null);
@@ -76,6 +89,7 @@ function SeriesChartImpl({
           points={chartPoints}
           color={color}
           unit={unit}
+          format={formatValue}
           reference={reference}
           anomalyIndices={anomalies}
           onScrub={handleScrub}

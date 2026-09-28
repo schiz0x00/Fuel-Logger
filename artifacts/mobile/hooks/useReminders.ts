@@ -1,4 +1,28 @@
-import * as Notifications from "expo-notifications";
+// Deliberately NOT `import * as Notifications from "expo-notifications"`.
+//
+// The barrel re-exports the whole push-token stack, and its own index marks
+// DevicePushTokenAutoRegistration.fx as a side effect, so merely importing it
+// drags in getExpoPushTokenAsync, updateDevicePushTokenAsync, TokenEmitter,
+// topicSubscription, the background-task registration, and — via
+// `import 'abort-controller/polyfill'` at the top of that file — the
+// abort-controller and event-target-shim polyfills. It also registers a global
+// push-token listener (its own comment says "never cleared") and fires a
+// getRegistrationInfoAsync() promise at import time.
+//
+// This app only schedules local notifications; it has no push endpoint, so that
+// is 44 modules and ~62 KB of source that never runs. Importing the six
+// functions and two enums we actually use, from their own build paths, keeps
+// the graph to the scheduling surface. Metro still applies platform
+// resolution, so the bare "./setNotificationChannelAsync" specifier below
+// resolves to the .android implementation on Android and the no-op stub
+// elsewhere, exactly as the barrel's re-export did.
+import { getPermissionsAsync, requestPermissionsAsync } from "expo-notifications/build/NotificationPermissions";
+import { AndroidImportance } from "expo-notifications/build/NotificationChannelManager.types";
+import { setNotificationHandler } from "expo-notifications/build/NotificationsHandler";
+import { SchedulableTriggerInputTypes } from "expo-notifications/build/Notifications.types";
+import { cancelScheduledNotificationAsync } from "expo-notifications/build/cancelScheduledNotificationAsync";
+import { scheduleNotificationAsync } from "expo-notifications/build/scheduleNotificationAsync";
+import { setNotificationChannelAsync } from "expo-notifications/build/setNotificationChannelAsync";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Platform } from "react-native";
 
@@ -22,7 +46,7 @@ const CHANNEL_ID = "fuel-reminders";
 
 export type PermissionState = "unknown" | "granted" | "denied";
 
-Notifications.setNotificationHandler({
+setNotificationHandler({
   handleNotification: async () => ({
     shouldPlaySound: true,
     shouldSetBadge: false,
@@ -36,13 +60,13 @@ export function useNotificationPermission() {
 
   const refresh = useCallback(async () => {
     if (Platform.OS === "web") return;
-    const current = await Notifications.getPermissionsAsync();
+    const current = await getPermissionsAsync();
     setState(current.granted ? "granted" : current.canAskAgain ? "unknown" : "denied");
   }, []);
 
   const request = useCallback(async (): Promise<boolean> => {
     if (Platform.OS === "web") return false;
-    const result = await Notifications.requestPermissionsAsync();
+    const result = await requestPermissionsAsync();
     setState(result.granted ? "granted" : "denied");
     return result.granted;
   }, []);
@@ -68,16 +92,16 @@ export function useReminders() {
 
   useEffect(() => {
     if (Platform.OS === "web") return;
-    Notifications.getPermissionsAsync()
+    getPermissionsAsync()
       .then((p) => setPermission(p.granted ? "granted" : p.canAskAgain ? "unknown" : "denied"))
       .catch(() => {});
   }, []);
 
   useEffect(() => {
     if (Platform.OS === "web") return;
-    Notifications.setNotificationChannelAsync(CHANNEL_ID, {
+    setNotificationChannelAsync(CHANNEL_ID, {
       name: "Fill-Up Reminders",
-      importance: Notifications.AndroidImportance.DEFAULT,
+      importance: AndroidImportance.DEFAULT,
       vibrationPattern: [0, 250, 250, 250],
     }).catch(() => {});
   }, []);
@@ -88,7 +112,7 @@ export function useReminders() {
     let cancelled = false;
     const run = async () => {
       if (scheduledRef.current) {
-        await Notifications.cancelScheduledNotificationAsync(
+        await cancelScheduledNotificationAsync(
           scheduledRef.current,
         ).catch(() => {});
         scheduledRef.current = null;
@@ -116,19 +140,19 @@ export function useReminders() {
             ? "tomorrow"
             : `in ${reminderDaysBefore} days`;
 
-      const id = await Notifications.scheduleNotificationAsync({
+      const id = await scheduleNotificationAsync({
         content: {
           title: "Fill-up due",
           body: `${activeVehicle.name} is due for a fill-up ${when}.${cost}`,
           ...(Platform.OS === "android" ? { channelId: CHANNEL_ID } : {}),
         },
         trigger: {
-          type: Notifications.SchedulableTriggerInputTypes.DATE,
+          type: SchedulableTriggerInputTypes.DATE,
           date: notifyAt,
         },
       });
       if (cancelled) {
-        Notifications.cancelScheduledNotificationAsync(id).catch(() => {});
+        cancelScheduledNotificationAsync(id).catch(() => {});
         return;
       }
       scheduledRef.current = id;

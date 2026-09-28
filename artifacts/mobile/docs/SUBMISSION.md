@@ -101,7 +101,9 @@ These are not guessable from the source and should be checked on hardware:
 - **No analytics.** They are not required, and adding one would turn the
   privacy claim from "we collect nothing" into a redaction exercise.
 - **No crash reporting.** A third-party crash reporter is a third-party data
-  processor. The app has a local error boundary with a copy-to-clipboard
-  details view instead.
+  processor. The app has a local error boundary instead, which flushes any
+  pending write before offering a share sheet with the error details — so a
+  crash cannot silently discard the edit the user just made, and there is no
+  third party in the loop.
 - **No ads, no subscription.** There is no monetisation path in the code, so
   there is nothing to disclose or restore.

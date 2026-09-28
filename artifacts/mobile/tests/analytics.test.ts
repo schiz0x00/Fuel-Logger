@@ -22,7 +22,7 @@ import {
 } from "@/utils/analytics";
 import type { FillUp } from "@/types";
 import { getMaintenanceStatus } from "@/utils/maintenance";
-import { evaluateReminders } from "@/utils/analytics";
+import { evaluateReminders, monthKeyOf, parseIsoDate } from "@/utils/analytics";
 
 let passed = 0;
 let failed = 0;
@@ -396,6 +396,36 @@ test("the due-status rule has exactly one implementation", () => {
   const afterReset = getMaintenanceStatus(reminder, 200, "imperial");
   assert.equal(afterReset.status, "unknown");
   assert.equal(afterReset.remaining, null);
+});
+
+console.log("\nCalendar dates — a fill-up is a date the user typed, not an instant");
+test("a stored date is read in the reader's own timezone, not UTC", () => {
+  // new Date("2026-01-01") is UTC midnight. In America/New_York that is
+  // 31 December 2025 at 19:00, so every local getter — the month bucket, the
+  // formatted label — reports the previous day for anyone west of UTC.
+  assert.equal(monthKeyOf("2026-01-01"), "2026-01");
+  assert.equal(monthKeyOf("2026-12-31"), "2026-12");
+  const parsed = parseIsoDate("2026-03-15")!;
+  assert.equal(parsed.getFullYear(), 2026);
+  assert.equal(parsed.getMonth(), 2);
+  assert.equal(parsed.getDate(), 15);
+  assert.equal(parsed.getHours(), 0, "local midnight, not an offset from UTC");
+  assert.equal(parseIsoDate("nonsense"), null);
+});
+
+test("a 1 January fill-up buckets into January, whatever the timezone", () => {
+  const rows = deriveChain(
+    [f({ odometer: 0, date: "2026-01-01", totalCost: 40 }),
+     f({ odometer: 300, date: "2025-12-31", totalCost: 50 })],
+    "imperial",
+  );
+  const buckets = bucketByMonth(rows, 3, Date.parse("2026-01-15T12:00:00Z"));
+  const jan = buckets.find((b) => b.key === "2026-01");
+  const dec = buckets.find((b) => b.key === "2025-12");
+  assert.equal(jan?.count, 1, "the 1st belongs to January");
+  assert.equal(jan?.cost, 40);
+  assert.equal(dec?.count, 1, "the 31st belongs to December");
+  assert.equal(dec?.cost, 50);
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

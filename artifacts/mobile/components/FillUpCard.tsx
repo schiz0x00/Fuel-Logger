@@ -87,9 +87,31 @@ const alertGlyph = Platform.select({
   default: "alert-triangle",
 });
 
+const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})/;
+
+/**
+ * A stored date is a calendar day, not an instant. `new Date("2026-01-01")`
+ * parses it as midnight UTC, which is the previous day for anyone west of UTC,
+ * so a fill-up logged in New York rendered as "Dec 31" and a 1 January record
+ * as "Dec 31, 2025" — `getFullYear` was off by one too, which picked the wrong
+ * of the two formatters below. Building from the parts is local midnight, and
+ * it is what `history.tsx` already does for its own section headers.
+ */
+function parseLocalDate(iso: string): Date | null {
+  const parts = ISO_DATE.exec(iso);
+  if (!parts) return null;
+  const year = Number(parts[1]);
+  const month = Number(parts[2]);
+  const day = Number(parts[3]);
+  if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day)) {
+    return null;
+  }
+  return new Date(year, month - 1, day);
+}
+
 function formatDate(iso: string): string {
-  const when = new Date(iso);
-  if (Number.isNaN(when.getTime())) return "Date unknown";
+  const when = parseLocalDate(iso);
+  if (when === null) return "Date unknown";
   const now = new Date();
   return when.getFullYear() === now.getFullYear()
     ? dateNoYear.format(when)

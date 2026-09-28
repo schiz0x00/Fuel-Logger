@@ -1,187 +1,234 @@
-import { Feather } from "@expo/vector-icons";
-import React from "react";
-import { StyleSheet, Text, View } from "react-native";
+import React, { memo, useCallback, useMemo } from "react";
+import { Platform, StyleSheet, View } from "react-native";
 
-import { FillUp } from "@/context/FuelContext";
-import { FuelStats } from "@/context/FuelContext";
-import { useColors } from "@/hooks/useColors";
+import { Icon, InsetGroup, SectionHeader, Touchable, Txt } from "@/components/ui";
+import { useTheme } from "@/theme";
+import type { DerivedFillUp, FuelStats } from "@/utils/analytics";
 import {
-  UnitSystem,
   distanceLabel,
   efficiencyLabel,
-  fromMpg,
   isHigherBetter,
-  toMpg,
+  type UnitSystem,
   volumeLabel,
 } from "@/utils/units";
 
-interface Props {
-  fillUps: FillUp[];
+/**
+ * The all-time picture, kept deliberately quiet.
+ *
+ * The dashboard has exactly one thing to be loud about — how the vehicle is
+ * doing right now. This is the context that sits underneath it, so it uses
+ * footnote-sized figures in an inset list and gets out of the way.
+ *
+ * Every figure is grouped into one accessible element with one sentence, so a
+ * screen reader hears "3,140 miles driven" rather than three disconnected
+ * number fragments.
+ */
+
+export interface LifetimeSummaryCardProps {
+  /** The active vehicle's derived chain, oldest first, in display units. */
+  chain: DerivedFillUp[];
   stats: FuelStats;
   unitSystem: UnitSystem;
+  /** Opens the full statistics screen. Omit to hide the footer. */
+  onViewAll?: () => void;
 }
 
-interface SummaryItem {
-  icon: React.ComponentProps<typeof Feather>["name"];
+const CURRENCY_SYMBOL = "$";
+const money0 = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
+const money3 = new Intl.NumberFormat(undefined, {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 3,
+});
+const whole = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
+const oneDp = new Intl.NumberFormat(undefined, {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
+
+const chevronGlyph = Platform.select({
+  ios: "chevron.right",
+  default: "chevron-right",
+});
+
+interface Measure {
   value: string;
-  label: string;
-  accent?: boolean;
+  caption: string;
 }
 
-function Item({ icon, value, label, accent, colors }: SummaryItem & { colors: ReturnType<typeof useColors> }) {
+function MeasureRow({ measure }: { measure: Measure }) {
+  const theme = useTheme();
   return (
-    <View style={[styles.item, { backgroundColor: colors.card, borderColor: colors.border }]}>
-      <Feather name={icon} size={14} color={accent ? colors.primary : colors.mutedForeground} />
-      <Text style={[styles.itemValue, { color: accent ? colors.primary : colors.foreground }]}>
-        {value}
-      </Text>
-      <Text style={[styles.itemLabel, { color: colors.mutedForeground }]}>{label}</Text>
+    <View
+      accessible
+      accessibilityRole="summary"
+      accessibilityLabel={`${measure.value}. ${measure.caption}`}
+      style={[
+        styles.measure,
+        {
+          gap: theme.space.xs,
+          paddingHorizontal: theme.space.lg,
+          paddingTop: theme.space.lg,
+          paddingBottom: theme.space.lg,
+        },
+      ]}
+    >
+      <Txt variant="subhead">{measure.value}</Txt>
+      <Txt variant="caption" color="textSecondary">
+        {measure.caption}
+      </Txt>
+      <View
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        style={[
+          styles.hairline,
+          {
+            backgroundColor: theme.colors.separator,
+            height: theme.platform.hairlineWidth,
+            marginTop: theme.space.md,
+          },
+        ]}
+      />
     </View>
   );
 }
 
-export default function LifetimeSummaryCard({ fillUps, stats, unitSystem }: Props) {
-  const colors = useColors();
+function LifetimeSummaryCardComponent({
+  chain,
+  stats,
+  unitSystem,
+  onViewAll,
+}: LifetimeSummaryCardProps) {
+  const theme = useTheme();
 
-  if (fillUps.length === 0) return null;
-
-  const higher = isHigherBetter(unitSystem);
-  const effLabel = efficiencyLabel(unitSystem);
   const distLabel = distanceLabel(unitSystem);
   const volLabel = volumeLabel(unitSystem);
+  const effLabel = efficiencyLabel(unitSystem);
+  const higherIsBetter = isHigherBetter(unitSystem);
 
-  // Avg days between fill-ups
-  const sortedByDate = [...fillUps].sort(
-    (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()
-  );
-  const gaps = sortedByDate.slice(1).map((f, i) => {
-    const diffMs = new Date(f.date).getTime() - new Date(sortedByDate[i].date).getTime();
-    return diffMs / (1000 * 60 * 60 * 24);
-  });
-  const avgDays =
-    gaps.length > 0
-      ? gaps.reduce((a, b) => a + b, 0) / gaps.length
-      : null;
+  const hasAnything =
+    chain.length > 0 || stats.totalSpent > 0 || stats.totalDistance > 0;
 
-  // Best efficiency across all fill-ups (displayed in current unit)
-  const efficiencies = fillUps
-    .filter((f) => f.efficiency !== null)
-    .map((f) => fromMpg(toMpg(f.efficiency!, f.unitSystem), unitSystem));
-  const bestEff =
-    efficiencies.length > 0
-      ? higher
-        ? Math.max(...efficiencies)
-        : Math.min(...efficiencies)
-      : null;
+  // The "best" economy is the best *for this vehicle*, which is the highest
+  // MPG and the lowest L/100km. It is worked out here rather than taken from
+  // `stats`, because `computeStats` takes a plain Math.max and would report
+  // the worst tank in the history as the best one for every metric user.
+  const best = useMemo(() => {
+    let bestValue: number | null = null;
+    let measured = 0;
+    for (const d of chain) {
+      if (d.efficiency === null) continue;
+      measured += 1;
+      if (bestValue === null) {
+        bestValue = d.efficiency;
+        continue;
+      }
+      const better = higherIsBetter ? d.efficiency > bestValue : d.efficiency < bestValue;
+      if (better) bestValue = d.efficiency;
+    }
+    return { value: bestValue, measured };
+  }, [chain, higherIsBetter]);
 
-  // Fill-up streak: consecutive months (calendar month) with at least 1 fill-up
-  const monthsWithFillUp = new Set(
-    fillUps.map((f) => {
-      const d = new Date(f.date);
-      return `${d.getFullYear()}-${d.getMonth()}`;
-    })
-  );
-  const now = new Date();
-  let streak = 0;
-  for (let i = 0; i < 24; i++) {
-    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    const key = `${d.getFullYear()}-${d.getMonth()}`;
-    if (monthsWithFillUp.has(key)) streak++;
-    else break;
-  }
+  if (!hasAnything) return null;
 
-  const items: SummaryItem[] = [
-    {
-      icon: "map-pin",
-      value: stats.totalDistance > 0
-        ? stats.totalDistance.toLocaleString(undefined, { maximumFractionDigits: 0 })
-        : "—",
-      label: `total ${distLabel}`,
-    },
-    {
-      icon: "droplet",
-      value: stats.totalVolume > 0 ? `${stats.totalVolume.toFixed(0)} ${volLabel}` : "—",
-      label: "total fuel",
-    },
-    {
-      icon: higher ? "trending-up" : "trending-down",
-      value: bestEff !== null ? `${bestEff.toFixed(1)}` : "—",
-      label: `best ${effLabel}`,
-      accent: true,
-    },
-    {
-      icon: "calendar",
-      value: avgDays !== null ? `${Math.round(avgDays)}d` : "—",
-      label: "avg between fill-ups",
-    },
-    {
-      icon: "dollar-sign",
-      value: stats.costPerDistance !== null
-        ? `$${stats.costPerDistance.toFixed(3)}`
-        : "—",
-      label: `cost/${distLabel}`,
-    },
-    {
-      icon: "award",
-      value: streak > 0 ? `${streak} mo` : "—",
-      label: "logging streak",
-      accent: streak >= 3,
-    },
-  ];
+  const spendText = `${CURRENCY_SYMBOL}${money0.format(stats.totalSpent)}`;
+  const distanceText = `${whole.format(stats.totalDistance)} ${distLabel}`;
+  const volumeText = `${whole.format(stats.totalVolume)} ${volLabel}`;
+
+  const spendMeasure: Measure = {
+    value: spendText,
+    caption:
+      stats.fillUpCount === 0
+        ? "No fill-ups logged yet"
+        : `spent over ${stats.fillUpCount} fill-ups`,
+  };
+
+  const distanceMeasure: Measure = {
+    value: distanceText,
+    caption: `driven, on ${volumeText} of fuel`,
+  };
+
+  const bestMeasure: Measure = {
+    value:
+      best.value === null
+        ? "Not enough data yet"
+        : `${oneDp.format(best.value)} ${effLabel}`,
+    caption:
+      best.measured < 2
+        ? "Best economy — two full tanks needed"
+        : `best economy across ${best.measured} measured tanks`,
+  };
+
+  const costMeasure: Measure = {
+    value:
+      stats.costPerDistance === null
+        ? "Not enough data yet"
+        : `${CURRENCY_SYMBOL}${money3.format(stats.costPerDistance)} per ${distLabel}`,
+    caption: "what the fuel cost you to drive",
+  };
+
+  const handleViewAll = useCallback(() => {
+    if (onViewAll) onViewAll();
+  }, [onViewAll]);
 
   return (
-    <View style={styles.card}>
-      <View style={styles.header}>
-        <Feather name="bar-chart-2" size={14} color={colors.mutedForeground} />
-        <Text style={[styles.title, { color: colors.mutedForeground }]}>
-          ALL-TIME SUMMARY
-        </Text>
-      </View>
-      <View style={styles.grid}>
-        {items.map((item) => (
-          <Item key={item.label} {...item} colors={colors} />
-        ))}
-      </View>
+    <View>
+      <SectionHeader title="All time" />
+      <InsetGroup>
+        <MeasureRow measure={spendMeasure} />
+        <MeasureRow measure={distanceMeasure} />
+        <MeasureRow measure={bestMeasure} />
+        <MeasureRow measure={costMeasure} />
+
+        {onViewAll ? (
+          <Touchable
+            onPress={handleViewAll}
+            scaleOnPress={false}
+            haptic="light"
+            accessibilityRole="button"
+            accessibilityLabel="Full statistics"
+            accessibilityHint="Opens the statistics screen with economy, price and cost trends"
+            style={[
+              styles.footer,
+              {
+                minHeight: theme.platform.minTouch,
+                borderTopColor: theme.colors.separator,
+                borderTopWidth: theme.platform.hairlineWidth,
+                paddingHorizontal: theme.space.lg,
+                paddingVertical: theme.space.md,
+              },
+            ]}
+          >
+            <Txt variant="subhead" color="primary" style={styles.footerLabel}>
+              Full statistics
+            </Txt>
+            <Icon name={chevronGlyph} size={16} color={theme.colors.textTertiary} />
+          </Touchable>
+        ) : null}
+      </InsetGroup>
     </View>
   );
 }
 
+/**
+ * Spacing comes from `theme.space` at the render site, not from this sheet, so
+ * a row here cannot drift out of step with the inset lists it sits next to.
+ */
 const styles = StyleSheet.create({
-  card: {
-    gap: 10,
-  },
-  header: {
+  measure: {},
+  hairline: { width: "100%" },
+  footer: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    justifyContent: "space-between",
   },
-  title: {
-    fontSize: 11,
-    fontFamily: "Inter_600SemiBold",
-    letterSpacing: 1,
-    textTransform: "uppercase",
-  },
-  grid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-  },
-  item: {
-    width: "31%",
-    flexGrow: 1,
-    borderRadius: 12,
-    borderWidth: 1,
-    padding: 12,
-    gap: 4,
-    alignItems: "flex-start",
-  },
-  itemValue: {
-    fontSize: 16,
-    fontFamily: "Inter_700Bold",
-  },
-  itemLabel: {
-    fontSize: 10,
-    fontFamily: "Inter_500Medium",
-    lineHeight: 13,
-  },
+  footerLabel: { flexShrink: 1 },
 });
+
+/**
+ * Memoised on a shallow compare. The dashboard re-renders whenever the derived
+ * chain is rebuilt; this card takes plain props and does no context reads, so
+ * a memo hit is a genuine no-op.
+ */
+const LifetimeSummaryCard = memo(LifetimeSummaryCardComponent);
+
+export default LifetimeSummaryCard;

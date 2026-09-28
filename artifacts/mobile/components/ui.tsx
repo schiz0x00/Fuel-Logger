@@ -4,6 +4,7 @@ import { SymbolView } from "expo-symbols";
 import React, { useCallback } from "react";
 import {
   ActivityIndicator,
+  type ColorValue,
   Platform,
   Pressable,
   type PressableProps,
@@ -16,10 +17,10 @@ import {
   type ViewStyle,
 } from "react-native";
 import Animated, {
+  runOnUI,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
-  withTiming,
 } from "react-native-reanimated";
 
 import { useTheme, type Theme } from "@/theme";
@@ -34,6 +35,19 @@ import { useTheme, type Theme } from "@/theme";
  */
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+
+/**
+ * Diameter of the Material floating action button, in points.
+ *
+ * Exported because the screens that render one have to reserve exactly this
+ * much scrollable content below their last row — a FAB drawn over the final
+ * entry of a list is the classic Android layout bug, and two hard-coded 56s
+ * that agree today are two numbers that drift the first time the FAB resizes.
+ */
+export const FAB_HEIGHT = 56;
+
+/** How far a pressed surface dims. Resting opacity is always 1. */
+const PRESSED_OPACITY = 0.94;
 
 // ─── Text ───────────────────────────────────────────────────────────────────
 
@@ -146,6 +160,13 @@ export interface TouchableProps extends Omit<PressableProps, "style"> {
   style?: ViewStyle | ViewStyle[];
   /** Scales down slightly on press. Off for full-width list rows. */
   scaleOnPress?: boolean;
+  /**
+   * Fill applied while held. Defaults to `colors.fill`, which is right for a
+   * control sitting on a card. A control that brings its own brand fill passes
+   * the pressed step of that fill — pressing a primary action must darken the
+   * brand, not flash neutral grey over it.
+   */
+  pressedBackgroundColor?: string;
   haptic?: "none" | "light" | "medium" | "selection" | "success";
   children?: React.ReactNode;
 }
@@ -176,6 +197,7 @@ function fireHaptic(kind: TouchableProps["haptic"]) {
 export function Touchable({
   style,
   scaleOnPress = true,
+  pressedBackgroundColor,
   haptic = "light",
   onPressIn,
   onPress,
@@ -185,16 +207,29 @@ export function Touchable({
   const theme = useTheme();
   const scale = useSharedValue(1);
 
+  // Only the scale is animated here. Opacity is driven by the press state in
+  // the style callback below, so a control rests at full opacity — hard-coding
+  // the dimmed value into the resting style washed out every amber tile in
+  // the app, permanently, whether or not anyone was touching it.
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [{ scale: scale.value }],
-    opacity: withTiming(0.94, { duration: 90 }),
   }));
 
+  const pressedFill = pressedBackgroundColor ?? theme.colors.fill;
+
+  // These are worklets: the press feedback must run on the UI thread, or the
+  // scale-up animates a frame late against a scroll. runOnUI is what lets a
+  // JS-thread Pressable event reach a shared value without crossing back —
+  // and it is also what keeps the React Compiler from treating the shared
+  // value as a mutation of something it has memoised as immutable.
   const handlePressIn = useCallback<NonNullable<PressableProps["onPressIn"]>>(
     (e) => {
       if (haptic !== "none") fireHaptic(haptic);
       if (scaleOnPress) {
-        scale.value = withSpring(0.97, { damping: 20, stiffness: 400 });
+        runOnUI(() => {
+          "worklet";
+          scale.value = withSpring(0.97, { damping: 20, stiffness: 400 });
+        })();
       }
       onPressIn?.(e);
     },
@@ -202,7 +237,11 @@ export function Touchable({
   );
 
   const handlePressOut = useCallback(() => {
-    if (scaleOnPress) scale.value = withSpring(1, { damping: 18, stiffness: 320 });
+    if (!scaleOnPress) return;
+    runOnUI(() => {
+      "worklet";
+      scale.value = withSpring(1, { damping: 18, stiffness: 320 });
+    })();
   }, [scale, scaleOnPress]);
 
   return (
@@ -213,11 +252,17 @@ export function Touchable({
       onPressOut={handlePressOut}
       hitSlop={theme.platform.minTouch > 44 ? 0 : 8}
       style={({ pressed }: { pressed: boolean }) => [
+        // Before `style` on purpose: a background the caller set explicitly
+        // outranks the default press fill, and the press shows as the dim
+        // below instead of repainting the control.
+        pressed
+          ? {
+              backgroundColor: pressedFill,
+              opacity: PRESSED_OPACITY,
+            }
+          : null,
         style,
         animatedStyle,
-        pressed
-          ? { backgroundColor: theme.colors.fill }
-          : null,
         theme.platform.isAndroid
           ? { android_ripple: { color: theme.colors.fill } }
           : null,
@@ -271,6 +316,9 @@ export function Button({
     <Touchable
       onPress={onPress}
       disabled={isDisabled}
+      pressedBackgroundColor={
+        variant === "primary" ? theme.colors.primaryPressed : undefined
+      }
       haptic={variant === "destructive" ? "medium" : "light"}
       accessibilityRole="button"
       accessibilityLabel={label}
@@ -333,6 +381,7 @@ export function FAB({
         onPress={onPress}
         haptic="medium"
         scaleOnPress={false}
+        pressedBackgroundColor={theme.colors.primaryPressed}
         accessibilityRole="button"
         accessibilityLabel={label}
         style={[styles.fabInner, { borderRadius: theme.radius.pill }]}
@@ -358,13 +407,15 @@ export function Icon({
 }: {
   name: string;
   size?: number;
-  color: string;
+  /** ColorValue because react-navigation hands tab bar icons one. */
+  color: ColorValue | string;
   weight?: "regular" | "medium" | "semibold" | "bold";
 }) {
+  const tint = typeof color === "string" ? color : String(color);
   if (Platform.OS === "ios") {
-    return <SymbolView name={name as never} size={size} tintColor={color} weight={weight} />;
+    return <SymbolView name={name as never} size={size} tintColor={tint} weight={weight} />;
   }
-  return <Feather name={name as never} size={size} color={color} />;
+  return <Feather name={name as never} size={size} color={tint} />;
 }
 
 // ─── Rows ───────────────────────────────────────────────────────────────────
@@ -517,13 +568,25 @@ export function Stat({
         : tone === "warning"
           ? theme.colors.warning
           : theme.colors.text;
+
+  // The overline, the number and the caption are one fact, so they are one
+  // accessibility element. Grouping only the value row left the label and the
+  // caption as two further stops that re-announced what the combined label
+  // already said — three stops per tile, and a screen reader user cycling a
+  // row of them hearing the same words three times.
+  const spoken = `${label}: ${value}${unit ? ` ${unit}` : ""}${caption ? `. ${caption}` : ""}`;
+
   return (
-    <View style={align === "center" ? styles.statCenter : undefined}>
+    <View
+      style={align === "center" ? styles.statCenter : undefined}
+      accessible
+      accessibilityRole="summary"
+      accessibilityLabel={spoken}
+    >
       <View
         style={styles.statValueRow}
-        accessible
-        accessibilityRole="text"
-        accessibilityLabel={`${label}: ${value}${unit ? ` ${unit}` : ""}${caption ? `. ${caption}` : ""}`}
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
       >
         <Text style={[theme.type[size], { color: toneColor }]}>{value}</Text>
         {unit ? (
@@ -537,7 +600,11 @@ export function Stat({
           </Text>
         ) : null}
       </View>
-      <Text style={[theme.overline as TextStyle, { color: theme.colors.textTertiary }]}>
+      <Text
+        style={[theme.overline as TextStyle, { color: theme.colors.textTertiary }]}
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+      >
         {label.toUpperCase()}
       </Text>
       {caption ? (
@@ -548,6 +615,8 @@ export function Stat({
               ? { color: theme.colors.textSecondary }
               : { color: toneColor },
           ]}
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
         >
           {caption}
         </Text>
@@ -575,17 +644,17 @@ const styles = StyleSheet.create({
   fab: {
     position: "absolute",
     right: 20,
-    width: 56,
-    height: 56,
-    borderRadius: 28,
+    width: FAB_HEIGHT,
+    height: FAB_HEIGHT,
+    borderRadius: FAB_HEIGHT / 2,
     shadowOpacity: 0.22,
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 5 },
     elevation: 6,
   },
   fabInner: {
-    width: 56,
-    height: 56,
+    width: FAB_HEIGHT,
+    height: FAB_HEIGHT,
     alignItems: "center",
     justifyContent: "center",
   },

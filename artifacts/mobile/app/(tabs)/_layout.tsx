@@ -1,161 +1,136 @@
-import { BlurView } from "expo-blur";
 import { isLiquidGlassAvailable } from "expo-glass-effect";
 import { Tabs } from "expo-router/js-tabs";
 import { NativeTabs } from "expo-router/unstable-native-tabs";
-import { SymbolView } from "expo-symbols";
-import { Feather } from "@expo/vector-icons";
 import React from "react";
-import { Platform, StyleSheet, View, useColorScheme } from "react-native";
+import { Platform } from "react-native";
 
-import { useColors } from "@/hooks/useColors";
+import { Icon } from "@/components/ui";
+import { useTheme } from "@/theme";
+
+/**
+ * Tab navigation.
+ *
+ * iOS 26 gets the real Liquid Glass tab bar, which is the whole point of using
+ * it: a native, translucent, system-managed bar rather than a lookalike.
+ * Everything else gets JS tabs configured the way that platform expects.
+ *
+ * iOS uses SF Symbols and large titles. Android uses Material iconography and a
+ * compact top app bar — deliberately not an iOS layout with different glyphs.
+ */
+
+type TabSpec = {
+  name: string;
+  title: string;
+  ios: string;
+  android: string;
+  iosSelected?: string;
+};
+
+const TABS: TabSpec[] = [
+  { name: "index", title: "Dashboard", ios: "house", iosSelected: "house.fill", android: "home" },
+  {
+    name: "history",
+    title: "History",
+    ios: "clock",
+    iosSelected: "clock.fill",
+    android: "list",
+  },
+  {
+    name: "stats",
+    title: "Stats",
+    ios: "chart.bar",
+    iosSelected: "chart.bar.fill",
+    android: "bar-chart-2",
+  },
+  { name: "trips", title: "Trips", ios: "map", iosSelected: "map.fill", android: "map" },
+  {
+    name: "settings",
+    title: "Settings",
+    ios: "gearshape",
+    iosSelected: "gearshape.fill",
+    android: "settings",
+  },
+];
 
 function NativeTabLayout() {
   return (
     <NativeTabs>
-      <NativeTabs.Trigger name="index">
-        <NativeTabs.Trigger.Icon
-          sf={{ default: "house", selected: "house.fill" }}
-        />
-        <NativeTabs.Trigger.Label>Dashboard</NativeTabs.Trigger.Label>
-      </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="history">
-        <NativeTabs.Trigger.Icon
-          sf={{
-            default: "clock.arrow.circlepath",
-            selected: "clock.arrow.circlepath",
-          }}
-        />
-        <NativeTabs.Trigger.Label>History</NativeTabs.Trigger.Label>
-      </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="stats">
-        <NativeTabs.Trigger.Icon
-          sf={{ default: "chart.bar", selected: "chart.bar.fill" }}
-        />
-        <NativeTabs.Trigger.Label>Stats</NativeTabs.Trigger.Label>
-      </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="trips">
-        <NativeTabs.Trigger.Icon sf={{ default: "map", selected: "map.fill" }} />
-        <NativeTabs.Trigger.Label>Trips</NativeTabs.Trigger.Label>
-      </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="settings">
-        <NativeTabs.Trigger.Icon
-          sf={{ default: "gearshape", selected: "gearshape.fill" }}
-        />
-        <NativeTabs.Trigger.Label>Settings</NativeTabs.Trigger.Label>
-      </NativeTabs.Trigger>
+      {TABS.map((t) => (
+        <NativeTabs.Trigger key={t.name} name={t.name}>
+          <NativeTabs.Trigger.Icon
+            sf={{ default: t.ios as never, selected: (t.iosSelected ?? t.ios) as never }}
+          />
+          <NativeTabs.Trigger.Label>{t.title}</NativeTabs.Trigger.Label>
+        </NativeTabs.Trigger>
+      ))}
     </NativeTabs>
   );
 }
 
 function ClassicTabLayout() {
-  const colors = useColors();
-  const colorScheme = useColorScheme();
-  const isDark = colorScheme === "dark";
+  const theme = useTheme();
   const isIOS = Platform.OS === "ios";
-  const isWeb = Platform.OS === "web";
 
   return (
     <Tabs
       screenOptions={{
-        tabBarActiveTintColor: colors.primary,
-        tabBarInactiveTintColor: colors.mutedForeground,
-        headerShown: false,
+        tabBarActiveTintColor: theme.colors.primary,
+        tabBarInactiveTintColor: theme.colors.textTertiary,
         tabBarStyle: {
-          position: "absolute",
-          backgroundColor: isIOS ? "transparent" : colors.background,
-          borderTopWidth: isWeb ? 1 : 0,
-          borderTopColor: colors.border,
+          backgroundColor: theme.colors.surface,
+          borderTopWidth: theme.platform.hairlineWidth,
+          borderTopColor: theme.colors.border,
           elevation: 0,
-          ...(isWeb ? { height: 84 } : {}),
         },
-        tabBarBackground: () =>
-          isIOS ? (
-            <BlurView
-              intensity={100}
-              tint={isDark ? "dark" : "light"}
-              style={StyleSheet.absoluteFill}
-            />
-          ) : isWeb ? (
-            <View
-              style={[
-                StyleSheet.absoluteFill,
-                { backgroundColor: colors.background },
-              ]}
-            />
-          ) : null,
+        tabBarLabelStyle: { fontFamily: "Inter_500Medium", fontSize: 11 },
+        tabBarItemStyle: { minHeight: theme.platform.minTouch },
+        tabBarHideOnKeyboard: true,
+        // No large title here: bottom tabs have no header of their own, so the
+        // native large-title options are not valid keys for this navigator.
+        // Screens that want a collapsing large title draw it themselves and
+        // hide this header (see `app/(tabs)/index.tsx`); the rest keep the
+        // compact top app bar below, which is the Material convention on
+        // Android and a plain inline title on iOS.
+        headerTransparent: isIOS,
+        headerShadowVisible: !isIOS,
+        headerStyle: {
+          backgroundColor: isIOS ? "transparent" : theme.colors.surface,
+        },
+        headerTitleStyle: {
+          color: theme.colors.text,
+          fontFamily: "Inter_600SemiBold",
+          fontSize: isIOS ? 17 : 20,
+        },
+        headerTitleAlign: "left",
+        sceneStyle: { backgroundColor: theme.colors.background },
       }}
     >
-      <Tabs.Screen
-        name="index"
-        options={{
-          title: "Dashboard",
-          tabBarIcon: ({ color }) =>
-            isIOS ? (
-              <SymbolView name="house" tintColor={color} size={24} />
-            ) : (
-              <Feather name="home" size={22} color={color} />
-            ),
-        }}
-      />
-      <Tabs.Screen
-        name="history"
-        options={{
-          title: "History",
-          tabBarIcon: ({ color }) =>
-            isIOS ? (
-              <SymbolView
-                name="clock.arrow.circlepath"
-                tintColor={color}
-                size={24}
+      {TABS.map((t) => (
+        <Tabs.Screen
+          key={t.name}
+          name={t.name}
+          options={{
+            title: t.title,
+            headerTitle: t.title,
+            tabBarIcon: ({ color, focused }) => (
+              <Icon
+                name={isIOS ? (focused ? t.iosSelected ?? t.ios : t.ios) : t.android}
+                size={isIOS ? 25 : 22}
+                color={color}
+                weight={focused ? "semibold" : "regular"}
               />
-            ) : (
-              <Feather name="clock" size={22} color={color} />
             ),
-        }}
-      />
-      <Tabs.Screen
-        name="stats"
-        options={{
-          title: "Stats",
-          tabBarIcon: ({ color }) =>
-            isIOS ? (
-              <SymbolView name="chart.bar" tintColor={color} size={24} />
-            ) : (
-              <Feather name="bar-chart-2" size={22} color={color} />
-            ),
-        }}
-      />
-      <Tabs.Screen
-        name="trips"
-        options={{
-          title: "Trips",
-          tabBarIcon: ({ color }) =>
-            isIOS ? (
-              <SymbolView name="map" tintColor={color} size={24} />
-            ) : (
-              <Feather name="map" size={22} color={color} />
-            ),
-        }}
-      />
-      <Tabs.Screen
-        name="settings"
-        options={{
-          title: "Settings",
-          tabBarIcon: ({ color }) =>
-            isIOS ? (
-              <SymbolView name="gearshape" tintColor={color} size={24} />
-            ) : (
-              <Feather name="settings" size={22} color={color} />
-            ),
-        }}
-      />
+            tabBarAccessibilityLabel: t.title,
+          }}
+        />
+      ))}
     </Tabs>
   );
 }
 
 export default function TabLayout() {
-  if (isLiquidGlassAvailable()) {
-    return <NativeTabLayout />;
-  }
+  // isLiquidGlassAvailable() is false on Android and on older iOS, so this
+  // fork is the mechanism, not an accident.
+  if (isLiquidGlassAvailable()) return <NativeTabLayout />;
   return <ClassicTabLayout />;
 }

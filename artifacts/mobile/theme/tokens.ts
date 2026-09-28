@@ -42,7 +42,7 @@ export const palette = {
   },
   green: { 400: "#4ade80", 500: "#22c55e", 600: "#16a34a", 700: "#15803d" },
   red: { 400: "#f87171", 500: "#ef4444", 600: "#dc2626", 700: "#b91c1c" },
-  orange: { 400: "#fb923c", 500: "#f97316", 600: "#ea580c" },
+  orange: { 400: "#fb923c", 500: "#f97316", 600: "#ea580c", 700: "#c2410c" },
   blue: { 400: "#60a5fa", 500: "#3b82f6", 600: "#2563eb" },
   violet: { 400: "#a78bfa", 500: "#8b5cf6", 600: "#7c3aed" },
   teal: { 400: "#2dd4bf", 500: "#14b8a6", 600: "#0d9488" },
@@ -111,9 +111,16 @@ const light: ColorRoles = {
   placeholder: palette.slate[400],
   selected: palette.amber[50],
   fill: palette.slate[100],
-  good: palette.green[600],
+  // Steps 700, not 600. These roles carry text — the hero delta line, the
+  // budget status caption, the "CHECK READING" pill — as well as fills, and
+  // green-600/orange-600 sit at 3.30:1 and 3.56:1 on a white surface, under the
+  // 4.5:1 WCAG AA threshold for normal text. Step 700 measures 5.0:1 and
+  // 5.2:1 on `surface` and 4.7:1 on `fill`, and still passes white-on-fill as
+  // a button background. Dark mode needs no such step down: green-500 and
+  // orange-500 already clear 6:1 on the dark surface.
+  good: palette.green[700],
   bad: palette.red[600],
-  warning: palette.orange[600],
+  warning: palette.orange[700],
   info: palette.blue[600],
   scrim: "rgba(15, 23, 42, 0.32)",
   glassTint: "rgba(255, 255, 255, 0.72)",

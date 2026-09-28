@@ -1,278 +1,126 @@
 import { Feather } from "@expo/vector-icons";
-import { reloadAppAsync } from "expo";
-import React, { useState } from "react";
-import {
-  Modal,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import Constants from "expo-constants";
+import React, { useCallback, useState } from "react";
+import { Platform, ScrollView, Share, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { useColors } from "@/hooks/useColors";
+import { Button, Txt } from "@/components/ui";
+import { flushWrites } from "@/utils/storage";
+import { useTheme } from "@/theme";
 
-export type ErrorFallbackProps = {
+export interface ErrorFallbackProps {
   error: Error;
   resetError: () => void;
-};
+}
 
+/**
+ * The crash screen.
+ *
+ * There is no crash-reporting service, deliberately: adding one would make the
+ * app a third-party data processor and undo the privacy claim. So the useful
+ * thing this can do is make the error copyable by the user, and — importantly
+ * — flush any debounced writes before they are lost, because a crash is exactly
+ * when a pending save would otherwise evaporate silently.
+ */
 export function ErrorFallback({ error, resetError }: ErrorFallbackProps) {
-  const colors = useColors();
+  const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const [saved, setSaved] = useState(false);
 
-  const [isModalVisible, setIsModalVisible] = useState(false);
+  const details = useCallback(() => {
+    return [
+      `Fuel Logger`,
+      `Version: ${Constants.expoConfig?.version ?? "unknown"}`,
+      `Platform: ${Platform.OS} ${Platform.Version}`,
+      `Message: ${error.message}`,
+      error.stack ? `Stack:\n${error.stack}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+  }, [error]);
 
-  const handleRestart = async () => {
-    try {
-      await reloadAppAsync();
-    } catch (restartError) {
-      console.error("Failed to restart app:", restartError);
-      resetError();
-    }
-  };
-
-  const formatErrorDetails = (): string => {
-    let details = `Error: ${error.message}\n\n`;
-    if (error.stack) {
-      details += `Stack Trace:\n${error.stack}`;
-    }
-    return details;
-  };
-
-  const monoFont = Platform.select({
-    ios: "Menlo",
-    android: "monospace",
-    default: "monospace",
-  });
+  const handleCopy = useCallback(async () => {
+    // Persist anything still sitting in the write queue before anything else,
+    // so a crash cannot silently discard the edit the user just made.
+    await flushWrites();
+    // Share rather than Clipboard: it needs no extra dependency, and it lets
+    // the user paste the details into a bug report wherever they file it.
+    const result = await Share.share({ message: details() });
+    setSaved(result.action === Share.sharedAction);
+  }, [details]);
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.background }]}>
-      {__DEV__ ? (
-        <Pressable
-          onPress={() => setIsModalVisible(true)}
-          accessibilityLabel="View error details"
-          accessibilityRole="button"
-          style={({ pressed }) => [
-            styles.topButton,
-            {
-              top: insets.top + 16,
-              backgroundColor: colors.card,
-              opacity: pressed ? 0.8 : 1,
-            },
+    <View
+      style={[
+        styles.root,
+        { backgroundColor: theme.colors.background, paddingTop: insets.top },
+      ]}
+    >
+      <ScrollView
+        contentContainerStyle={[
+          styles.content,
+          { paddingBottom: insets.bottom + theme.space.xl },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
+        <View
+          style={[
+            styles.badge,
+            { backgroundColor: theme.colors.bad, borderRadius: theme.radius.pill },
           ]}
         >
-          <Feather name="alert-circle" size={20} color={colors.foreground} />
-        </Pressable>
-      ) : null}
+          <Feather name="alert-triangle" size={20} color="#ffffff" />
+        </View>
 
-      <View style={styles.content}>
-        <Text style={[styles.title, { color: colors.foreground }]}>
+        <Txt variant="title2" center>
           Something went wrong
-        </Text>
+        </Txt>
+        <Txt variant="subhead" color="textSecondary" center>
+          Your saved data is safe. Nothing has been lost.
+        </Txt>
 
-        <Text style={[styles.message, { color: colors.mutedForeground }]}>
-          Please reload the app to continue.
-        </Text>
-
-        <Pressable
-          onPress={handleRestart}
-          style={({ pressed }) => [
-            styles.button,
+        <View
+          style={[
+            styles.detail,
             {
-              backgroundColor: colors.primary,
-              opacity: pressed ? 0.9 : 1,
-              transform: [{ scale: pressed ? 0.98 : 1 }],
+              backgroundColor: theme.colors.surface,
+              borderColor: theme.colors.border,
+              borderRadius: theme.radius.md,
             },
           ]}
+          accessible
+          accessibilityLabel={`Error details. ${error.message}`}
         >
           <Text
             style={[
-              styles.buttonText,
-              { color: colors.primaryForeground },
+              theme.type.footnote,
+              { color: theme.colors.textSecondary, fontFamily: "Inter_500Medium" },
             ]}
+            numberOfLines={6}
           >
-            Try Again
+            {error.message}
           </Text>
-        </Pressable>
-      </View>
+        </View>
 
-      {__DEV__ ? (
-        <Modal
-          visible={isModalVisible}
-          animationType="slide"
-          transparent={true}
-          onRequestClose={() => setIsModalVisible(false)}
-        >
-          <View style={styles.modalOverlay}>
-            <View
-              style={[
-                styles.modalContainer,
-                { backgroundColor: colors.background },
-              ]}
-            >
-              <View
-                style={[
-                  styles.modalHeader,
-                  { borderBottomColor: colors.border },
-                ]}
-              >
-                <Text style={[styles.modalTitle, { color: colors.foreground }]}>
-                  Error Details
-                </Text>
-                <Pressable
-                  onPress={() => setIsModalVisible(false)}
-                  accessibilityLabel="Close error details"
-                  accessibilityRole="button"
-                  style={({ pressed }) => [
-                    styles.closeButton,
-                    { opacity: pressed ? 0.6 : 1 },
-                  ]}
-                >
-                  <Feather name="x" size={24} color={colors.foreground} />
-                </Pressable>
-              </View>
-
-              <ScrollView
-                style={styles.modalScrollView}
-                contentContainerStyle={[
-                  styles.modalScrollContent,
-                  { paddingBottom: insets.bottom + 16 },
-                ]}
-                showsVerticalScrollIndicator
-              >
-                <View
-                  style={[
-                    styles.errorContainer,
-                    { backgroundColor: colors.card },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.errorText,
-                      {
-                        color: colors.foreground,
-                        fontFamily: monoFont,
-                      },
-                    ]}
-                    selectable
-                  >
-                    {formatErrorDetails()}
-                  </Text>
-                </View>
-              </ScrollView>
-            </View>
-          </View>
-        </Modal>
-      ) : null}
+        <View style={styles.actions}>
+          <Button label="Try again" icon="refresh-cw" onPress={resetError} />
+          <Button
+            label={saved ? "Shared" : "Share details"}
+            variant="secondary"
+            icon={saved ? "check" : "share-2"}
+            onPress={handleCopy}
+            accessibilityHint="Saves anything pending, then shares the error details"
+          />
+        </View>
+      </ScrollView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    width: "100%",
-    height: "100%",
-    justifyContent: "center",
-    alignItems: "center",
-    padding: 24,
-  },
-  content: {
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 16,
-    width: "100%",
-    maxWidth: 600,
-  },
-  title: {
-    fontSize: 28,
-    fontWeight: "700",
-    textAlign: "center",
-    lineHeight: 40,
-  },
-  message: {
-    fontSize: 16,
-    textAlign: "center",
-    lineHeight: 24,
-  },
-  topButton: {
-    position: "absolute",
-    right: 16,
-    width: 44,
-    height: 44,
-    borderRadius: 8,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    zIndex: 10,
-  },
-  button: {
-    paddingVertical: 16,
-    borderRadius: 8,
-    paddingHorizontal: 24,
-    minWidth: 200,
-    shadowColor: "#000",
-    shadowOffset: {
-      width: 0,
-      height: 2,
-    },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 3,
-  },
-  buttonText: {
-    fontWeight: "600",
-    textAlign: "center",
-    fontSize: 16,
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: "rgba(0, 0, 0, 0.5)",
-    justifyContent: "flex-end",
-  },
-  modalContainer: {
-    width: "100%",
-    height: "90%",
-    borderTopLeftRadius: 16,
-    borderTopRightRadius: 16,
-  },
-  modalHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 12,
-    borderBottomWidth: 1,
-  },
-  modalTitle: {
-    fontSize: 20,
-    fontWeight: "600",
-  },
-  closeButton: {
-    width: 44,
-    height: 44,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  modalScrollView: {
-    flex: 1,
-  },
-  modalScrollContent: {
-    padding: 16,
-  },
-  errorContainer: {
-    width: "100%",
-    borderRadius: 8,
-    overflow: "hidden",
-    padding: 16,
-  },
-  errorText: {
-    fontSize: 12,
-    lineHeight: 18,
-    width: "100%",
-  },
+  root: { flex: 1 },
+  content: { paddingHorizontal: 28, paddingTop: 64, gap: 10, alignItems: "center" },
+  badge: { width: 56, height: 56, alignItems: "center", justifyContent: "center" },
+  detail: { width: "100%", padding: 14, borderWidth: StyleSheet.hairlineWidth, marginTop: 10 },
+  actions: { width: "100%", gap: 10, marginTop: 14 },
 });

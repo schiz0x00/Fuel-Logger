@@ -1,329 +1,1482 @@
-import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import { useRouter } from "expo-router";
-import React, { useRef, useState } from "react";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import React, { memo, useCallback, useMemo, useRef, useState } from "react";
 import {
+  ActivityIndicator,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
-  Text,
   TextInput,
   View,
+  type TextInput as TextInputType,
 } from "react-native";
+import ReanimatedSwipeable from "react-native-gesture-handler/ReanimatedSwipeable";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { KeyboardAwareScrollViewCompat } from "@/components/KeyboardAwareScrollViewCompat";
-import { useSettings } from "@/context/SettingsContext";
+import {
+  Button,
+  Card,
+  EmptyState,
+  Icon,
+  InsetGroup,
+  SectionHeader,
+  Touchable,
+  Txt,
+} from "@/components/ui";
 import { useFuel } from "@/context/FuelContext";
-import { useColors } from "@/hooks/useColors";
-import { distanceLabel, convertDistance } from "@/utils/units";
+import { useSettings, type MaintenanceRecord, type MaintenanceReminder } from "@/context/SettingsContext";
+import { useTheme, type Theme } from "@/theme";
+import { getMaintenanceStatus } from "@/utils/maintenance";
+import {
+  convertDistance,
+  distanceLabel,
+  distanceFullLabel,
+  type UnitSystem,
+} from "@/utils/units";
 
-const PRESET_NAMES = [
+/**
+ * Maintenance: upcoming reminders AND a real service history.
+ *
+ * This used to be a to-do list. Marking a reminder done overwrote
+ * `lastServiceOdometer` and destroyed the only evidence that the work ever
+ * happened — no date, no cost, no vendor, and no way to see what the car had
+ * done to it. Logging a service here writes a `MaintenanceRecord` and resets
+ * the reminder's interval in the same step, so the promise and the history stay
+ * in step with each other.
+ *
+ * Intervals can be distance, calendar, or both. A coolant flush every two
+ * years and an oil change every 5,000 miles are different kinds of promise,
+ * and only a distance interval could be expressed before.
+ */
+
+// ─── local primitives ───────────────────────────────────────────────────────
+
+function groupSurface(theme: Theme): string {
+  return theme.isIOS ? theme.colors.surface : theme.colors.fill;
+}
+
+function sym(sf: string, feather: string): string {
+  return Platform.OS === "ios" ? sf : feather;
+}
+
+function Glyph({
+  name,
+  size = 20,
+  color,
+}: {
+  name: string;
+  size?: number;
+  color: string;
+}) {
+  return (
+    <View
+      accessible={false}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+    >
+      <Icon name={name} size={size} color={color} />
+    </View>
+  );
+}
+
+function FormGroup({
+  title,
+  footer,
+  children,
+}: {
+  title: string;
+  footer?: string;
+  children: React.ReactNode;
+}) {
+  const theme = useTheme();
+  return (
+    <View style={styles.group}>
+      <SectionHeader title={title} />
+      <InsetGroup
+        style={
+          theme.isIOS
+            ? undefined
+            : {
+                backgroundColor: theme.colors.fill,
+                borderWidth: 0,
+                borderRadius: theme.radius.xl,
+              }
+        }
+      >
+        <View
+          style={[styles.groupBody, { backgroundColor: groupSurface(theme) }]}
+        >
+          {children}
+        </View>
+      </InsetGroup>
+      {footer ? (
+        <Txt variant="footnote" color="textSecondary" style={styles.footer}>
+          {footer}
+        </Txt>
+      ) : null}
+    </View>
+  );
+}
+
+function Field({
+  label,
+  value,
+  onChange,
+  placeholder,
+  error,
+  hint,
+  optional,
+  autoFocus,
+  nextRef,
+  keyboardType = "default",
+  multiline,
+  onBlur,
+}: {
+  label: string;
+  value: string;
+  onChange: (next: string) => void;
+  placeholder: string;
+  error?: string | null;
+  hint?: string;
+  optional?: boolean;
+  autoFocus?: boolean;
+  nextRef?: React.RefObject<TextInputType | null>;
+  keyboardType?: "default" | "numeric" | "decimal-pad";
+  multiline?: boolean;
+  onBlur?: () => void;
+}) {
+  const theme = useTheme();
+  return (
+    <View style={styles.field}>
+      <Txt variant="footnote" color="textSecondary">
+        {label.toUpperCase()}
+        {optional ? " — OPTIONAL" : ""}
+      </Txt>
+      <TextInput
+        value={value}
+        onChangeText={onChange}
+        onBlur={onBlur}
+        placeholder={placeholder}
+        placeholderTextColor={theme.colors.placeholder}
+        keyboardType={keyboardType}
+        autoFocus={autoFocus}
+        multiline={multiline === true}
+        textAlignVertical={multiline === true ? "top" : "center"}
+        returnKeyType={nextRef ? "next" : "done"}
+        onSubmitEditing={() => nextRef?.current?.focus()}
+        accessibilityLabel={optional ? label : `${label}, required`}
+        accessibilityHint={hint}
+        style={[
+          styles.input,
+          multiline === true ? styles.inputMultiline : null,
+          {
+            minHeight: theme.platform.minTouch,
+            backgroundColor: theme.colors.input,
+            borderColor: error ? theme.colors.bad : theme.colors.border,
+            borderRadius: theme.platform.controlRadius,
+            color: theme.colors.inputText,
+          },
+        ]}
+        selectionColor={theme.colors.primary}
+      />
+      {error !== undefined && error !== null ? (
+        <View style={styles.inlineError} accessibilityLiveRegion="polite">
+          <Glyph
+            name={sym("exclamationmark.circle.fill", "alert-circle")}
+            size={14}
+            color={theme.colors.bad}
+          />
+          <Txt variant="caption" color="bad" style={styles.flex}>
+            {error}
+          </Txt>
+        </View>
+      ) : hint ? (
+        <Txt variant="caption" color="textTertiary">
+          {hint}
+        </Txt>
+      ) : null}
+    </View>
+  );
+}
+
+function ActionRow({
+  title,
+  subtitle,
+  icon,
+  onPress,
+  destructive,
+  disabled,
+  first,
+  selected,
+}: {
+  title: string;
+  subtitle?: string;
+  icon: string;
+  onPress: () => void;
+  destructive?: boolean;
+  disabled?: boolean;
+  first?: boolean;
+  selected?: boolean;
+}) {
+  const theme = useTheme();
+  return (
+    <Touchable
+      onPress={onPress}
+      scaleOnPress={false}
+      haptic={destructive ? "medium" : "light"}
+      disabled={disabled}
+      accessibilityRole={selected === true ? "radio" : "button"}
+      accessibilityState={{
+        disabled: disabled === true,
+        selected,
+        checked: selected,
+      }}
+      accessibilityLabel={title}
+      accessibilityHint={subtitle}
+      style={[
+        styles.actionRow,
+        {
+          minHeight: theme.platform.minTouch,
+          backgroundColor: groupSurface(theme),
+          borderTopWidth: first ? 0 : theme.platform.hairlineWidth,
+          borderTopColor: theme.colors.separator,
+          opacity: disabled ? 0.45 : 1,
+        },
+      ]}
+    >
+      <Glyph
+        name={icon}
+        color={destructive ? theme.colors.bad : theme.colors.info}
+      />
+      <View style={styles.actionText}>
+        <Txt variant="body" color={destructive ? "bad" : "text"}>
+          {title}
+        </Txt>
+        {subtitle ? (
+          <Txt variant="footnote" color="textSecondary">
+            {subtitle}
+          </Txt>
+        ) : null}
+      </View>
+      {selected === true ? (
+        <Glyph name={sym("checkmark", "check")} size={18} color={theme.colors.primary} />
+      ) : null}
+    </Touchable>
+  );
+}
+
+// ─── due-date maths ─────────────────────────────────────────────────────────
+
+type Tone = "bad" | "warning" | "good" | "neutral";
+
+interface DueCopy {
+  label: string;
+  tone: Tone;
+  /** Ties a colour to words, so nothing is signalled by colour alone. */
+  word: string;
+}
+
+const MS_PER_DAY = 86_400_000;
+
+function addMonths(iso: string, months: number): Date | null {
+  const start = new Date(`${iso}T00:00:00`);
+  if (Number.isNaN(start.getTime())) return null;
+  const out = new Date(start.getTime());
+  out.setMonth(out.getMonth() + months);
+  return out;
+}
+
+function formatDate(iso: string): string {
+  const d = new Date(`${iso}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
+}
+
+function formatMoney(value: number | undefined): string | null {
+  if (value === undefined || !Number.isFinite(value)) return null;
+  return `$${value.toFixed(0)}`;
+}
+
+/**
+ * One line describing when a service is next due. Whichever of distance and
+ * calendar comes first wins, because that is the one that will actually catch
+ * the user out.
+ */
+function dueCopy(
+  reminder: MaintenanceReminder,
+  currentOdometer: number | null,
+  unitSystem: UnitSystem,
+  now: number,
+): DueCopy {
+  const distLabel = distanceLabel(reminder.unitSystem);
+
+  const distance = getMaintenanceStatus(reminder, currentOdometer, unitSystem);
+  const distanceLine: DueCopy | null =
+    distance.remaining === null
+      ? null
+      : distance.remaining <= 0
+        ? {
+            label: `${Math.abs(distance.remaining).toFixed(0)} ${distLabel} overdue`,
+            tone: "bad",
+            word: "Overdue",
+          }
+        : distance.status === "due_soon"
+          ? {
+              label: `${distance.remaining.toFixed(0)} ${distLabel} remaining`,
+              tone: "warning",
+              word: "Due soon",
+            }
+          : {
+              label: `${distance.remaining.toFixed(0)} ${distLabel} remaining`,
+              tone: "good",
+              word: "OK",
+            };
+
+  let calendarLine: DueCopy | null = null;
+  if (reminder.intervalMonths !== undefined && reminder.lastServiceDate) {
+    const next = addMonths(reminder.lastServiceDate, reminder.intervalMonths);
+    if (next !== null) {
+      const days = Math.round((next.getTime() - now) / MS_PER_DAY);
+      calendarLine =
+        days < 0
+          ? {
+              label: `${Math.abs(days)} ${Math.abs(days) === 1 ? "day" : "days"} past due by date`,
+              tone: "bad",
+              word: "Overdue",
+            }
+          : days <= 14
+            ? {
+                // "Due now", not "Overdue": the label says the service is
+                // still in the future, and the word has to agree with it.
+                label:
+                  days === 0
+                    ? "Due today"
+                    : `Due in ${days} ${days === 1 ? "day" : "days"}`,
+                tone: "warning",
+                word: "Due now",
+              }
+            : days <= 30
+              ? {
+                  label: `Due in ${days} days`,
+                  tone: "warning",
+                  word: "Due soon",
+                }
+              : {
+                  label: `Due ${formatDate(next.toISOString().slice(0, 10))}`,
+                  tone: "good",
+                  word: "OK",
+                };
+    }
+  }
+
+  // Whichever is more urgent wins. An unknown distance reading is not a reason
+  // to hide a calendar deadline that is already in the past.
+  if (calendarLine === null) {
+    return distanceLine ?? { label: "Not enough data yet", tone: "neutral", word: "No data" };
+  }
+  if (distanceLine === null) return calendarLine;
+  const severity: Record<Tone, number> = {
+    bad: 0,
+    warning: 1,
+    good: 2,
+    neutral: 3,
+  };
+  return severity[calendarLine.tone] <= severity[distanceLine.tone]
+    ? calendarLine
+    : distanceLine;
+}
+
+function toneColor(theme: Theme, tone: Tone): string {
+  if (tone === "bad") return theme.colors.bad;
+  if (tone === "warning") return theme.colors.warning;
+  if (tone === "good") return theme.colors.good;
+  return theme.colors.textTertiary;
+}
+
+// ─── rows ───────────────────────────────────────────────────────────────────
+
+const HistoryRow = memo(function HistoryRow({
+  record,
+  unitSystem,
+  onDelete,
+  swipeEnabled,
+}: {
+  record: MaintenanceRecord;
+  unitSystem: UnitSystem;
+  onDelete: () => void;
+  swipeEnabled: boolean;
+}) {
+  const theme = useTheme();
+  const cost = formatMoney(record.cost);
+  // The odometer is stored in the unit it was entered in, tagged on the record.
+  // It is converted to the app's current unit on read, the same way the
+  // fill-up chain does, so a service logged in miles never reads as kilometres
+  // after a unit switch — and the spoken value matches the printed one.
+  const odometer = convertDistance(record.odometer, record.unitSystem, unitSystem);
+  const details = [
+    `${Math.round(odometer).toLocaleString()} ${distanceLabel(unitSystem)}`,
+    cost,
+    record.vendor,
+  ].filter(Boolean);
+
+  return (
+    <ReanimatedSwipeable
+      enabled={swipeEnabled}
+      friction={2}
+      rightThreshold={40}
+      overshootRight={false}
+      renderRightActions={() => {
+        if (!swipeEnabled) return null;
+        return (
+          <Touchable
+            onPress={onDelete}
+            scaleOnPress={false}
+            haptic="medium"
+            accessibilityRole="button"
+            accessibilityLabel={`Delete the ${record.name} record from ${formatDate(record.date)}`}
+            style={[
+              styles.swipeAction,
+              {
+                backgroundColor: theme.colors.bad,
+                minWidth: theme.platform.minTouch + 28,
+              },
+            ]}
+          >
+            <Glyph name={sym("trash", "trash-2")} color={theme.colors.onPrimary} />
+            <Txt variant="micro" style={{ color: theme.colors.onPrimary }}>
+              DELETE
+            </Txt>
+          </Touchable>
+        );
+      }}
+    >
+      <View
+        style={[
+          styles.historyRow,
+          {
+            minHeight: theme.platform.minTouch,
+            backgroundColor: groupSurface(theme),
+          },
+        ]}
+        accessible
+        accessibilityRole="text"
+        accessibilityLabel={`${record.name}, ${formatDate(record.date)}, ${details.join(", ")}`}
+      >
+        <View style={styles.flex}>
+          <Txt variant="body" numberOfLines={1}>
+            {record.name}
+          </Txt>
+          <Txt variant="footnote" color="textSecondary">
+            {details.join(" · ")}
+          </Txt>
+        </View>
+        {cost ? (
+          <Txt variant="callout" color="text">
+            {cost}
+          </Txt>
+        ) : null}
+      </View>
+    </ReanimatedSwipeable>
+  );
+});
+
+const ReminderRow = memo(function ReminderRow({
+  reminder,
+  due,
+  onLogService,
+  onRemove,
+  first,
+}: {
+  reminder: MaintenanceReminder;
+  due: DueCopy;
+  onLogService: () => void;
+  onRemove: () => void;
+  first: boolean;
+}) {
+  const theme = useTheme();
+  const interval = [
+    `every ${reminder.intervalDistance.toLocaleString()} ${distanceLabel(reminder.unitSystem)}`,
+    reminder.intervalMonths !== undefined
+      ? `or every ${reminder.intervalMonths} ${reminder.intervalMonths === 1 ? "month" : "months"}`
+      : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
+
+  return (
+    <View>
+      <Touchable
+        onPress={onLogService}
+        scaleOnPress={false}
+        haptic="light"
+        accessibilityRole="button"
+        accessibilityLabel={`${reminder.name}. ${due.word}. ${due.label}. ${interval}.`}
+        accessibilityHint="Opens the form to log this service as done"
+        style={[
+          styles.actionRow,
+          {
+            minHeight: theme.platform.minTouch,
+            backgroundColor: groupSurface(theme),
+            borderTopWidth: first ? 0 : theme.platform.hairlineWidth,
+            borderTopColor: theme.colors.separator,
+          },
+        ]}
+      >
+        <View
+          style={[
+            styles.statusPip,
+            { backgroundColor: toneColor(theme, due.tone) },
+          ]}
+        />
+        <View style={styles.actionText}>
+          <Txt variant="body" numberOfLines={1}>
+            {reminder.name}
+          </Txt>
+          <Txt variant="footnote" color="textSecondary">
+            {due.label} · {interval}
+          </Txt>
+        </View>
+        <Txt
+          variant="micro"
+          style={{ color: toneColor(theme, due.tone) }}
+        >
+          {due.word.toUpperCase()}
+        </Txt>
+      </Touchable>
+      <View
+        style={[
+          styles.removeBar,
+          {
+            backgroundColor: groupSurface(theme),
+            borderTopColor: theme.colors.separator,
+            borderTopWidth: theme.platform.hairlineWidth,
+          },
+        ]}
+      >
+        <Touchable
+          onPress={onRemove}
+          scaleOnPress={false}
+          haptic="none"
+          accessibilityRole="button"
+          accessibilityLabel={`Remove the ${reminder.name} reminder`}
+          accessibilityHint="The service history is kept"
+          style={{ minHeight: theme.isAndroid ? 40 : 32 }}
+        >
+          <Txt variant="caption" color="textTertiary">
+            REMOVE REMINDER
+          </Txt>
+        </Touchable>
+      </View>
+    </View>
+  );
+});
+
+// ─── screen ─────────────────────────────────────────────────────────────────
+
+type Mode = "reminder" | "service";
+
+const PRESETS = [
   "Oil Change",
   "Tire Rotation",
   "Air Filter",
-  "Brake Inspection",
   "Coolant Flush",
+  "Brake Inspection",
   "Spark Plugs",
   "Transmission Service",
   "Battery Check",
+  "Wiper Blades",
 ];
 
-const PRESET_INTERVALS: Record<string, number> = {
+const DEFAULT_INTERVAL: Record<UnitSystem, number> = {
   imperial: 5000,
   metric: 8000,
 };
 
+function todayIso(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
 export default function MaintenanceScreen() {
-  const colors = useColors();
+  const theme = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { addMaintenanceReminder, activeVehicleId, unitSystem } = useSettings();
-  const { vehicleFillUps } = useFuel();
+  const params = useLocalSearchParams<{ mode?: string; reminderId?: string }>();
 
-  const latestOdo =
-    vehicleFillUps.length > 0
-      ? Math.max(
-          ...vehicleFillUps.map((f) =>
-            convertDistance(f.odometer, f.unitSystem, unitSystem),
-          ),
-        )
-      : 0;
+  const {
+    activeVehicleId,
+    activeVehicle,
+    unitSystem,
+    maintenanceReminders,
+    maintenanceRecords,
+    addMaintenanceReminder,
+    deleteMaintenanceReminder,
+    completeMaintenance,
+    addMaintenanceRecord,
+    deleteMaintenanceRecord,
+    loading: settingsLoading,
+  } = useSettings();
+  const { chain, loading: fuelLoading } = useFuel();
 
-  const [name, setName] = useState("");
-  const [interval, setInterval] = useState(
-    String(PRESET_INTERVALS[unitSystem] ?? 5000),
+  const vehicleReminders = useMemo(
+    () => maintenanceReminders.filter((r) => r.vehicleId === activeVehicleId),
+    [maintenanceReminders, activeVehicleId],
   );
-  const [lastOdo, setLastOdo] = useState(
-    latestOdo > 0 ? String(Math.round(latestOdo)) : "",
+  const vehicleRecords = useMemo(
+    () =>
+      maintenanceRecords
+        .filter((r) => r.vehicleId === activeVehicleId)
+        .slice()
+        .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)),
+    [maintenanceRecords, activeVehicleId],
   );
 
-  const intervalRef = useRef<TextInput>(null);
-  const lastOdoRef = useRef<TextInput>(null);
-  const bottomPad = Platform.OS === "web" ? 34 : insets.bottom;
+  /** The most recent odometer reading we have for the active vehicle. */
+  const latestOdometer = useMemo(() => {
+    if (chain.length === 0) return null;
+    const last = chain[chain.length - 1];
+    return last.odometer;
+  }, [chain]);
+
+  const paramReminder = useMemo(() => {
+    const id = params.reminderId;
+    if (typeof id !== "string") return null;
+    return vehicleReminders.find((r) => r.id === id) ?? null;
+  }, [params.reminderId, vehicleReminders]);
+
+  // Deep links straight into logging a specific service, e.g. from a reminder
+  // card. Without params the screen opens on the reminder form, which is what
+  // the "Add" button on the dashboard means.
+  const [mode, setMode] = useState<Mode>(
+    params.mode === "service" || paramReminder !== null ? "service" : "reminder",
+  );
+  const [targetId, setTargetId] = useState<string | null>(
+    paramReminder?.id ?? null,
+  );
+
+  const targetReminder = useMemo(
+    () => vehicleReminders.find((r) => r.id === targetId) ?? null,
+    [vehicleReminders, targetId],
+  );
+
+  const dueById = useMemo(() => {
+    const now = Date.now();
+    const map = new Map<string, DueCopy>();
+    for (const r of vehicleReminders) {
+      map.set(r.id, dueCopy(r, latestOdometer, unitSystem, now));
+    }
+    return map;
+  }, [vehicleReminders, latestOdometer, unitSystem]);
+
+  // ── reminder form state ──────────────────────────────────────────────────
+
+  const [reminderName, setReminderName] = useState("");
+  const [intervalDistance, setIntervalDistance] = useState(
+    String(DEFAULT_INTERVAL[unitSystem]),
+  );
+  const [intervalMonths, setIntervalMonths] = useState("");
+  const [lastOdometer, setLastOdometer] = useState(
+    latestOdometer !== null ? String(Math.round(latestOdometer)) : "",
+  );
+  const [lastServiceDate, setLastServiceDate] = useState(todayIso());
+  const [reminderSubmitted, setReminderSubmitted] = useState(false);
+  const [reminderTouched, setReminderTouched] = useState(false);
+
+  // ── service form state ───────────────────────────────────────────────────
+
+  const [serviceName, setServiceName] = useState(paramReminder?.name ?? "");
+  const [serviceDate, setServiceDate] = useState(todayIso());
+  const [serviceOdometer, setServiceOdometer] = useState(
+    latestOdometer !== null ? String(Math.round(latestOdometer)) : "",
+  );
+  const [serviceCost, setServiceCost] = useState("");
+  const [serviceVendor, setServiceVendor] = useState("");
+  const [serviceNotes, setServiceNotes] = useState("");
+  const [serviceSubmitted, setServiceSubmitted] = useState(false);
+  const [serviceTouched, setServiceTouched] = useState(false);
+
+  const nameRef = useRef<TextInputType>(null);
+  const odometerRef = useRef<TextInputType>(null);
+  const costRef = useRef<TextInputType>(null);
+  const vendorRef = useRef<TextInputType>(null);
+
+  const bottomPad = theme.isWeb ? 24 : insets.bottom;
   const distLbl = distanceLabel(unitSystem);
+  const distFull = distanceFullLabel(unitSystem);
+  const swipeEnabled = !theme.isWeb;
 
-  function selectPreset(preset: string) {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    setName(preset);
-  }
+  /** A reminder can be measured in the other unit system, and the service
+   *  entry form follows the APP's unit. When they differ the conversion is
+   *  stated rather than left for the user to discover in the history. */
+  const reminderUnitDiffers =
+    targetReminder !== null && targetReminder.unitSystem !== unitSystem;
 
-  function handleSave() {
-    const trimmedName = name.trim();
-    if (!trimmedName) return;
-    const intervalVal = parseFloat(interval);
-    if (!intervalVal || intervalVal <= 0) return;
-    const lastOdoVal = parseFloat(lastOdo) || latestOdo;
+  // ── validation ───────────────────────────────────────────────────────────
 
-    if (!activeVehicleId) return;
+  const numericError = useCallback(
+    (raw: string): string | null => {
+      if (raw.trim() === "") return "Required";
+      const value = Number(raw);
+      if (!Number.isFinite(value)) return "Numbers only";
+      if (value < 0) return "Cannot be negative";
+      return null;
+    },
+    [],
+  );
+
+  const dateError = useCallback((raw: string): string | null => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(raw.trim())) return "Use YYYY-MM-DD";
+    const d = new Date(`${raw.trim()}T00:00:00`);
+    if (Number.isNaN(d.getTime())) return "Not a real date";
+    return null;
+  }, []);
+
+  const reminderErrors = useMemo(() => {
+    const show = reminderSubmitted || reminderTouched;
+    const errors: { name?: string; distance?: string; months?: string; odometer?: string; date?: string } = {};
+    if (show && reminderName.trim() === "") errors.name = "Required";
+    if (show) {
+      // The distance interval is not optional in the model — a reminder is
+      // tracked against distance, with a calendar as a second trigger. It used
+      // to be allowed to be left blank, and a default was silently written in
+      // its place: a promise the user had explicitly declined to make, and one
+      // `dueCopy` then acted on.
+      if (intervalDistance.trim() === "") {
+        errors.distance = "Required";
+      } else {
+        const value = Number(intervalDistance);
+        if (!Number.isFinite(value) || value <= 0) {
+          errors.distance = "Must be above 0";
+        }
+      }
+      if (intervalMonths.trim() !== "") {
+        const value = Number(intervalMonths);
+        if (!Number.isFinite(value) || value <= 0) errors.months = "Must be above 0";
+      }
+      if (lastOdometer.trim() !== "" && numericError(lastOdometer) !== null) {
+        errors.odometer = numericError(lastOdometer) ?? undefined;
+      }
+      if (dateError(lastServiceDate) !== null) errors.date = dateError(lastServiceDate) ?? undefined;
+    }
+    return errors;
+  }, [
+    reminderSubmitted,
+    reminderTouched,
+    reminderName,
+    intervalDistance,
+    intervalMonths,
+    lastOdometer,
+    lastServiceDate,
+    numericError,
+    dateError,
+  ]);
+
+  const serviceErrors = useMemo(() => {
+    const show = serviceSubmitted || serviceTouched;
+    const errors: { name?: string; date?: string; odometer?: string; cost?: string } = {};
+    if (show && serviceName.trim() === "") errors.name = "Required";
+    if (show) {
+      const d = dateError(serviceDate);
+      if (d !== null) errors.date = d;
+      const o = numericError(serviceOdometer);
+      if (o !== null) errors.odometer = o;
+      if (serviceCost.trim() !== "") {
+        const c = Number(serviceCost);
+        if (!Number.isFinite(c) || c < 0) errors.cost = "Must be 0 or more";
+      }
+    }
+    return errors;
+  }, [
+    serviceSubmitted,
+    serviceTouched,
+    serviceName,
+    serviceDate,
+    serviceOdometer,
+    serviceCost,
+    numericError,
+    dateError,
+  ]);
+
+  // ── actions ──────────────────────────────────────────────────────────────
+
+  const handleSaveReminder = () => {
+    setReminderSubmitted(true);
+    if (
+      reminderErrors.name !== undefined ||
+      reminderErrors.distance !== undefined ||
+      reminderErrors.months !== undefined ||
+      reminderErrors.odometer !== undefined ||
+      reminderErrors.date !== undefined ||
+      activeVehicleId === null
+    ) {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      return;
+    }
+
+    const trimmedMonths = intervalMonths.trim();
+    const trimmedOdo = lastOdometer.trim();
+    const fallbackOdo =
+      latestOdometer !== null ? Math.round(latestOdometer) : 0;
 
     addMaintenanceReminder({
       vehicleId: activeVehicleId,
-      name: trimmedName,
-      intervalDistance: intervalVal,
+      name: reminderName.trim(),
+      intervalDistance: Number(intervalDistance),
       unitSystem,
-      lastServiceOdometer: lastOdoVal,
+      lastServiceOdometer:
+        trimmedOdo === "" ? fallbackOdo : Number(trimmedOdo),
+      lastServiceDate: lastServiceDate.trim(),
+      ...(trimmedMonths === ""
+        ? {}
+        : { intervalMonths: Number(trimmedMonths) }),
     });
 
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     router.back();
+  };
+
+  const handleSaveService = () => {
+    setServiceSubmitted(true);
+    if (
+      serviceErrors.name !== undefined ||
+      serviceErrors.date !== undefined ||
+      serviceErrors.odometer !== undefined ||
+      serviceErrors.cost !== undefined ||
+      activeVehicleId === null
+    ) {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      return;
+    }
+
+    const trimmedCost = serviceCost.trim();
+    const trimmedVendor = serviceVendor.trim();
+    // The field is labelled in the APP's unit, so that is the unit the user
+    // typed in. `completeMaintenance` stores the record — and resets the
+    // reminder's interval — in the REMINDER's unit, so a metric app logging
+    // against an imperial reminder has to convert on write, not on read.
+    const enteredOdometer = Number(serviceOdometer.trim());
+    const odometer =
+      targetReminder === null
+        ? enteredOdometer
+        : convertDistance(enteredOdometer, unitSystem, targetReminder.unitSystem);
+    const details = {
+      date: serviceDate.trim(),
+      odometer,
+      ...(trimmedCost === "" ? {} : { cost: Number(trimmedCost) }),
+      ...(trimmedVendor === "" ? {} : { vendor: trimmedVendor }),
+      ...(serviceNotes.trim() === "" ? {} : { notes: serviceNotes.trim() }),
+    };
+
+    if (targetReminder) {
+      // One step: the record is written AND the interval resets. Marking a
+      // reminder done without leaving a record is what used to erase history.
+      completeMaintenance(targetReminder, details);
+    } else {
+      addMaintenanceRecord({
+        vehicleId: activeVehicleId,
+        name: serviceName.trim(),
+        unitSystem,
+        ...details,
+      });
+    }
+
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    router.back();
+  };
+
+  const beginServiceFor = useCallback((reminder: MaintenanceReminder) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setTargetId(reminder.id);
+    setServiceName(reminder.name);
+    setServiceTouched(false);
+    setServiceSubmitted(false);
+    setMode("service");
+  }, []);
+
+  // ── loading / no vehicle ─────────────────────────────────────────────────
+
+  // Storage has not been read yet, so `activeVehicleId` is still its `null`
+  // default and the history below is empty. Rendering either of those as fact
+  // is a lie the user has to unpick, so the screen waits.
+  if (settingsLoading || fuelLoading) {
+    return (
+      <View
+        style={[styles.container, { backgroundColor: theme.colors.background }]}
+      >
+        <View
+          style={styles.loading}
+          accessible
+          accessibilityRole="text"
+          accessibilityLabel="Loading your service history"
+        >
+          <ActivityIndicator color={theme.colors.primary} />
+          <Txt variant="footnote" color="textSecondary">
+            Loading your history…
+          </Txt>
+        </View>
+      </View>
+    );
   }
 
-  const canSave = name.trim().length > 0 && parseFloat(interval) > 0;
+  if (activeVehicleId === null) {
+    return (
+      <View
+        style={[styles.container, { backgroundColor: theme.colors.background }]}
+      >
+        <ScrollView contentContainerStyle={styles.scroll}>
+          <EmptyState
+            icon="truck"
+            title="No vehicle selected"
+            message="Maintenance is tracked per vehicle. Choose one in Settings and come back."
+          />
+        </ScrollView>
+      </View>
+    );
+  }
+
+  // ── render ───────────────────────────────────────────────────────────────
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.background }]}>
+    <View
+      style={[styles.container, { backgroundColor: theme.colors.background }]}
+    >
       <KeyboardAwareScrollViewCompat
         bottomOffset={16}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={[
           styles.scroll,
-          { paddingBottom: bottomPad + 24 },
+          { paddingBottom: bottomPad + theme.space.xl },
         ]}
         showsVerticalScrollIndicator={false}
       >
-        {/* Icon */}
-        <View style={[styles.iconWrap, { backgroundColor: colors.primary }]}>
-          <Feather name="tool" size={28} color={colors.primaryForeground} />
-        </View>
-
-        {/* Quick-select presets */}
-        <View style={styles.section}>
-          <Text style={[styles.sectionLabel, { color: colors.foreground }]}>
-            Service Type
-          </Text>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.chips}
-          >
-            {PRESET_NAMES.map((p) => (
-              <Pressable
-                key={p}
-                onPress={() => selectPreset(p)}
-                style={({ pressed }) => [
-                  styles.chip,
-                  {
-                    backgroundColor: name === p ? colors.primary : colors.card,
-                    borderColor: name === p ? colors.primary : colors.border,
-                    opacity: pressed ? 0.8 : 1,
-                  },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.chipText,
-                    {
-                      color:
-                        name === p
-                          ? colors.primaryForeground
-                          : colors.foreground,
-                    },
-                  ]}
-                >
-                  {p}
-                </Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-        </View>
-
-        {/* Name input */}
-        <View style={styles.field}>
-          <Text style={[styles.label, { color: colors.foreground }]}>
-            Name *
-          </Text>
-          <TextInput
-            value={name}
-            onChangeText={setName}
-            placeholder="e.g. Oil Change"
-            placeholderTextColor={colors.mutedForeground}
-            returnKeyType="next"
-            onSubmitEditing={() => intervalRef.current?.focus()}
-            style={[
-              styles.input,
-              {
-                backgroundColor: colors.input,
-                borderColor: colors.border,
-                color: colors.foreground,
-              },
-            ]}
-            selectionColor={colors.primary}
-          />
-        </View>
-
-        {/* Interval */}
-        <View style={styles.field}>
-          <Text style={[styles.label, { color: colors.foreground }]}>
-            Remind every ({distLbl}) *
-          </Text>
-          <TextInput
-            ref={intervalRef}
-            value={interval}
-            onChangeText={setInterval}
-            placeholder={`e.g. ${PRESET_INTERVALS[unitSystem]}`}
-            placeholderTextColor={colors.mutedForeground}
-            keyboardType="numeric"
-            returnKeyType="next"
-            onSubmitEditing={() => lastOdoRef.current?.focus()}
-            style={[
-              styles.input,
-              {
-                backgroundColor: colors.input,
-                borderColor: colors.border,
-                color: colors.foreground,
-              },
-            ]}
-            selectionColor={colors.primary}
-          />
-        </View>
-
-        {/* Last service odometer */}
-        <View style={styles.field}>
-          <Text style={[styles.label, { color: colors.foreground }]}>
-            Last service odometer ({distLbl})
-          </Text>
-          <Text style={[styles.fieldHint, { color: colors.mutedForeground }]}>
-            Leave blank to start from current odometer (
-            {latestOdo > 0 ? Math.round(latestOdo).toLocaleString() : "no data"}
-            )
-          </Text>
-          <TextInput
-            ref={lastOdoRef}
-            value={lastOdo}
-            onChangeText={setLastOdo}
-            placeholder={latestOdo > 0 ? String(Math.round(latestOdo)) : "0"}
-            placeholderTextColor={colors.mutedForeground}
-            keyboardType="numeric"
-            returnKeyType="done"
-            style={[
-              styles.input,
-              {
-                backgroundColor: colors.input,
-                borderColor: colors.border,
-                color: colors.foreground,
-              },
-            ]}
-            selectionColor={colors.primary}
-          />
-        </View>
-
-        <Pressable
-          onPress={handleSave}
-          disabled={!canSave}
-          style={({ pressed }) => [
-            styles.saveBtn,
+        <View
+          style={[
+            styles.modeSwitch,
             {
-              backgroundColor: canSave ? colors.primary : colors.muted,
-              opacity: pressed ? 0.85 : canSave ? 1 : 0.6,
+              borderRadius: theme.radius.md,
+              backgroundColor: theme.colors.fill,
             },
           ]}
         >
-          <Feather
-            name="check"
-            size={18}
-            color={canSave ? colors.primaryForeground : colors.mutedForeground}
+          <ModeButton
+            label="Add Reminder"
+            icon={sym("plus.circle", "plus-circle")}
+            selected={mode === "reminder"}
+            onPress={() => {
+              Haptics.selectionAsync();
+              setMode("reminder");
+            }}
           />
-          <Text
-            style={[
-              styles.saveBtnText,
-              {
-                color: canSave
-                  ? colors.primaryForeground
-                  : colors.mutedForeground,
-              },
-            ]}
-          >
-            Add Reminder
-          </Text>
-        </Pressable>
+          <ModeButton
+            label="Log Service"
+            icon={sym("check.circle", "check-circle")}
+            selected={mode === "service"}
+            onPress={() => {
+              Haptics.selectionAsync();
+              setMode("service");
+            }}
+          />
+        </View>
+
+        {mode === "reminder" ? (
+          <>
+            <FormGroup title="Service">
+              <View style={styles.presetRow}>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.presetScroll}
+                >
+                  {PRESETS.map((preset) => {
+                    const selected = reminderName === preset;
+                    return (
+                      <Touchable
+                        key={preset}
+                        onPress={() => {
+                          Haptics.selectionAsync();
+                          setReminderName(preset);
+                        }}
+                        scaleOnPress={false}
+                        haptic="none"
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
+                        accessibilityLabel={preset}
+                        style={[
+                          styles.preset,
+                          {
+                            minHeight: theme.platform.minTouch,
+                            borderRadius: theme.radius.pill,
+                            backgroundColor: selected
+                              ? theme.colors.primary
+                              : theme.colors.fill,
+                            borderColor: selected
+                              ? theme.colors.primary
+                              : theme.colors.border,
+                          },
+                        ]}
+                      >
+                        <Txt
+                          variant="footnote"
+                          style={{
+                            color: selected
+                              ? theme.colors.onPrimary
+                              : theme.colors.text,
+                          }}
+                        >
+                          {preset}
+                        </Txt>
+                      </Touchable>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+
+              <Field
+                label="Name"
+                value={reminderName}
+                onChange={setReminderName}
+                placeholder="e.g. Oil Change"
+                error={reminderErrors.name}
+                onBlur={() => setReminderTouched(true)}
+              />
+            </FormGroup>
+
+            <FormGroup
+              title="How often"
+              footer="Set a distance. Add a number of months as a second trigger, and whichever comes first is the one that will remind you. For a service that is really only annual, set the distance high enough that the date is what actually triggers it."
+            >
+              <Field
+                label={`Every (${distLbl})`}
+                value={intervalDistance}
+                onChange={setIntervalDistance}
+                placeholder={`e.g. ${DEFAULT_INTERVAL[unitSystem]}`}
+                keyboardType="numeric"
+                error={reminderErrors.distance}
+                onBlur={() => setReminderTouched(true)}
+              />
+              <Field
+                label="Every (months)"
+                value={intervalMonths}
+                onChange={setIntervalMonths}
+                placeholder="e.g. 12 for once a year"
+                keyboardType="numeric"
+                optional
+                error={reminderErrors.months}
+                onBlur={() => setReminderTouched(true)}
+              />
+            </FormGroup>
+
+            <FormGroup
+              title="Last service"
+              footer="The starting point for the next interval. Leave the odometer empty to start from your most recent reading."
+            >
+              <Field
+                label={`Odometer (${distLbl})`}
+                value={lastOdometer}
+                onChange={setLastOdometer}
+                placeholder={
+                  latestOdometer !== null
+                    ? String(Math.round(latestOdometer))
+                    : "0"
+                }
+                keyboardType="numeric"
+                optional
+                error={reminderErrors.odometer}
+                onBlur={() => setReminderTouched(true)}
+              />
+              <Field
+                label="Date"
+                value={lastServiceDate}
+                onChange={setLastServiceDate}
+                placeholder="YYYY-MM-DD"
+                error={reminderErrors.date}
+                onBlur={() => setReminderTouched(true)}
+              />
+              <View
+                style={[
+                  styles.quickRow,
+                  { borderTopColor: theme.colors.separator },
+                ]}
+              >
+                <Txt variant="caption" color="textTertiary" style={styles.flex}>
+                  Distance is measured in {distFull}.
+                </Txt>
+                <Touchable
+                  onPress={() => setLastServiceDate(todayIso())}
+                  scaleOnPress={false}
+                  haptic="none"
+                  accessibilityRole="button"
+                  accessibilityLabel="Use today's date"
+                  style={{ minHeight: theme.isAndroid ? 40 : 32 }}
+                >
+                  <Txt variant="caption" color="primary">
+                    TODAY
+                  </Txt>
+                </Touchable>
+              </View>
+            </FormGroup>
+
+            <Button
+              label="Add Reminder"
+              icon="plus"
+              onPress={handleSaveReminder}
+              accessibilityHint="Saves the reminder and returns to the dashboard"
+            />
+          </>
+        ) : (
+          <>
+            <FormGroup
+              title="Satisfies a reminder"
+              footer="Pick the reminder this work resets. The interval restarts from today's odometer and the service is written to the history below."
+            >
+              <ActionRow
+                first
+                title="A one-off job"
+                subtitle="Records the service without touching any reminder"
+                icon={sym("wrench.and.screwdriver", "tool")}
+                selected={targetReminder === null}
+                onPress={() => {
+                  Haptics.selectionAsync();
+                  setTargetId(null);
+                }}
+              />
+              {vehicleReminders.map((reminder) => {
+                const due = dueById.get(reminder.id);
+                return (
+                  <ActionRow
+                    key={reminder.id}
+                    title={reminder.name}
+                    subtitle={
+                      due !== undefined
+                        ? `${due.label} · every ${reminder.intervalDistance.toLocaleString()} ${distanceLabel(reminder.unitSystem)}`
+                        : undefined
+                    }
+                    icon={sym("arrow.triangle.2.circlepath", "refresh-cw")}
+                    selected={targetId === reminder.id}
+                    onPress={() => {
+                      Haptics.selectionAsync();
+                      setTargetId(reminder.id);
+                      setServiceName(reminder.name);
+                    }}
+                  />
+                );
+              })}
+              {vehicleReminders.length === 0 ? (
+                <View style={styles.groupNote}>
+                  <Txt variant="footnote" color="textTertiary">
+                    No reminders yet for {activeVehicle?.name ?? "this vehicle"}.
+                    Anything you log now is still kept as history.
+                  </Txt>
+                </View>
+              ) : null}
+            </FormGroup>
+
+            <FormGroup
+              title="What was done"
+              footer="Anything you leave blank is simply not recorded — nothing is invented."
+            >
+              <Field
+                label="Service"
+                value={serviceName}
+                onChange={setServiceName}
+                placeholder="e.g. Oil Change"
+                error={serviceErrors.name}
+                nextRef={nameRef}
+                onBlur={() => setServiceTouched(true)}
+              />
+              <Field
+                label="Date"
+                value={serviceDate}
+                onChange={setServiceDate}
+                placeholder="YYYY-MM-DD"
+                error={serviceErrors.date}
+                nextRef={odometerRef}
+                onBlur={() => setServiceTouched(true)}
+              />
+              <View
+                style={[
+                  styles.quickRow,
+                  {
+                    borderTopColor: theme.colors.separator,
+                    borderTopWidth: theme.platform.hairlineWidth,
+                    paddingTop: 0,
+                  },
+                ]}
+              >
+                <Txt variant="caption" color="textTertiary" style={styles.flex}>
+                  {serviceErrors.date === null && serviceErrors.date === undefined
+                    ? `Reads as ${formatDate(serviceDate)}`
+                    : "Enter a date as YYYY-MM-DD"}
+                </Txt>
+                <Touchable
+                  onPress={() => setServiceDate(todayIso())}
+                  scaleOnPress={false}
+                  haptic="none"
+                  accessibilityRole="button"
+                  accessibilityLabel="Use today's date"
+                  style={{ minHeight: theme.isAndroid ? 40 : 32 }}
+                >
+                  <Txt variant="caption" color="primary">
+                    TODAY
+                  </Txt>
+                </Touchable>
+              </View>
+              <Field
+                label={`Odometer (${distLbl})`}
+                value={serviceOdometer}
+                onChange={setServiceOdometer}
+                placeholder={
+                  latestOdometer !== null
+                    ? String(Math.round(latestOdometer))
+                    : "0"
+                }
+                keyboardType="numeric"
+                error={serviceErrors.odometer}
+                hint={
+                  reminderUnitDiffers
+                    ? `Entered in ${distFull}, saved as ${distanceLabel(
+                        targetReminder?.unitSystem ?? unitSystem,
+                      )} because the ${targetReminder?.name} reminder is measured that way.`
+                    : undefined
+                }
+                nextRef={costRef}
+                onBlur={() => setServiceTouched(true)}
+              />
+              <Field
+                label="Cost"
+                value={serviceCost}
+                onChange={setServiceCost}
+                placeholder="0.00"
+                keyboardType="decimal-pad"
+                optional
+                error={serviceErrors.cost}
+                nextRef={vendorRef}
+                onBlur={() => setServiceTouched(true)}
+              />
+              <Field
+                label="Vendor"
+                value={serviceVendor}
+                onChange={setServiceVendor}
+                placeholder="Who did the work"
+                optional
+                onBlur={() => setServiceTouched(true)}
+              />
+              <Field
+                label="Notes"
+                value={serviceNotes}
+                onChange={setServiceNotes}
+                placeholder="Parts, warranty, anything worth remembering"
+                optional
+                multiline
+                onBlur={() => setServiceTouched(true)}
+              />
+            </FormGroup>
+
+            <Button
+              label="Log Service"
+              icon="check"
+              onPress={handleSaveService}
+              accessibilityHint={
+                targetReminder
+                  ? `Writes the service to the history and resets the ${targetReminder.name} interval`
+                  : "Writes the service to the history"
+              }
+            />
+          </>
+        )}
+
+        {/* ── UPCOMING ── */}
+        <FormGroup title={`Upcoming for ${activeVehicle?.name ?? "this vehicle"}`}>
+          {vehicleReminders.length === 0 ? (
+            <View style={styles.groupNote}>
+              <Txt variant="footnote" color="textTertiary">
+                Nothing scheduled. Add a reminder above and this fills up.
+              </Txt>
+            </View>
+          ) : (
+            vehicleReminders.map((reminder, index) => {
+              const due = dueById.get(reminder.id);
+              return (
+                <ReminderRow
+                  key={reminder.id}
+                  reminder={reminder}
+                  due={
+                    due ?? {
+                      label: "Not enough data yet",
+                      tone: "neutral",
+                      word: "No data",
+                    }
+                  }
+                  first={index === 0}
+                  onLogService={() => beginServiceFor(reminder)}
+                  onRemove={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                    deleteMaintenanceReminder(reminder.id);
+                  }}
+                />
+              );
+            })
+          )}
+        </FormGroup>
+
+        {/* ── HISTORY ── */}
+        <FormGroup
+          title="Service History"
+          footer={
+            vehicleRecords.length > 0 && swipeEnabled
+              ? "Swipe a record to delete it. Deleting a record does not change any reminder."
+              : "Every service you have logged for this vehicle."
+          }
+        >
+          {vehicleRecords.length === 0 ? (
+            <EmptyState
+              icon="clipboard"
+              title="No services logged yet"
+              message="Log the work as it is done and the cost of running this vehicle builds up here, alongside the fuel."
+            />
+          ) : (
+            vehicleRecords.map((record) => (
+              <HistoryRow
+                key={record.id}
+                record={record}
+                unitSystem={unitSystem}
+                swipeEnabled={swipeEnabled}
+                onDelete={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                  deleteMaintenanceRecord(record.id);
+                }}
+              />
+            ))
+          )}
+        </FormGroup>
+
+        {vehicleRecords.length > 0 ? (
+          <Card>
+            <Txt variant="footnote" color="textSecondary">
+              {vehicleRecords.length}{" "}
+              {vehicleRecords.length === 1 ? "service" : "services"} logged ·
+              {` ${formatMoney(
+                vehicleRecords.reduce(
+                  (sum, r) => sum + (r.cost ?? 0),
+                  0,
+                ),
+              ) ?? "$0"} total`}
+            </Txt>
+          </Card>
+        ) : null}
       </KeyboardAwareScrollViewCompat>
     </View>
   );
 }
 
+function ModeButton({
+  label,
+  icon,
+  selected,
+  onPress,
+}: {
+  label: string;
+  icon: string;
+  selected: boolean;
+  onPress: () => void;
+}) {
+  const theme = useTheme();
+  return (
+    <Touchable
+      onPress={onPress}
+      scaleOnPress={false}
+      haptic="none"
+      accessibilityRole="tab"
+      accessibilityState={{ selected }}
+      accessibilityLabel={label}
+      style={[
+        styles.modeButton,
+        {
+          minHeight: theme.platform.minTouch,
+          backgroundColor: selected
+            ? theme.colors.surface
+            : theme.colors.fill,
+          borderRadius: theme.radius.sm,
+        },
+      ]}
+    >
+      <Glyph
+        name={icon}
+        size={16}
+        color={selected ? theme.colors.primary : theme.colors.textSecondary}
+      />
+      <Txt variant="subhead" color={selected ? "text" : "textSecondary"}>
+        {label}
+      </Txt>
+    </Touchable>
+  );
+}
+
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  scroll: { padding: 24, gap: 16 },
-  iconWrap: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    alignItems: "center",
+  loading: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12 },
+  scroll: { padding: 16, gap: 24 },
+  group: { gap: 8 },
+  groupBody: { padding: 16, gap: 16 },
+  groupNote: { paddingVertical: 8 },
+  footer: { paddingHorizontal: 4 },
+  flex: { flex: 1 },
+  field: { gap: 8 },
+  inlineError: { flexDirection: "row", alignItems: "center", gap: 8 },
+  input: { borderWidth: 1, paddingHorizontal: 12, paddingVertical: 12, fontSize: 16 },
+  inputMultiline: { minHeight: 96, paddingTop: 12 },
+  presetRow: { marginHorizontal: -16 },
+  presetScroll: { flexDirection: "row", gap: 8, paddingHorizontal: 16 },
+  preset: {
     justifyContent: "center",
-    alignSelf: "center",
-    marginBottom: 8,
-  },
-  section: { gap: 8 },
-  sectionLabel: {
-    fontSize: 14,
-    fontFamily: "Inter_600SemiBold",
-  },
-  chips: {
-    flexDirection: "row",
-    gap: 8,
-    paddingVertical: 2,
-  },
-  chip: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 20,
+    paddingHorizontal: 16,
     borderWidth: 1,
   },
-  chipText: {
-    fontSize: 13,
-    fontFamily: "Inter_500Medium",
+  quickRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    borderTopWidth: 1,
+    paddingTop: 12,
   },
-  field: { gap: 6 },
-  label: {
-    fontSize: 14,
-    fontFamily: "Inter_600SemiBold",
+  actionRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
   },
-  fieldHint: {
-    fontSize: 12,
-    fontFamily: "Inter_400Regular",
-    lineHeight: 16,
-    marginTop: -2,
+  actionText: { flex: 1, gap: 4 },
+  statusPip: { width: 10, height: 10, borderRadius: 5 },
+  removeBar: { paddingHorizontal: 16, paddingVertical: 4, alignItems: "flex-end" },
+  historyRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
   },
-  input: {
-    borderWidth: 1,
-    borderRadius: 12,
-    padding: 14,
-    fontSize: 16,
-    fontFamily: "Inter_400Regular",
+  swipeAction: {
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 4,
+    paddingHorizontal: 12,
   },
-  saveBtn: {
+  modeSwitch: {
+    flexDirection: "row",
+    gap: 4,
+    padding: 4,
+  },
+  modeButton: {
+    flex: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
-    padding: 16,
-    borderRadius: 14,
-    marginTop: 8,
-  },
-  saveBtnText: {
-    fontSize: 16,
-    fontFamily: "Inter_600SemiBold",
+    paddingHorizontal: 12,
   },
 });

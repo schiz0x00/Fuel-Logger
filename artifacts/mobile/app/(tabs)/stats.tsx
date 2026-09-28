@@ -1,8 +1,7 @@
-import { Feather } from "@expo/vector-icons";
-import React, { useMemo, useState } from "react";
+import { useRouter } from "expo-router";
+import React, { useCallback, useMemo, useState } from "react";
 import {
-  Platform,
-  Pressable,
+  ActivityIndicator,
   ScrollView,
   StyleSheet,
   Text,
@@ -10,554 +9,710 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { useSettings } from "@/context/SettingsContext";
-import { useFuel } from "@/context/FuelContext";
-import { useColors } from "@/hooks/useColors";
+import { Anomalies } from "@/components/stats-Anomalies";
+import { Card, EmptyState, Stat, Touchable } from "@/components/ui";
+import ForecastCard from "@/components/ForecastCard";
+import { CostBars } from "@/components/stats-CostBars";
+import { Ownership } from "@/components/stats-Ownership";
+import { RangeControl } from "@/components/stats-RangeControl";
+import { SeriesChart } from "@/components/stats-SeriesChart";
+import { Stations } from "@/components/stats-Stations";
 import {
-  convertDistance,
-  convertVolume,
+  type RangeKey,
+  type SeriesPoint,
+  bucketByYear,
+  describeTrend,
+  money,
+  monthsSpanned,
+  number,
+  rangeOption,
+  selectIndices,
+  shortDate,
+  sliceRange,
+} from "@/components/stats-utils";
+import { useFuel } from "@/context/FuelContext";
+import { type BarDatum } from "@/components/charts";
+import {
+  bucketByMonth,
+  computeStats,
+  computeOwnership,
+  type DerivedFillUp,
+  summariseStations,
+} from "@/utils/analytics";
+import { computeForecast } from "@/utils/forecast";
+import { useSettings } from "@/context/SettingsContext";
+import { totalCo2Kg } from "@/utils/co2";
+import {
   distanceLabel,
   efficiencyLabel,
-  fromMpg,
   isHigherBetter,
-  toMpg,
   volumeLabel,
 } from "@/utils/units";
-import Co2Chart from "@/components/Co2Chart";
-import EfficiencyChart from "@/components/EfficiencyChart";
-import MonthlyCostChart from "@/components/MonthlyCostChart";
-import PriceChart from "@/components/PriceChart";
-import {
-  totalCo2Kg,
-  formatCo2,
-  co2ToTrees,
-  co2ToEquivKm,
-  getEmissionFactor,
-} from "@/utils/co2";
+import { useTheme } from "@/theme";
 
-type Period = "10" | "30d" | "90d" | "all";
+const MS_PER_DAY = 86_400_000;
 
-const PERIODS: { key: Period; label: string }[] = [
-  { key: "10", label: "Last 10" },
-  { key: "30d", label: "30 days" },
-  { key: "90d", label: "90 days" },
-  { key: "all", label: "All time" },
-];
+/** Stable identity, so passing "nothing" does not defeat the chart's memo. */
+const NO_ANOMALIES = new Set<number>();
 
-function StatItem({
-  label,
-  value,
-  icon,
-  colors,
-}: {
-  label: string;
-  value: string;
-  icon: React.ComponentProps<typeof Feather>["name"];
-  colors: ReturnType<typeof useColors>;
-}) {
-  return (
-    <View
-      style={[
-        styles.statItem,
-        { backgroundColor: colors.card, borderColor: colors.border },
-      ]}
-    >
-      <Feather name={icon} size={16} color={colors.primary} />
-      <Text style={[styles.statValue, { color: colors.foreground }]}>
-        {value}
-      </Text>
-      <Text style={[styles.statLabel, { color: colors.mutedForeground }]}>
-        {label}
-      </Text>
-    </View>
-  );
+/**
+ * Points drawn per series. Above this the line is denser than the phone is
+ * wide, and every point is a native view.
+ */
+const MAX_SERIES_POINTS = 60;
+
+/** Monthly buckets stop being legible well before this. */
+const YEARS_BEFORE_BUCKETS_BY_YEAR = 18;
+
+/**
+ * Height of the navigator's own header, which on iOS is transparent and so
+ * does not inset the scene for us. Matches what `settings.tsx` clears.
+ */
+const HEADER_CLEARANCE = 52;
+
+function StatCell({ children }: { children: React.ReactNode }) {
+  return <View style={styles.cell}>{children}</View>;
+}
+
+/**
+ * Where the anomalies fall in a *plotted* series, not in the chain.
+ *
+ * The chart marks points by their index in the array it was handed, and the
+ * arrays handed over are strided subsets of the chain — so a chain index would
+ * mark whichever unrelated point happens to sit at that position, or, once the
+ * thinning kicks in, nothing at all. The real anomaly, 700 records in, is
+ * plotted as point 34.
+ */
+function anomalyPointsIn(
+  indices: readonly number[],
+  chain: DerivedFillUp[],
+): Set<number> {
+  const set = new Set<number>();
+  indices.forEach((chainIndex, plottedIndex) => {
+    if (chain[chainIndex]?.isAnomaly) set.add(plottedIndex);
+  });
+  return set;
+}
+
+/** "18 readings", or an honest note when some of them could not be measured. */
+function describeSeries(points: SeriesPoint[], unit: string): string {
+  const measured = points.filter((p) => p.value !== null).length;
+  if (points.length === 0) return "Nothing in this range";
+  if (measured === 0) return `No ${unit} readings in this range`;
+  if (measured < points.length) {
+    return `${measured} of ${points.length} shown have a reading`;
+  }
+  return `${measured} reading${measured === 1 ? "" : "s"}`;
 }
 
 export default function StatsScreen() {
-  const colors = useColors();
+  const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const { vehicleFillUps, stats } = useFuel();
-  const { unitSystem, activeVehicle } = useSettings();
-  const [period, setPeriod] = useState<Period>("all");
+  const router = useRouter();
 
-  const topPad = Platform.OS === "web" ? 67 : insets.top;
-  const effLabel = efficiencyLabel(unitSystem);
-  const distLabel = distanceLabel(unitSystem);
-  const volLabel = volumeLabel(unitSystem);
-  const higher = isHigherBetter(unitSystem);
-  const emFactor = getEmissionFactor(activeVehicle?.fuelType);
+  const { chain, stats, loading } = useFuel();
+  const {
+    unitSystem,
+    kgPerLitre,
+    activeVehicle,
+    activeVehicleId,
+    maintenanceRecords,
+  } = useSettings();
 
-  // Filter fill-ups based on selected period
-  const filteredFillUps = useMemo(() => {
-    if (period === "all") return vehicleFillUps;
-    if (period === "10") {
-      return [...vehicleFillUps]
-        .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
-        .slice(0, 10);
+  const [range, setRange] = useState<RangeKey>("1y");
+  // Read once. A range boundary that moved between two renders of the same
+  // screen would put a fill-up in one chart and out of the next.
+  const [now] = useState(() => Date.now());
+
+  const eff = efficiencyLabel(unitSystem);
+  const dist = distanceLabel(unitSystem);
+  const vol = volumeLabel(unitSystem);
+  const higherIsBetter = isHigherBetter(unitSystem);
+  const rangeTitle = rangeOption(range).title;
+  const rangePhrase = rangeOption(range).full.toLowerCase();
+
+  // ── The one derivation everything else reads from ────────────────────────
+  const rangeChain = useMemo(
+    () => sliceRange(chain, range, now),
+    [chain, range, now],
+  );
+
+  const rangeStats = useMemo(
+    () => computeStats(rangeChain, unitSystem, kgPerLitre, now),
+    [rangeChain, unitSystem, kgPerLitre, now],
+  );
+
+  const co2Kg = useMemo(
+    () => totalCo2Kg(rangeChain, kgPerLitre),
+    [rangeChain, kgPerLitre],
+  );
+
+  const stations = useMemo(
+    // A generous limit, because the ranking that matters is by unit price and
+    // the library's default cut is by volume: truncating to the eight biggest
+    // would quietly drop the cheap station the user is being told to find.
+    () => summariseStations(rangeChain, 50),
+    [rangeChain],
+  );
+
+  const rangeRecords = useMemo(() => {
+    const days = rangeOption(range).days;
+    const owned = maintenanceRecords.filter(
+      (r) => r.vehicleId === activeVehicleId,
+    );
+    if (days === null) return owned;
+    const cutoff = new Date(now - days * MS_PER_DAY).toISOString().slice(0, 10);
+    return owned.filter((r) => r.date >= cutoff);
+  }, [maintenanceRecords, activeVehicleId, range, now]);
+
+  const ownership = useMemo(
+    () => computeOwnership(rangeChain, rangeRecords),
+    [rangeChain, rangeRecords],
+  );
+
+  const forecast = useMemo(
+    () => computeForecast(rangeChain, now),
+    [rangeChain, now],
+  );
+
+  const anomalies = useMemo(
+    () => rangeChain.filter((d) => d.isAnomaly),
+    [rangeChain],
+  );
+
+  const anomalyIndices = useMemo(() => {
+    const set = new Set<number>();
+    rangeChain.forEach((d, i) => {
+      if (d.isAnomaly) set.add(i);
+    });
+    return set;
+  }, [rangeChain]);
+
+  // ── Series ───────────────────────────────────────────────────────────────
+
+  const economyIndices = useMemo(
+    () => selectIndices(rangeChain.length, MAX_SERIES_POINTS, anomalyIndices),
+    [rangeChain, anomalyIndices],
+  );
+
+  const economyAnomalies = useMemo(
+    () => anomalyPointsIn(economyIndices, rangeChain),
+    [economyIndices, rangeChain],
+  );
+
+  const economyPoints = useMemo<SeriesPoint[]>(
+    () =>
+      economyIndices.map((i) => {
+        const d = rangeChain[i];
+        return {
+          label: shortDate(d.fillUp.date),
+          value: d.efficiency,
+          valueText:
+            d.efficiency === null
+              ? "No reading for this tank"
+              : `${d.efficiency.toFixed(1)} ${eff}`,
+          detail:
+            d.distance === null
+              ? "Nothing to measure against yet"
+              : `${number(d.distance)} ${dist} on ${number(d.consumed, 1)} ${vol}`,
+          date: d.fillUp.date,
+        };
+      }),
+    [economyIndices, rangeChain, eff, dist, vol],
+  );
+
+  // The anomalies are the priority set here too, because the cost chart below
+  // plots this same thinning and has to be able to mark them: an anomaly that
+  // the stride skipped is an anomaly the user cannot see was ever flagged.
+  const priceIndices = useMemo(
+    () => selectIndices(rangeChain.length, MAX_SERIES_POINTS, anomalyIndices),
+    [rangeChain, anomalyIndices],
+  );
+
+  const costAnomalies = useMemo(
+    () => anomalyPointsIn(priceIndices, rangeChain),
+    [priceIndices, rangeChain],
+  );
+
+  const pricePoints = useMemo<SeriesPoint[]>(
+    () =>
+      priceIndices.map((i) => {
+        const d = rangeChain[i];
+        const cost = Number.isFinite(d.fillUp.totalCost) ? d.fillUp.totalCost : 0;
+        // A price that is not a number would poison the chart's min and max.
+        const price = Number.isFinite(d.pricePerUnit) ? d.pricePerUnit : null;
+        return {
+          label: shortDate(d.fillUp.date),
+          value: price,
+          valueText: price === null ? "No price recorded" : `${money(price, 3)} per ${vol}`,
+          detail: `${number(d.volume, 1)} ${vol} · ${money(cost, 2)} paid`,
+          date: d.fillUp.date,
+        };
+      }),
+    [priceIndices, rangeChain, vol],
+  );
+
+  /**
+   * The money charged to each tank-to-tank interval.
+   *
+   * `distance` on a full tank is the odometer span since the previous full
+   * tank, so it covers the fuel bought by that tank *and* by every partial in
+   * between — which is exactly the set `consumed` sums. Charging only the full
+   * tank's own cost against that distance understates every tank the user
+   * topped up before, so the numerator walks the same records the denominator
+   * does. Partials carry no distance, so they get no interval and the series
+   * shows a gap there, as it already did.
+   */
+  const intervalCost = useMemo(() => {
+    const costs: (number | null)[] = [];
+    let pending = 0;
+    for (const d of rangeChain) {
+      pending += Number.isFinite(d.fillUp.totalCost) ? d.fillUp.totalCost : 0;
+      if (d.isFullTank) {
+        costs.push(pending);
+        pending = 0;
+      } else {
+        costs.push(null);
+      }
     }
-    const days = period === "30d" ? 30 : 90;
-    const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
-    return vehicleFillUps.filter((f) => new Date(f.date).getTime() >= cutoff);
-  }, [vehicleFillUps, period]);
+    return costs;
+  }, [rangeChain]);
 
-  // Compute stats for filtered set
-  const fStats = useMemo(() => {
-    const effs = filteredFillUps
-      .filter((f) => f.efficiency !== null)
-      .map((f) => fromMpg(toMpg(f.efficiency!, f.unitSystem), unitSystem));
+  const distanceCostPoints = useMemo<SeriesPoint[]>(
+    () =>
+      priceIndices.map((i) => {
+        const d = rangeChain[i];
+        const interval = intervalCost[i];
+        const cost = interval === null || interval === undefined ? 0 : interval;
+        const perDistance =
+          d.distance !== null && d.distance > 0 ? cost / d.distance : null;
+        return {
+          label: shortDate(d.fillUp.date),
+          value: perDistance,
+          valueText:
+            perDistance === null
+              ? "No distance for this tank"
+              : `${money(perDistance, 3)} per ${dist}`,
+          detail:
+            d.distance === null
+              ? d.isFullTank
+                ? "The first full tank has no distance behind it"
+                : "A partial fill does not end an interval"
+              : `${money(cost, 2)} of fuel over ${number(d.distance)} ${dist}`,
+          date: d.fillUp.date,
+        };
+      }),
+    [priceIndices, rangeChain, intervalCost, dist],
+  );
 
-    const avgEff =
-      effs.length > 0 ? effs.reduce((a, b) => a + b, 0) / effs.length : null;
-    const bestEff =
-      effs.length > 0 ? (higher ? Math.max(...effs) : Math.min(...effs)) : null;
-    const worstEff =
-      effs.length > 0 ? (higher ? Math.min(...effs) : Math.max(...effs)) : null;
+  // ── Cost buckets ─────────────────────────────────────────────────────────
 
-    const totalSpent = filteredFillUps.reduce((s, f) => s + f.totalCost, 0);
-    const totalVol = filteredFillUps.reduce(
-      (s, f) => s + convertVolume(f.volume, f.unitSystem, unitSystem),
-      0,
-    );
-    const odos = filteredFillUps.map((f) =>
-      convertDistance(f.odometer, f.unitSystem, unitSystem),
-    );
-    const totalDist =
-      odos.length >= 2 ? Math.max(...odos) - Math.min(...odos) : 0;
-    const costPerDist = totalDist > 0 ? totalSpent / totalDist : null;
+  const costBars = useMemo(() => {
+    let data: BarDatum[];
+    let unitWord: string;
+
+    if (range === "all") {
+      const months = monthsSpanned(rangeChain);
+      if (months > YEARS_BEFORE_BUCKETS_BY_YEAR) {
+        const years = bucketByYear(rangeChain);
+        data = years.map((y) => ({ label: y.label, value: y.cost }));
+        unitWord = "year";
+      } else {
+        const count = Math.min(12, Math.max(1, months));
+        data = bucketByMonth(rangeChain, count, now)
+          .filter((b) => b.count > 0)
+          .map((b) => ({ label: b.label, value: b.cost }));
+        unitWord = "month";
+      }
+    } else {
+      const days = rangeOption(range).days ?? 365;
+      // A 30-day window touches two calendar months; a 365-day one touches
+      // thirteen. Rounding down would hide in-range spend, which is the one
+      // thing a cost chart must never do.
+      const count = Math.ceil(days / 30.44) + 1;
+      data = bucketByMonth(rangeChain, count, now)
+        .filter((b) => b.count > 0)
+        .map((b) => ({ label: b.label, value: b.cost }));
+      unitWord = "month";
+    }
 
     return {
-      avgEff,
-      bestEff,
-      worstEff,
-      totalSpent,
-      totalVol,
-      totalDist,
-      costPerDist,
+      data,
+      unitWord,
+      captionValue: `${data.length} ${unitWord}${data.length === 1 ? "" : "s"} shown`,
     };
-  }, [filteredFillUps, unitSystem, higher]);
+  }, [range, rangeChain, now]);
 
-  // Use filtered or all-time depending on period
-  const displayStats =
-    period === "all"
-      ? {
-          avgEff: stats.averageEfficiency,
-          bestEff: stats.bestEfficiency,
-          worstEff: stats.worstEfficiency,
-          totalSpent: stats.totalSpent,
-          totalVol: stats.totalVolume,
-          totalDist: stats.totalDistance,
-          costPerDist: stats.costPerDistance,
-          fillUpCount: stats.fillUpCount,
-        }
-      : {
-          ...fStats,
-          fillUpCount: filteredFillUps.length,
-        };
+  // ── Copy ─────────────────────────────────────────────────────────────────
+
+  const trend = useMemo(
+    () =>
+      describeTrend(
+        rangeStats.lastEfficiency,
+        stats.averageEfficiency,
+        eff,
+        higherIsBetter,
+      ),
+    [rangeStats.lastEfficiency, stats.averageEfficiency, eff, higherIsBetter],
+  );
+
+  const thinned = economyIndices.length < rangeChain.length;
+  const economyCaption =
+    trend === null
+      ? `${rangePhrase} · ${describeSeries(economyPoints, eff)}`
+      : `${rangePhrase} · ${trend.glyph} ${trend.text}`;
+
+  // The two charts that plot priceIndices are thinned on the same terms, so
+  // they say so on the same terms.
+  const priceThinned = priceIndices.length < rangeChain.length;
+  const shownNote = ` · showing ${priceIndices.length} of ${rangeChain.length}`;
+
+  // Every average on this screen comes out of the one computeStats call above.
+  // None of them is recomputed from the plotted points: an arithmetic mean of
+  // per-tank ratios is a different number, and showing both would be drift.
+  const economyAverage =
+    rangeStats.averageEfficiency === null
+      ? null
+      : `${rangeStats.averageEfficiency.toFixed(1)} ${eff} average`;
+
+  const priceAverage =
+    rangeStats.avgPricePerUnit === null
+      ? null
+      : `${money(rangeStats.avgPricePerUnit, 3)} average per ${vol}`;
+
+  const distanceCostAverage =
+    rangeStats.costPerDistance === null
+      ? null
+      : `${money(rangeStats.costPerDistance, 3)} average per ${dist}`;
+
+  const openHistory = useCallback(() => {
+    router.push("/(tabs)/history");
+  }, [router]);
+
+  const showAllTime = useCallback(() => {
+    setRange("all");
+  }, []);
+
+  // ── Render ───────────────────────────────────────────────────────────────
+
+  // The tab navigator owns the header — a compact Material top app bar on
+  // Android, a transparent large title on iOS. The Android bar insets the scene
+  // for us; the iOS one does not, so the scroll view clears the safe area and
+  // the bar itself. Without this the range control renders underneath the
+  // large title and cannot be reached.
+  const topPad = theme.isIOS ? insets.top + HEADER_CLEARANCE : 0;
+
+  if (loading && chain.length === 0) {
+    return (
+      <View
+        style={[
+          styles.container,
+          styles.center,
+          { backgroundColor: theme.colors.background },
+        ]}
+      >
+        <ActivityIndicator color={theme.colors.textTertiary} />
+      </View>
+    );
+  }
+
+  if (chain.length === 0) {
+    return (
+      <View
+        style={[styles.container, { backgroundColor: theme.colors.background }]}
+      >
+        <View style={[styles.fullBleed, { paddingTop: topPad }]}>
+          <EmptyState
+            icon="bar-chart-2"
+            title={activeVehicle ? "Nothing to chart yet" : "No vehicle selected"}
+            message={
+              activeVehicle
+                ? "Log your first fill-up with an odometer reading. Two full tanks is the point at which fuel economy becomes a real number rather than a guess."
+                : "Add a vehicle and log a fill-up or two, and this screen will answer what your car really costs you to run."
+            }
+          />
+          <View style={styles.emptyActions}>
+            <Touchable
+              onPress={() => router.push(activeVehicle ? "/log" : "/(tabs)/settings")}
+              scaleOnPress={false}
+              accessibilityRole="button"
+              accessibilityLabel={activeVehicle ? "Log your first fill-up" : "Add a vehicle"}
+              style={{
+                borderRadius: theme.platform.controlRadius,
+                minHeight: theme.platform.minTouch,
+                paddingHorizontal: theme.space.xl,
+                justifyContent: "center",
+              }}
+            >
+              <Text style={[theme.type.callout, { color: theme.colors.primary }]}>
+                {activeVehicle ? "Log your first fill-up" : "Add a vehicle"}
+              </Text>
+            </Touchable>
+          </View>
+        </View>
+      </View>
+    );
+  }
+
+  if (rangeChain.length === 0) {
+    return (
+      <View
+        style={[styles.container, { backgroundColor: theme.colors.background }]}
+      >
+        <ScrollView
+          contentContainerStyle={[
+            styles.scroll,
+            {
+              paddingTop: topPad + theme.space.md,
+              paddingBottom: insets.bottom + theme.space.xxxl,
+            },
+          ]}
+        >
+          <RangeControl
+            value={range}
+            onChange={setRange}
+            summary="No fill-ups in this range"
+          />
+          <Card style={styles.fullBleedCard}>
+            <EmptyState
+              icon="calendar"
+              title={`Nothing in the ${rangePhrase}`}
+              message={`You have ${number(chain.length)} fill-up${
+                chain.length === 1 ? "" : "s"
+              } on record, but none of them fall inside this range. Widen it, or log the fill-ups you are missing.`}
+              action={
+                <Touchable
+                  onPress={showAllTime}
+                  scaleOnPress={false}
+                  accessibilityRole="button"
+                  accessibilityLabel="Show all time"
+                  style={{
+                    borderRadius: theme.platform.controlRadius,
+                    minHeight: theme.platform.minTouch,
+                    paddingHorizontal: theme.space.xl,
+                    justifyContent: "center",
+                  }}
+                >
+                  <Text
+                    style={[theme.type.callout, { color: theme.colors.primary }]}
+                  >
+                    Show all time
+                  </Text>
+                </Touchable>
+              }
+            />
+          </Card>
+        </ScrollView>
+      </View>
+    );
+  }
+
+  const rangeSummary = `${number(rangeChain.length)} fill-up${
+    rangeChain.length === 1 ? "" : "s"
+  } · ${rangeTitle}`;
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.background }]}>
+    <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
       <ScrollView
         contentContainerStyle={[
           styles.scroll,
           {
-            paddingTop: topPad + 16,
-            paddingBottom: Platform.OS === "web" ? 34 + 84 : insets.bottom + 84,
+            paddingTop: topPad + theme.space.md,
+            paddingBottom: insets.bottom + theme.space.xxxl,
           },
         ]}
         showsVerticalScrollIndicator={false}
       >
-        {/* Period filter chips */}
-        <View style={styles.periodRow}>
-          {PERIODS.map((p) => {
-            const active = period === p.key;
-            return (
-              <Pressable
-                key={p.key}
-                onPress={() => setPeriod(p.key)}
-                style={({ pressed }) => [
-                  styles.periodChip,
-                  {
-                    backgroundColor: active ? colors.primary : colors.card,
-                    borderColor: active ? colors.primary : colors.border,
-                    opacity: pressed ? 0.75 : 1,
-                  },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.periodChipText,
-                    {
-                      color: active
-                        ? colors.primaryForeground
-                        : colors.foreground,
-                    },
-                  ]}
-                >
-                  {p.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-          {period !== "all" && (
-            <Text
-              style={[styles.periodCount, { color: colors.mutedForeground }]}
-            >
-              {filteredFillUps.length} fill-up
-              {filteredFillUps.length !== 1 ? "s" : ""}
-            </Text>
-          )}
-        </View>
+        <RangeControl value={range} onChange={setRange} summary={rangeSummary} />
 
-        {/* Average efficiency hero */}
-        <View
-          style={[
-            styles.heroCard,
-            { backgroundColor: colors.card, borderColor: colors.border },
-          ]}
-        >
-          <Text style={[styles.heroLabel, { color: colors.mutedForeground }]}>
-            {higher ? "Average MPG" : "Avg Consumption"}
+        <Card>
+          <Text style={[theme.type.headline, { color: theme.colors.text }]}>
+            {rangeTitle}
           </Text>
-          <Text style={[styles.heroValue, { color: colors.primary }]}>
-            {displayStats.avgEff !== null
-              ? displayStats.avgEff.toFixed(1)
-              : "—"}
-          </Text>
-          <Text style={[styles.heroUnit, { color: colors.mutedForeground }]}>
-            {effLabel}
-          </Text>
-          {displayStats.fillUpCount < 2 && (
-            <Text style={[styles.heroHint, { color: colors.mutedForeground }]}>
-              Need 2+ fill-ups to calculate
-            </Text>
-          )}
-        </View>
-
-        {/* 2-col grid */}
-        <View style={styles.grid}>
-          <View style={styles.gridRow}>
-            <StatItem
-              label={higher ? "Best MPG" : "Best efficiency"}
-              value={
-                displayStats.bestEff !== null
-                  ? `${displayStats.bestEff.toFixed(1)}`
-                  : "—"
-              }
-              icon="trending-up"
-              colors={colors}
-            />
-            <StatItem
-              label={higher ? "Worst MPG" : "Worst efficiency"}
-              value={
-                displayStats.worstEff !== null
-                  ? `${displayStats.worstEff.toFixed(1)}`
-                  : "—"
-              }
-              icon="trending-down"
-              colors={colors}
-            />
-          </View>
-          <View style={styles.gridRow}>
-            <StatItem
-              label="Total Spent"
-              value={`$${displayStats.totalSpent.toFixed(2)}`}
-              icon="dollar-sign"
-              colors={colors}
-            />
-            <StatItem
-              label={`Total ${distLabel}`}
-              value={displayStats.totalDist.toLocaleString(undefined, {
-                maximumFractionDigits: 0,
-              })}
-              icon="map"
-              colors={colors}
-            />
-          </View>
-          <View style={styles.gridRow}>
-            <StatItem
-              label={`Total ${volLabel}`}
-              value={displayStats.totalVol.toFixed(1)}
-              icon="droplet"
-              colors={colors}
-            />
-            <StatItem
-              label={`Cost / ${distLabel}`}
-              value={
-                displayStats.costPerDist !== null
-                  ? `$${displayStats.costPerDist.toFixed(3)}`
-                  : "—"
-              }
-              icon="navigation"
-              colors={colors}
-            />
-          </View>
-        </View>
-
-        {/* CO₂ emissions summary */}
-        {filteredFillUps.length > 0 &&
-          (() => {
-            const totalKg = totalCo2Kg(filteredFillUps, emFactor);
-            const avgKg = totalKg / filteredFillUps.length;
-            const trees = co2ToTrees(totalKg);
-            const equivKm = co2ToEquivKm(totalKg);
-            return (
-              <View
-                style={[
-                  styles.co2Card,
-                  { backgroundColor: colors.card, borderColor: colors.border },
-                ]}
-              >
-                <View style={styles.co2Header}>
-                  <View style={styles.co2TitleRow}>
-                    <View
-                      style={[styles.co2Icon, { backgroundColor: "#16A34A22" }]}
-                    >
-                      <Text style={styles.co2Leaf}>🌿</Text>
-                    </View>
-                    <Text
-                      style={[styles.co2Title, { color: colors.foreground }]}
-                    >
-                      CO₂ Emissions
-                    </Text>
-                  </View>
-                  <Text
-                    style={[styles.co2Hint, { color: colors.mutedForeground }]}
-                  >
-                    {activeVehicle
-                      ? ((
-                          {
-                            gasoline: "gasoline",
-                            diesel: "diesel",
-                            e85: "E85",
-                            hybrid: "hybrid",
-                          } as Record<string, string>
-                        )[activeVehicle.fuelType] ?? "gasoline")
-                      : "gasoline"}{" "}
-                    estimate
-                  </Text>
-                </View>
-
-                <View style={styles.co2Row}>
-                  <View style={styles.co2Stat}>
-                    <Text style={[styles.co2BigVal, { color: "#16A34A" }]}>
-                      {formatCo2(totalKg)}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.co2StatLbl,
-                        { color: colors.mutedForeground },
-                      ]}
-                    >
-                      total emitted
-                    </Text>
-                  </View>
-                  <View
-                    style={[
-                      styles.co2Divider,
-                      { backgroundColor: colors.border },
-                    ]}
-                  />
-                  <View style={styles.co2Stat}>
-                    <Text
-                      style={[styles.co2BigVal, { color: colors.foreground }]}
-                    >
-                      {formatCo2(avgKg)}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.co2StatLbl,
-                        { color: colors.mutedForeground },
-                      ]}
-                    >
-                      per fill-up
-                    </Text>
-                  </View>
-                </View>
-
-                <View
-                  style={[styles.co2Footer, { borderTopColor: colors.border }]}
-                >
-                  <Text
-                    style={[
-                      styles.co2FooterText,
-                      { color: colors.mutedForeground },
-                    ]}
-                  >
-                    ≈ {trees.toLocaleString()} trees/yr to offset ·{" "}
-                    {equivKm.toLocaleString()} km in avg car
-                  </Text>
-                </View>
-              </View>
-            );
-          })()}
-
-        {/* Efficiency trend chart */}
-        <EfficiencyChart fillUps={filteredFillUps} unitSystem={unitSystem} />
-
-        {/* CO₂ per fill-up chart */}
-        <Co2Chart fillUps={filteredFillUps} emissionFactor={emFactor} />
-
-        {/* Price chart */}
-        {filteredFillUps.length >= 2 && (
-          <PriceChart fillUps={filteredFillUps} unitSystem={unitSystem} />
-        )}
-
-        {/* Monthly cost chart — always uses all fill-ups (not filtered) for context */}
-        <MonthlyCostChart fillUps={vehicleFillUps} />
-
-        {/* Fill-up frequency patterns */}
-        {vehicleFillUps.length >= 2 &&
-          (() => {
-            const sorted = [...vehicleFillUps].sort(
-              (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
-            );
-            // Avg days between fill-ups
-            let totalGap = 0;
-            for (let i = 1; i < sorted.length; i++) {
-              totalGap +=
-                (new Date(sorted[i].date).getTime() -
-                  new Date(sorted[i - 1].date).getTime()) /
-                (1000 * 60 * 60 * 24);
-            }
-            const avgDays = totalGap / (sorted.length - 1);
-
-            // Most active day of week
-            const dayCounts: Record<number, number> = {};
-            for (const f of vehicleFillUps) {
-              const d = new Date(f.date).getDay();
-              dayCounts[d] = (dayCounts[d] ?? 0) + 1;
-            }
-            const peakDay = Object.entries(dayCounts).sort(
-              ([, a], [, b]) => b - a,
-            )[0];
-            const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-            const peakDayName = peakDay ? dayNames[Number(peakDay[0])] : "—";
-
-            // Fill-ups per month average
-            const firstDate = new Date(sorted[0].date);
-            const lastDate = new Date(sorted[sorted.length - 1].date);
-            const monthsSpanned =
-              (lastDate.getFullYear() - firstDate.getFullYear()) * 12 +
-              (lastDate.getMonth() - firstDate.getMonth()) +
-              1;
-            const fillUpsPerMonth =
-              monthsSpanned > 0
-                ? vehicleFillUps.length / monthsSpanned
-                : vehicleFillUps.length;
-
-            return (
-              <View
-                style={[
-                  styles.patternCard,
-                  { backgroundColor: colors.card, borderColor: colors.border },
-                ]}
-              >
-                <Text
-                  style={[styles.patternTitle, { color: colors.foreground }]}
-                >
-                  Fill-up Patterns
-                </Text>
-                <View style={styles.patternGrid}>
-                  <View style={styles.patternItem}>
-                    <Feather name="clock" size={16} color={colors.primary} />
-                    <Text
-                      style={[styles.patternVal, { color: colors.foreground }]}
-                    >
-                      {avgDays.toFixed(1)}d
-                    </Text>
-                    <Text
-                      style={[
-                        styles.patternLbl,
-                        { color: colors.mutedForeground },
-                      ]}
-                    >
-                      avg gap
-                    </Text>
-                  </View>
-                  <View
-                    style={[
-                      styles.patternDivider,
-                      { backgroundColor: colors.border },
-                    ]}
-                  />
-                  <View style={styles.patternItem}>
-                    <Feather name="calendar" size={16} color={colors.primary} />
-                    <Text
-                      style={[styles.patternVal, { color: colors.foreground }]}
-                    >
-                      {peakDayName}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.patternLbl,
-                        { color: colors.mutedForeground },
-                      ]}
-                    >
-                      busiest day
-                    </Text>
-                  </View>
-                  <View
-                    style={[
-                      styles.patternDivider,
-                      { backgroundColor: colors.border },
-                    ]}
-                  />
-                  <View style={styles.patternItem}>
-                    <Feather name="repeat" size={16} color={colors.primary} />
-                    <Text
-                      style={[styles.patternVal, { color: colors.foreground }]}
-                    >
-                      {fillUpsPerMonth.toFixed(1)}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.patternLbl,
-                        { color: colors.mutedForeground },
-                      ]}
-                    >
-                      /month
-                    </Text>
-                  </View>
-                </View>
-              </View>
-            );
-          })()}
-
-        {vehicleFillUps.length === 0 && (
-          <View style={styles.empty}>
-            <Feather
-              name="bar-chart-2"
-              size={40}
-              color={colors.mutedForeground}
-            />
-            <Text style={[styles.emptyTitle, { color: colors.foreground }]}>
-              No data yet
-            </Text>
-            <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>
-              Log fill-ups to see your fuel statistics
-            </Text>
-          </View>
-        )}
-
-        {period !== "all" &&
-          filteredFillUps.length === 0 &&
-          vehicleFillUps.length > 0 && (
-            <View style={styles.empty}>
-              <Feather
-                name="calendar"
-                size={40}
-                color={colors.mutedForeground}
+          <View style={styles.grid}>
+            <StatCell>
+              <Stat
+                value={
+                  rangeStats.averageEfficiency === null
+                    ? "—"
+                    : rangeStats.averageEfficiency.toFixed(1)
+                }
+                unit={eff}
+                label="Average economy"
+                size="title3"
+                caption={
+                  rangeStats.fillUpCount < 2
+                    ? "Needs two full tanks"
+                    : trend === null
+                      ? undefined
+                      : trend.direction === "flat"
+                        ? "Holding steady"
+                        : `${trend.glyph} ${trend.improving ? "Improving" : "Worsening"}`
+                }
+                tone={trend === null ? "neutral" : trend.improving ? "good" : "bad"}
               />
-              <Text style={[styles.emptyTitle, { color: colors.foreground }]}>
-                No fill-ups in this period
-              </Text>
-              <Text
-                style={[styles.emptyText, { color: colors.mutedForeground }]}
-              >
-                Try a wider time range
-              </Text>
-            </View>
-          )}
+            </StatCell>
+            <StatCell>
+              <Stat
+                value={money(rangeStats.totalSpent, 0)}
+                label="Fuel spend"
+                size="title3"
+                caption={`${number(rangeStats.totalVolume, 1)} ${vol}`}
+              />
+            </StatCell>
+            <StatCell>
+              <Stat
+                value={number(rangeStats.totalDistance)}
+                unit={dist}
+                label="Distance"
+                size="title3"
+                caption={`${number(rangeChain.length)} fill-ups`}
+              />
+            </StatCell>
+            <StatCell>
+              <Stat
+                value={
+                  rangeStats.costPerDistance === null
+                    ? "—"
+                    : money(rangeStats.costPerDistance, 3)
+                }
+                unit={`per ${dist}`}
+                label="Cost to run"
+                size="title3"
+                caption="Fuel only"
+              />
+            </StatCell>
+            <StatCell>
+              <Stat
+                value={
+                  rangeStats.avgPricePerUnit === null
+                    ? "—"
+                    : money(rangeStats.avgPricePerUnit, 3)
+                }
+                unit={`per ${vol}`}
+                label="Average price"
+                size="title3"
+              />
+            </StatCell>
+            <StatCell>
+              <Stat
+                value={
+                  rangeStats.avgFillIntervalDays === null
+                    ? "—"
+                    : number(rangeStats.avgFillIntervalDays)
+                }
+                unit="days"
+                label="Between tanks"
+                size="title3"
+              />
+            </StatCell>
+          </View>
+        </Card>
+
+        <Anomalies
+          anomalies={anomalies}
+          unitSystem={unitSystem}
+          onReview={openHistory}
+        />
+
+        <SeriesChart
+          title="Is my fuel economy getting worse?"
+          caption={`${economyCaption}${
+            thinned ? ` · showing ${economyIndices.length} of ${rangeChain.length}` : ""
+          }`}
+          points={economyPoints}
+          color={theme.colors.primary}
+          unit={eff}
+          reference={
+            stats.averageEfficiency === null
+              ? null
+              : {
+                  value: stats.averageEfficiency,
+                  label: `lifetime avg ${stats.averageEfficiency.toFixed(1)}`,
+                }
+          }
+          anomalies={economyAnomalies}
+          readingsLabel={describeSeries(economyPoints, eff)}
+          averageText={economyAverage}
+          emptyMessage="Fuel economy needs two full tanks to measure between. Log the next fill-up and the line starts here."
+        />
+
+        <CostBars
+          title="What does a fill-up cost me?"
+          caption={`Total spend by ${costBars.unitWord} · ${rangePhrase}`}
+          data={costBars.data}
+          captionValue={costBars.captionValue}
+          emptyMessage="No spend recorded in this range."
+        />
+
+        <SeriesChart
+          title="What do I pay per unit of fuel?"
+          caption={`${rangePhrase} · dashed line is your lifetime average of ${
+            stats.avgPricePerUnit === null
+              ? "—"
+              : money(stats.avgPricePerUnit, 3)
+          }${priceThinned ? shownNote : ""}`}
+          points={pricePoints}
+          color={theme.series[1]}
+          unit={`per ${vol}`}
+          reference={
+            stats.avgPricePerUnit === null
+              ? null
+              : {
+                  value: stats.avgPricePerUnit,
+                  label: `avg ${money(stats.avgPricePerUnit, 3)}`,
+                }
+          }
+          anomalies={NO_ANOMALIES}
+          readingsLabel={describeSeries(pricePoints, "price readings")}
+          averageText={priceAverage}
+          emptyMessage="Log a fill-up with the price per unit to see what you have been paying."
+        />
+
+        <SeriesChart
+          title={`How much do I spend per ${dist}?`}
+          caption={`What each full tank and the top-ups before it cost, over the distance between full tanks · ${rangePhrase}${
+            priceThinned ? shownNote : ""
+          }`}
+          points={distanceCostPoints}
+          color={theme.series[2]}
+          unit={`per ${dist}`}
+          // A ratio of totals — the same relationship this screen already
+          // accepts on the economy chart, where the dashed line is a
+          // distance-weighted mean rather than a mean of the plotted points.
+          // The plotted intervals are disjoint and cover the same spend, so
+          // the two agree the way a weighted mean agrees with its parts.
+          reference={
+            stats.costPerDistance === null
+              ? null
+              : {
+                  value: stats.costPerDistance,
+                  label: `lifetime avg ${money(stats.costPerDistance, 3)}`,
+                }
+          }
+          // Flagged here, unlike the price chart: this series divides by the
+          // odometer gap, so a bad odometer reading does corrupt it.
+          anomalies={costAnomalies}
+          readingsLabel={describeSeries(distanceCostPoints, "cost readings")}
+          averageText={distanceCostAverage}
+          emptyMessage="This needs a full tank followed by another one, so there is a distance to divide the cost by."
+        />
+
+        <Stations
+          stations={stations}
+          unitSystem={unitSystem}
+          totalVolume={rangeStats.totalVolume}
+        />
+
+        <Ownership
+          ownership={ownership}
+          unitSystem={unitSystem}
+          maintenanceCount={rangeRecords.length}
+          distance={rangeStats.totalDistance}
+          co2Kg={co2Kg}
+        />
+
+        <ForecastCard forecast={forecast} unitSystem={unitSystem} />
       </ScrollView>
     </View>
   );
@@ -565,187 +720,18 @@ export default function StatsScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  scroll: { paddingHorizontal: 16, gap: 16 },
-  periodRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    flexWrap: "wrap",
-  },
-  periodChip: {
-    borderRadius: 20,
-    borderWidth: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-  },
-  periodChipText: {
-    fontSize: 13,
-    fontFamily: "Inter_600SemiBold",
-  },
-  periodCount: {
-    fontSize: 12,
-    fontFamily: "Inter_400Regular",
-    marginLeft: 4,
-  },
-  heroCard: {
-    borderRadius: 20,
-    borderWidth: 1,
-    padding: 28,
-    alignItems: "center",
-    gap: 4,
-  },
-  heroLabel: {
-    fontSize: 13,
-    fontFamily: "Inter_500Medium",
-    textTransform: "uppercase",
-    letterSpacing: 1,
-  },
-  heroValue: {
-    fontSize: 52,
-    fontFamily: "Inter_700Bold",
-  },
-  heroUnit: {
-    fontSize: 13,
-    fontFamily: "Inter_500Medium",
-  },
-  heroHint: {
-    fontSize: 12,
-    fontFamily: "Inter_400Regular",
-    marginTop: 4,
-  },
-  grid: { gap: 10 },
-  gridRow: { flexDirection: "row", gap: 10 },
-  statItem: {
-    flex: 1,
-    borderRadius: 14,
-    borderWidth: 1,
-    padding: 14,
-    gap: 6,
-  },
-  statValue: {
-    fontSize: 20,
-    fontFamily: "Inter_700Bold",
-  },
-  statLabel: {
-    fontSize: 12,
-    fontFamily: "Inter_500Medium",
-  },
-  co2Card: {
-    borderRadius: 16,
-    borderWidth: 1,
-    overflow: "hidden",
-  },
-  co2Header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
+  center: { alignItems: "center", justifyContent: "center" },
+  scroll: {
     paddingHorizontal: 16,
-    paddingTop: 14,
-    paddingBottom: 12,
+    gap: 16,
   },
-  co2TitleRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  co2Icon: {
-    width: 28,
-    height: 28,
-    borderRadius: 8,
-    alignItems: "center",
+  grid: { flexDirection: "row", flexWrap: "wrap", marginTop: 16 },
+  cell: { width: "50%", paddingVertical: 8, paddingRight: 8 },
+  fullBleed: {
+    flex: 1,
     justifyContent: "center",
-  },
-  co2Leaf: {
-    fontSize: 15,
-  },
-  co2Title: {
-    fontSize: 15,
-    fontFamily: "Inter_600SemiBold",
-  },
-  co2Hint: {
-    fontSize: 11,
-    fontFamily: "Inter_400Regular",
-  },
-  co2Row: {
-    flexDirection: "row",
     paddingHorizontal: 16,
-    paddingBottom: 14,
-    gap: 0,
   },
-  co2Stat: {
-    flex: 1,
-    alignItems: "center",
-    gap: 4,
-  },
-  co2Divider: {
-    width: 1,
-    marginVertical: 4,
-  },
-  co2BigVal: {
-    fontSize: 22,
-    fontFamily: "Inter_700Bold",
-  },
-  co2StatLbl: {
-    fontSize: 12,
-    fontFamily: "Inter_500Medium",
-  },
-  co2Footer: {
-    borderTopWidth: 1,
-    paddingVertical: 10,
-    paddingHorizontal: 16,
-    alignItems: "center",
-  },
-  co2FooterText: {
-    fontSize: 12,
-    fontFamily: "Inter_400Regular",
-    textAlign: "center",
-  },
-  empty: {
-    marginTop: 40,
-    alignItems: "center",
-    gap: 10,
-    paddingHorizontal: 40,
-  },
-  emptyTitle: {
-    fontSize: 17,
-    fontFamily: "Inter_600SemiBold",
-  },
-  emptyText: {
-    fontSize: 14,
-    fontFamily: "Inter_400Regular",
-    textAlign: "center",
-    lineHeight: 20,
-  },
-  patternCard: {
-    borderRadius: 16,
-    borderWidth: 1,
-    padding: 16,
-    gap: 14,
-  },
-  patternTitle: {
-    fontSize: 15,
-    fontFamily: "Inter_600SemiBold",
-  },
-  patternGrid: {
-    flexDirection: "row",
-    alignItems: "center",
-  },
-  patternItem: {
-    flex: 1,
-    alignItems: "center",
-    gap: 4,
-  },
-  patternDivider: {
-    width: 1,
-    height: 40,
-    marginHorizontal: 8,
-  },
-  patternVal: {
-    fontSize: 20,
-    fontFamily: "Inter_700Bold",
-  },
-  patternLbl: {
-    fontSize: 11,
-    fontFamily: "Inter_500Medium",
-  },
+  fullBleedCard: { marginTop: 16 },
+  emptyActions: { alignItems: "center" },
 });

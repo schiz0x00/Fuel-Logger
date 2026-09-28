@@ -1,0 +1,325 @@
+import * as Haptics from "expo-haptics";
+import { useRouter } from "expo-router";
+import React, { useRef, useState } from "react";
+import {
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { Button, Txt, Touchable } from "@/components/ui";
+import { useSettings } from "@/context/SettingsContext";
+import type { UnitSystem } from "@/utils/units";
+import { distanceLabel, efficiencyLabel, priceLabel, volumeLabel } from "@/utils/units";
+import { useTheme } from "@/theme";
+
+/**
+ * First run.
+ *
+ * The app used to open straight onto a dashboard that said "Add a vehicle to
+ * get started", which teaches a new user nothing. This explains what the app is
+ * for, sets the unit system from the device locale (so a metric user does not
+ * start in miles), and gets them to a first vehicle.
+ *
+ * Every step is skippable. None of it is a wall.
+ */
+
+type Step = "welcome" | "units" | "vehicle";
+
+const SAMPLE = { volume: 11.4, price: 3.42, distance: 320 };
+
+export default function OnboardingScreen() {
+  const theme = useTheme();
+  const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const { addVehicle, completeOnboarding, unitSystem } = useSettings();
+
+  const [step, setStep] = useState<Step>("welcome");
+  const [units, setUnits] = useState<UnitSystem>(unitSystem);
+  const [name, setName] = useState("");
+  const makeRef = useRef<TextInput>(null);
+  const [make, setMake] = useState("");
+
+  const sampleEfficiency =
+    units === "imperial"
+      ? (SAMPLE.distance / SAMPLE.volume).toFixed(1)
+      : ((SAMPLE.volume / SAMPLE.distance) * 100).toFixed(1);
+
+  function finish() {
+    const trimmed = name.trim();
+    if (trimmed) {
+      addVehicle({ name: trimmed, make: make.trim(), model: "", year: "", fuelType: "gasoline" });
+    }
+    completeOnboarding(units);
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    router.replace("/(tabs)");
+  }
+
+  return (
+    <View style={[styles.root, { backgroundColor: theme.colors.background }]}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.content,
+          { paddingTop: insets.top + theme.space.xxl, paddingBottom: insets.bottom + theme.space.xl },
+        ]}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      >
+        {step === "welcome" ? (
+          <View style={styles.block}>
+            <View
+              style={[
+                styles.mark,
+                { backgroundColor: theme.colors.primary, borderRadius: theme.radius.xl },
+              ]}
+            >
+              <Text style={[styles.markGlyph, { color: theme.colors.onPrimary }]}>⛽</Text>
+            </View>
+
+            <Txt variant="title1">Know what your car really costs</Txt>
+            <Txt variant="body" color="textSecondary">
+              Log a fill-up in a few seconds. Fuel Logger works out your real
+              fuel economy, what you spend per mile, and when the next one is
+              due.
+            </Txt>
+
+            <View style={styles.points}>
+              {[
+                ["activity", "Real fuel economy, measured tank to tank"],
+                ["dollar-sign", "Cost per mile, monthly and lifetime"],
+                ["tool", "Service history and reminders"],
+              ].map(([icon, text]) => (
+                <View key={text} style={styles.point}>
+                  <Text style={[styles.pointGlyph, { color: theme.colors.primary }]}>
+                    {icon === "activity" ? "↗" : icon === "dollar-sign" ? "$" : "✓"}
+                  </Text>
+                  <Txt variant="subhead" color="textSecondary" style={styles.pointText}>
+                    {text}
+                  </Txt>
+                </View>
+              ))}
+            </View>
+          </View>
+        ) : null}
+
+        {step === "units" ? (
+          <View style={styles.block}>
+            <Txt variant="title2">How do you measure distance?</Txt>
+            <Txt variant="subhead" color="textSecondary">
+              You can change this later. It only affects how new entries are
+              recorded — anything you have already logged is converted for
+              display.
+            </Txt>
+
+            <View style={styles.unitRow}>
+              {(["imperial", "metric"] as const).map((u) => (
+                <UnitOption
+                  key={u}
+                  unit={u}
+                  selected={u === units}
+                  onPress={() => {
+                    Haptics.selectionAsync();
+                    setUnits(u);
+                  }}
+                />
+              ))}
+            </View>
+
+            <View
+              style={[
+                styles.preview,
+                { backgroundColor: theme.colors.surface, borderRadius: theme.radius.lg },
+              ]}
+            >
+              <Txt variant="micro" color="textTertiary">
+                A TYPICAL FILL-UP WILL LOOK LIKE
+              </Txt>
+              <Txt variant="title2" style={styles.previewValue}>
+                {sampleEfficiency}{" "}
+                <Txt variant="footnote" color="textSecondary">
+                  {efficiencyLabel(units)}
+                </Txt>
+              </Txt>
+              <Txt variant="footnote" color="textSecondary">
+                {SAMPLE.volume} {volumeLabel(units)} at ${SAMPLE.price.toFixed(2)}
+                {priceLabel(units)} covering {SAMPLE.distance} {distanceLabel(units)}
+              </Txt>
+            </View>
+          </View>
+        ) : null}
+
+        {step === "vehicle" ? (
+          <View style={styles.block}>
+            <Txt variant="title2">Add your first vehicle</Txt>
+            <Txt variant="subhead" color="textSecondary">
+              A nickname is enough. You can fill in the rest whenever you like.
+            </Txt>
+
+            <View style={styles.field}>
+              <Txt variant="footnote" color="textSecondary">
+                NICKNAME
+              </Txt>
+              <TextInput
+                value={name}
+                onChangeText={setName}
+                placeholder="Daily driver"
+                placeholderTextColor={theme.colors.placeholder}
+                autoFocus
+                returnKeyType="next"
+                onSubmitEditing={() => makeRef.current?.focus()}
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: theme.colors.input,
+                    borderColor: theme.colors.border,
+                    color: theme.colors.inputText,
+                    borderRadius: theme.platform.controlRadius,
+                    minHeight: theme.platform.minTouch,
+                  },
+                ]}
+                selectionColor={theme.colors.primary}
+                accessibilityLabel="Vehicle nickname"
+              />
+            </View>
+
+            <View style={styles.field}>
+              <Txt variant="footnote" color="textSecondary">
+                MAKE (OPTIONAL)
+              </Txt>
+              <TextInput
+                ref={makeRef}
+                value={make}
+                onChangeText={setMake}
+                placeholder="Toyota"
+                placeholderTextColor={theme.colors.placeholder}
+                returnKeyType="done"
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: theme.colors.input,
+                    borderColor: theme.colors.border,
+                    color: theme.colors.inputText,
+                    borderRadius: theme.platform.controlRadius,
+                    minHeight: theme.platform.minTouch,
+                  },
+                ]}
+                selectionColor={theme.colors.primary}
+                accessibilityLabel="Vehicle make"
+              />
+            </View>
+
+            <Txt variant="footnote" color="textTertiary">
+              You can skip this and add a vehicle later from Settings.
+            </Txt>
+          </View>
+        ) : null}
+      </ScrollView>
+
+      <View
+        style={[
+          styles.footer,
+          {
+            paddingBottom: insets.bottom + theme.space.lg,
+            borderTopColor: theme.colors.border,
+          },
+        ]}
+      >
+        {step === "welcome" ? (
+          <>
+            <Button label="Get started" onPress={() => setStep("units")} />
+            <Button label="Not now" variant="ghost" onPress={finish} />
+          </>
+        ) : null}
+        {step === "units" ? (
+          <Button
+            label="Continue"
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+              setStep("vehicle");
+            }}
+          />
+        ) : null}
+        {step === "vehicle" ? (
+          <Button
+            label={name.trim() ? "Start tracking" : "Skip for now"}
+            onPress={finish}
+            disabled={false}
+          />
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+function UnitOption({
+  unit,
+  selected,
+  onPress,
+}: {
+  unit: UnitSystem;
+  selected: boolean;
+  onPress: () => void;
+}) {
+  const theme = useTheme();
+  const label = unit === "imperial" ? "Miles & gallons" : "Kilometres & litres";
+  const sub = unit === "imperial" ? "MPG" : "L/100 km";
+
+  return (
+    <Touchable
+      onPress={onPress}
+      scaleOnPress={false}
+      accessibilityRole="radio"
+      accessibilityState={{ selected }}
+      accessibilityLabel={label}
+      style={[
+        styles.unit,
+        {
+          backgroundColor: selected ? theme.colors.selected : theme.colors.surface,
+          borderColor: selected ? theme.colors.primary : theme.colors.border,
+          borderRadius: theme.radius.lg,
+          minHeight: theme.platform.minTouch * 1.6,
+        },
+      ]}
+    >
+      <Txt variant="headline" color={selected ? "text" : "textSecondary"}>
+        {label}
+      </Txt>
+      <Txt variant="footnote" color="textTertiary">
+        {sub}
+      </Txt>
+    </Touchable>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+  content: { paddingHorizontal: 24, flexGrow: 1 },
+  block: { gap: 12, flex: 1 },
+  mark: {
+    width: 72,
+    height: 72,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 8,
+  },
+  markGlyph: { fontSize: 32, lineHeight: 40 },
+  points: { gap: 14, marginTop: 12 },
+  point: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
+  pointGlyph: { fontSize: 18, lineHeight: 22, width: 20, textAlign: "center" },
+  pointText: { flex: 1 },
+  unitRow: { flexDirection: "row", gap: 12, marginTop: 8 },
+  unit: { flex: 1, padding: 18, gap: 4, justifyContent: "center" },
+  preview: { padding: 18, gap: 6, marginTop: 12 },
+  previewValue: { marginTop: 2 },
+  field: { gap: 6, marginTop: 8 },
+  input: { paddingHorizontal: 14, fontSize: 16, fontFamily: "Inter_400Regular" },
+  footer: {
+    paddingHorizontal: 24,
+    paddingTop: 12,
+    gap: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+});

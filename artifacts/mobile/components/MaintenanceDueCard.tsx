@@ -1,367 +1,358 @@
-import { Feather } from "@expo/vector-icons";
-import * as Haptics from "expo-haptics";
-import { useRouter } from "expo-router";
-import React from "react";
-import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
+import React, { memo, useCallback, useMemo } from "react";
+import { Alert, Platform, StyleSheet, View } from "react-native";
 
-import { MaintenanceReminder } from "@/context/SettingsContext";
-import { useColors } from "@/hooks/useColors";
-import { UnitSystem, distanceLabel } from "@/utils/units";
-import {
-  MaintenanceStatusInfo,
-  getMaintenanceStatus,
-  statusColor,
-  statusLabel,
-} from "@/utils/maintenance";
+import { Icon, InsetGroup, SectionHeader, Touchable, Txt } from "@/components/ui";
+import { useTheme } from "@/theme";
+import type { MaintenanceReminder } from "@/types";
+import { type DueService, evaluateReminders } from "@/utils/analytics";
+import { distanceLabel, convertDistance, type UnitSystem } from "@/utils/units";
 
-interface ReminderRowProps {
-  reminder: MaintenanceReminder;
-  info: MaintenanceStatusInfo;
-  unitSystem: UnitSystem;
-  onMarkDone: () => void;
-  onDelete: () => void;
+/**
+ * Service, only when there is something to say.
+ *
+ * A card that reads "nothing due" every time you open the app is not
+ * information, it is furniture: it trains you to skip past it, so the one week
+ * it does matter, you skip past it too. This returns `null` unless at least
+ * one reminder is overdue or coming due, and each row carries a one-tap
+ * "Log service" so the card is an action and not an announcement.
+ *
+ * "Log service" records the service at the current odometer and resets the
+ * interval in one step — that is `completeMaintenance` on the settings
+ * context, and it is why logging from here cannot leave a reminder stranded.
+ */
+
+export interface MaintenanceDueCardProps {
+  reminders: MaintenanceReminder[];
+  /** The vehicle's latest odometer reading, already in `currentOdometerUnit`. */
+  currentOdometer: number | null;
+  currentOdometerUnit: UnitSystem;
+  /** Records the service and resets the interval. */
+  onLogService: (reminder: MaintenanceReminder, odometer: number) => void;
+  onDelete: (id: string) => void;
+  /** Opens the full service tracker. Omit to hide the footer. */
+  onViewAll?: () => void;
 }
 
-function ReminderRow({
-  reminder,
-  info,
-  unitSystem,
-  onMarkDone,
-  onDelete,
-}: ReminderRowProps) {
-  const colors = useColors();
-  const distLbl = distanceLabel(reminder.unitSystem);
-  const sc = statusColor(info.status, colors.primary);
+const whole = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
 
-  function handleMarkDone() {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+const checkGlyph = Platform.select({ ios: "checkmark", default: "check" });
+const trashGlyph = Platform.select({ ios: "trash", default: "trash-2" });
+const toolGlyph = Platform.select({ ios: "wrench.adjustable", default: "tool" });
+const alertGlyph = Platform.select({
+  ios: "exclamationmark.triangle",
+  default: "alert-triangle",
+});
+
+/** Overdue first, then closest to due, then everything else. */
+const STATUS_ORDER: Record<DueService["status"], number> = {
+  overdue: 0,
+  due_soon: 1,
+  unknown: 2,
+  ok: 3,
+};
+
+function detailText(service: DueService): string {
+  const dist = distanceLabel(service.unitSystem);
+  const interval = `${whole.format(service.intervalDistance)} ${dist}`;
+  if (service.remaining === null) return `Every ${interval}`;
+
+  const remaining = Math.abs(service.remaining);
+  if (service.status === "overdue") {
+    return `${whole.format(remaining)} ${dist} overdue · every ${interval}`;
+  }
+  if (service.status === "due_soon") {
+    return `${whole.format(remaining)} ${dist} left · every ${interval}`;
+  }
+  return `${whole.format(remaining)} ${dist} until due · every ${interval}`;
+}
+
+function MaintenanceDueCardComponent({
+  reminders,
+  currentOdometer,
+  currentOdometerUnit,
+  onLogService,
+  onDelete,
+  onViewAll,
+}: MaintenanceDueCardProps) {
+  const theme = useTheme();
+
+  // The unit the odometer arrives in. evaluateReminders converts into each
+  // reminder's own unit system, so a metric odometer checked against a
+  // reminder entered in miles still produces miles.
+  const services = useMemo(
+    () => evaluateReminders(reminders, currentOdometer, currentOdometerUnit),
+    [reminders, currentOdometer, currentOdometerUnit],
+  );
+
+  const due = useMemo(
+    () =>
+      services
+        .filter((s) => s.status === "overdue" || s.status === "due_soon")
+        .sort((a, b) => {
+          const byStatus = STATUS_ORDER[a.status] - STATUS_ORDER[b.status];
+          if (byStatus !== 0) return byStatus;
+          return (a.remaining ?? 0) - (b.remaining ?? 0);
+        }),
+    [services],
+  );
+
+  const overdueCount = due.filter((s) => s.status === "overdue").length;
+  const handleViewAll = useCallback(() => {
+    if (onViewAll) onViewAll();
+  }, [onViewAll]);
+
+  // Nothing due, nothing to say. The full list still lives one tap away on the
+  // dashboard's quick actions and in the maintenance screen.
+  if (due.length === 0) return null;
+
+  const heading =
+    overdueCount > 0
+      ? overdueCount === 1
+        ? "1 service overdue"
+        : `${overdueCount} services overdue`
+      : due.length === 1
+        ? "1 service coming due"
+        : `${due.length} services coming due`;
+
+  return (
+    <View>
+      <SectionHeader
+        title="Maintenance"
+        action={
+          <Touchable
+            onPress={handleViewAll}
+            scaleOnPress={false}
+            haptic="light"
+            accessibilityRole="button"
+            accessibilityLabel="All service reminders"
+            accessibilityHint="Opens the service tracker to add or edit reminders"
+            style={{ minHeight: theme.platform.minTouch, justifyContent: "center" }}
+          >
+            <Txt variant="callout" color="primary">
+              See all
+            </Txt>
+          </Touchable>
+        }
+      />
+      <InsetGroup>
+        {due.map((service, index) => (
+          <DueRow
+            key={service.id}
+            service={service}
+            first={index === 0}
+            odometer={currentOdometer}
+            odometerUnit={currentOdometerUnit}
+            onLogService={onLogService}
+            onDelete={onDelete}
+          />
+        ))}
+      </InsetGroup>
+    </View>
+  );
+}
+
+function DueRow({
+  service,
+  first,
+  odometer,
+  odometerUnit,
+  onLogService,
+  onDelete,
+}: {
+  service: DueService;
+  first: boolean;
+  /** The vehicle's latest odometer, in `odometerUnit`. */
+  odometer: number | null;
+  odometerUnit: UnitSystem;
+  onLogService: (reminder: MaintenanceReminder, odometer: number) => void;
+  onDelete: (id: string) => void;
+}) {
+  const theme = useTheme();
+  const overdue = service.status === "overdue";
+  const tone = overdue ? theme.colors.bad : theme.colors.warning;
+  const detail = detailText(service);
+
+  const handleLog = useCallback(() => {
+    if (odometer === null) return;
+    // The reminder is denominated in ITS OWN unit system — `lastServiceOdometer`
+    // and `intervalDistance` are both stored that way — while the odometer
+    // arriving here is in the app's display unit system. Converting once, here,
+    // is what keeps a metric reminder from recording "3,100 miles" when the
+    // car has actually done 3,100 km: off by 1.609x on every metric reminder
+    // opened under an imperial setting, and permanent.
+    const inReminderUnits = convertDistance(
+      odometer,
+      odometerUnit,
+      service.unitSystem,
+    );
     Alert.alert(
-      "Mark as Done",
-      `Record "${reminder.name}" as completed at the current odometer reading?`,
+      `Log "${service.name}"`,
+      `Record this service as done today at ${whole.format(
+        inReminderUnits,
+      )} ${distanceLabel(service.unitSystem)}? The reminder resets from there.`,
       [
         { text: "Cancel", style: "cancel" },
-        { text: "Done", onPress: onMarkDone },
-      ]
+        {
+          text: "Log service",
+          onPress: () => onLogService(service, inReminderUnits),
+        },
+      ],
     );
-  }
+  }, [odometer, odometerUnit, onLogService, service]);
 
-  function handleDelete() {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    Alert.alert("Remove Reminder", `Delete the "${reminder.name}" reminder?`, [
-      { text: "Cancel", style: "cancel" },
-      { text: "Delete", style: "destructive", onPress: onDelete },
-    ]);
-  }
+  const handleDelete = useCallback(() => {
+    Alert.alert(
+      "Remove reminder",
+      `Stop tracking "${service.name}"? The service history is kept.`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: () => onDelete(service.id),
+        },
+      ],
+    );
+  }, [onDelete, service.id, service.name]);
+
+  const spoken = `${service.name}. ${overdue ? "Overdue." : "Due soon."} ${detail}.`;
 
   return (
     <View
       style={[
         styles.row,
-        { borderBottomColor: colors.border },
+        {
+          gap: theme.space.md,
+          paddingVertical: theme.space.lg,
+          paddingRight: theme.space.md,
+        },
+        first
+          ? null
+          : {
+              borderTopWidth: theme.platform.hairlineWidth,
+              borderTopColor: theme.colors.separator,
+            },
       ]}
     >
-      {/* Status bar on left edge */}
-      <View style={[styles.statusBar, { backgroundColor: sc }]} />
+      <View
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        style={[
+          styles.rail,
+          { backgroundColor: tone, marginLeft: theme.space.lg },
+        ]}
+      />
 
-      <View style={styles.rowContent}>
-        {/* Name + status badge */}
-        <View style={styles.nameRow}>
-          <Text
-            style={[styles.reminderName, { color: colors.foreground }]}
-            numberOfLines={1}
-          >
-            {reminder.name}
-          </Text>
-          <View
-            style={[styles.statusBadge, { backgroundColor: sc + "22" }]}
-          >
-            <Text style={[styles.statusText, { color: sc }]}>
-              {statusLabel(info.status)}
-            </Text>
-          </View>
+      <View
+        style={[styles.body, { gap: theme.space.xs }]}
+        accessible
+        accessibilityRole="summary"
+        accessibilityLabel={spoken}
+      >
+        <View style={[styles.titleRow, { gap: theme.space.sm }]}>
+          <Icon name={overdue ? alertGlyph : toolGlyph} size={16} color={tone} />
+          <Txt variant="headline" numberOfLines={1} style={styles.title}>
+            {service.name}
+          </Txt>
         </View>
-
-        {/* Progress bar */}
-        {info.percentUsed !== null && (
-          <View style={[styles.progressTrack, { backgroundColor: colors.muted }]}>
+        <Txt variant="caption" color="textSecondary">
+          {detail}
+        </Txt>
+        {service.percentUsed !== null ? (
+          <View
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            style={[
+              styles.track,
+              {
+                backgroundColor: theme.colors.fill,
+                marginTop: theme.space.xs,
+              },
+            ]}
+          >
             <View
               style={[
-                styles.progressFill,
+                styles.trackFill,
                 {
-                  width: `${Math.min(info.percentUsed, 100)}%` as `${number}%`,
-                  backgroundColor: sc,
+                  width: `${Math.min(service.percentUsed, 100)}%`,
+                  backgroundColor: tone,
                 },
               ]}
             />
           </View>
-        )}
-
-        {/* Detail line */}
-        <Text style={[styles.detail, { color: colors.mutedForeground }]}>
-          {info.status === "overdue"
-            ? `${Math.abs(info.remaining ?? 0).toFixed(0)} ${distLbl} overdue`
-            : info.status === "due_soon"
-            ? `${(info.remaining ?? 0).toFixed(0)} ${distLbl} remaining`
-            : info.remaining !== null
-            ? `${(info.remaining ?? 0).toFixed(0)} ${distLbl} until due`
-            : `Every ${reminder.intervalDistance.toLocaleString()} ${distLbl}`}
-          {" · "}every {reminder.intervalDistance.toLocaleString()} {distLbl}
-        </Text>
+        ) : null}
       </View>
 
-      {/* Actions */}
-      <View style={styles.actions}>
-        <Pressable
-          onPress={handleMarkDone}
-          hitSlop={8}
-          style={({ pressed }) => [
-            styles.doneBtn,
-            { backgroundColor: colors.primary + "18", opacity: pressed ? 0.6 : 1 },
+      <View style={[styles.actions, { gap: theme.space.xs }]}>
+        <Touchable
+          onPress={handleLog}
+          disabled={odometer === null}
+          scaleOnPress={false}
+          haptic="medium"
+          // The button carries a status fill, so the press is a slight dim of
+          // that fill rather than a repaint — there is no darker red or orange
+          // role to step to, and neutral grey over a status colour reads as a
+          // different state, not a pressed one.
+          pressedBackgroundColor={tone}
+          accessibilityRole="button"
+          accessibilityLabel={`Log ${service.name} as done`}
+          accessibilityHint="Records the service at the current odometer and resets the interval"
+          accessibilityState={{ disabled: odometer === null }}
+          style={[
+            styles.logButton,
+            {
+              minHeight: theme.platform.minTouch,
+              backgroundColor: tone,
+              borderRadius: theme.platform.controlRadius,
+              opacity: odometer === null ? 0.4 : 1,
+              gap: theme.space.xs,
+              paddingHorizontal: theme.space.md,
+              paddingVertical: theme.space.sm,
+            },
           ]}
         >
-          <Feather name="check" size={14} color={colors.primary} />
-        </Pressable>
-        <Pressable
+          <Icon name={checkGlyph} size={16} color={theme.colors.onPrimary} />
+          <Txt variant="caption" style={{ color: theme.colors.onPrimary }}>
+            Log service
+          </Txt>
+        </Touchable>
+
+        <Touchable
           onPress={handleDelete}
-          hitSlop={8}
-          style={({ pressed }) => ({ opacity: pressed ? 0.5 : 1 })}
+          scaleOnPress={false}
+          haptic="light"
+          accessibilityRole="button"
+          accessibilityLabel={`Delete the ${service.name} reminder`}
+          accessibilityHint="Stops tracking this service. Past services are kept."
+          style={{
+            minHeight: theme.platform.minTouch,
+            minWidth: theme.platform.minTouch,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
         >
-          <Feather name="trash-2" size={14} color={colors.mutedForeground} />
-        </Pressable>
+          <Icon name={trashGlyph} size={16} color={theme.colors.textTertiary} />
+        </Touchable>
       </View>
-    </View>
-  );
-}
-
-interface Props {
-  reminders: MaintenanceReminder[];
-  currentOdometer: number | null;
-  currentOdoUnitSystem: UnitSystem;
-  unitSystem: UnitSystem;
-  onMarkDone: (id: string, odo: number) => void;
-  onDelete: (id: string) => void;
-}
-
-export default function MaintenanceDueCard({
-  reminders,
-  currentOdometer,
-  currentOdoUnitSystem,
-  unitSystem,
-  onMarkDone,
-  onDelete,
-}: Props) {
-  const colors = useColors();
-  const router = useRouter();
-
-  const rows = reminders.map((r) => ({
-    reminder: r,
-    info: getMaintenanceStatus(r, currentOdometer, currentOdoUnitSystem),
-  }));
-
-  const overdueCount = rows.filter((r) => r.info.status === "overdue").length;
-  const dueSoonCount = rows.filter((r) => r.info.status === "due_soon").length;
-
-  const headerColor =
-    overdueCount > 0
-      ? "#ef4444"
-      : dueSoonCount > 0
-      ? "#f59e0b"
-      : colors.primary;
-
-  return (
-    <View
-      style={[
-        styles.card,
-        { backgroundColor: colors.card, borderColor: colors.border },
-      ]}
-    >
-      {/* Header */}
-      <View style={styles.header}>
-        <View style={styles.headerLeft}>
-          <Feather name="tool" size={16} color={headerColor} />
-          <Text style={[styles.title, { color: colors.foreground }]}>
-            Maintenance
-          </Text>
-          {(overdueCount > 0 || dueSoonCount > 0) && (
-            <View
-              style={[styles.alertBadge, { backgroundColor: headerColor + "22" }]}
-            >
-              <Text style={[styles.alertBadgeText, { color: headerColor }]}>
-                {overdueCount > 0
-                  ? `${overdueCount} overdue`
-                  : `${dueSoonCount} due soon`}
-              </Text>
-            </View>
-          )}
-        </View>
-        <Pressable
-          onPress={() => router.push("/maintenance")}
-          style={({ pressed }) => [
-            styles.addBtn,
-            { backgroundColor: colors.primary, opacity: pressed ? 0.85 : 1 },
-          ]}
-        >
-          <Feather name="plus" size={13} color={colors.primaryForeground} />
-          <Text style={[styles.addBtnText, { color: colors.primaryForeground }]}>
-            Add
-          </Text>
-        </Pressable>
-      </View>
-
-      {/* Rows */}
-      {rows.length === 0 ? (
-        <Pressable
-          onPress={() => router.push("/maintenance")}
-          style={({ pressed }) => [styles.empty, { opacity: pressed ? 0.7 : 1 }]}
-        >
-          <Feather name="plus-circle" size={20} color={colors.mutedForeground} />
-          <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>
-            Tap to add oil change, tire rotation, and more
-          </Text>
-        </Pressable>
-      ) : (
-        rows
-          .sort((a, b) => {
-            const order = { overdue: 0, due_soon: 1, unknown: 2, ok: 3 };
-            return order[a.info.status] - order[b.info.status];
-          })
-          .map(({ reminder, info }) => (
-            <ReminderRow
-              key={reminder.id}
-              reminder={reminder}
-              info={info}
-              unitSystem={unitSystem}
-              onMarkDone={() =>
-                currentOdometer !== null &&
-                onMarkDone(reminder.id, currentOdometer)
-              }
-              onDelete={() => onDelete(reminder.id)}
-            />
-          ))
-      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  card: {
-    borderRadius: 16,
-    borderWidth: 1,
-    overflow: "hidden",
-  },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-  },
-  headerLeft: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    flex: 1,
-  },
-  title: {
-    fontSize: 15,
-    fontFamily: "Inter_600SemiBold",
-  },
-  alertBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 8,
-  },
-  alertBadgeText: {
-    fontSize: 11,
-    fontFamily: "Inter_600SemiBold",
-  },
-  addBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-  },
-  addBtnText: {
-    fontSize: 12,
-    fontFamily: "Inter_600SemiBold",
-  },
-  empty: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    paddingHorizontal: 14,
-    paddingBottom: 14,
-  },
-  emptyText: {
-    flex: 1,
-    fontSize: 13,
-    fontFamily: "Inter_400Regular",
-    lineHeight: 18,
-  },
-  row: {
-    flexDirection: "row",
-    alignItems: "center",
-    borderBottomWidth: 1,
-    marginLeft: 14,
-  },
-  statusBar: {
+
+  row: { flexDirection: "row", alignItems: "center" },
+  rail: {
     width: 3,
     alignSelf: "stretch",
     borderRadius: 2,
-    marginRight: 10,
-    marginVertical: 12,
   },
-  rowContent: {
-    flex: 1,
-    gap: 5,
-    paddingVertical: 12,
-    paddingRight: 8,
-  },
-  nameRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    flexWrap: "wrap",
-  },
-  reminderName: {
-    fontSize: 14,
-    fontFamily: "Inter_600SemiBold",
-  },
-  statusBadge: {
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  statusText: {
-    fontSize: 11,
-    fontFamily: "Inter_600SemiBold",
-  },
-  progressTrack: {
-    height: 4,
-    borderRadius: 2,
-    overflow: "hidden",
-  },
-  progressFill: {
-    height: "100%",
-    borderRadius: 2,
-  },
-  detail: {
-    fontSize: 11,
-    fontFamily: "Inter_400Regular",
-  },
-  actions: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    paddingRight: 12,
-  },
-  doneBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    alignItems: "center",
-    justifyContent: "center",
-  },
+  body: { flex: 1 },
+  titleRow: { flexDirection: "row", alignItems: "center" },
+  title: { flexShrink: 1 },
+  track: { height: 3, borderRadius: 2, overflow: "hidden" },
+  trackFill: { height: 3, borderRadius: 2 },
+  actions: { flexDirection: "row", alignItems: "center" },
+  logButton: { flexDirection: "row", alignItems: "center" },
 });
+
+export default memo(MaintenanceDueCardComponent);

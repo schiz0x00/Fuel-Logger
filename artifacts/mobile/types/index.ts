@@ -111,7 +111,14 @@ export interface Trip {
   endedAt?: string;
   startOdometer?: number;
   endOdometer?: number;
+  /**
+   * The unit system each odometer reading was entered in, exactly as for
+   * FillUp.odometer. Both are tagged because a trip can straddle a change of
+   * units, and subtracting a kilometre reading from a mile reading is the kind
+   * of error that looks like a plausible number.
+   */
   startUnitSystem?: UnitSystem;
+  endUnitSystem?: UnitSystem;
   cost?: number;
   notes?: string;
 }

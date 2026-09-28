@@ -1,205 +1,163 @@
-import { Feather } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
-import React from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import React, { useCallback, useMemo } from "react";
+import { Platform, StyleSheet, View } from "react-native";
 
-import { FillUp } from "@/context/FuelContext";
-import { useColors } from "@/hooks/useColors";
+import { Icon, Touchable, Txt } from "@/components/ui";
+import { useTheme } from "@/theme";
+import { type DerivedFillUp, bucketByMonth } from "@/utils/analytics";
 
-interface Props {
+/**
+ * The monthly budget, as one slim row rather than a card.
+ *
+ * Spend against a budget is a glance, not a destination. The previous version
+ * spent a full bordered panel on a progress bar, three money columns and a
+ * status banner, which pushed every other fact on the screen below the fold.
+ * A bar, two numbers, and a way to change the budget is the whole idea.
+ *
+ * Note on the layout: the status is carried by the words "over" and "left",
+ * not by the colour of the bar. Colour alone fails for a colour-blind user,
+ * fails in greyscale, and fails entirely in a screen reader.
+ */
+
+export interface BudgetCardProps {
   monthlyBudget: number;
-  vehicleFillUps: FillUp[];
+  /** The active vehicle's derived chain, already in the display unit system. */
+  chain: DerivedFillUp[];
+  /** Opens the budget setting. Omit to hide the control. */
+  onEdit?: () => void;
 }
 
-export default function BudgetCard({ monthlyBudget, vehicleFillUps }: Props) {
-  const colors = useColors();
-  const router = useRouter();
+const CURRENCY_SYMBOL = "$";
+const money2 = new Intl.NumberFormat(undefined, {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+const monthLabel = new Intl.DateTimeFormat(undefined, {
+  month: "long",
+  year: "numeric",
+});
 
-  const now = new Date();
-  const thisMonthFillUps = vehicleFillUps.filter((f) => {
-    const d = new Date(f.date);
-    return (
-      d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth()
-    );
-  });
-  const spent = thisMonthFillUps.reduce(
-    (s, f) => (Number.isFinite(f.totalCost) ? s + f.totalCost : s),
-    0,
-  );
-  const budget = Number.isFinite(monthlyBudget) ? monthlyBudget : null;
-  const remaining = budget !== null ? budget - spent : null;
-  const pct = budget !== null && budget > 0 ? Math.min(spent / budget, 1) : 0;
+/** At this share of the budget the month is worth a second look. */
+const NEAR_BUDGET_AT = 0.8;
 
-  const overAmount = budget !== null && spent > budget ? spent - budget : null;
-  const isOver = overAmount !== null;
-  const isClose = remaining !== null && !isOver && pct >= 0.8;
+const gearGlyph = Platform.select({ ios: "gearshape", default: "settings" });
 
-  const barColor = isOver
-    ? colors.destructive
-    : isClose
-      ? "#F59E0B"
-      : "#22C55E";
+function BudgetCardComponent({ monthlyBudget, chain, onEdit }: BudgetCardProps) {
+  const theme = useTheme();
 
-  const monthName = now.toLocaleDateString(undefined, {
-    month: "long",
-    year: "numeric",
-  });
+  // One bucket, one month. bucketByMonth already backfills the missing
+  // months, so an empty month is an honest zero rather than a hole.
+  const thisMonth = useMemo(() => bucketByMonth(chain, 1)[0], [chain]);
+  const spent = thisMonth ? thisMonth.cost : 0;
+  const loggedCount = thisMonth ? thisMonth.count : 0;
+
+  const budget =
+    Number.isFinite(monthlyBudget) && monthlyBudget > 0 ? monthlyBudget : null;
+
+  const handleEdit = useCallback(() => {
+    if (onEdit) onEdit();
+  }, [onEdit]);
+
+  if (budget === null) return null;
+
+  const ratio = Math.max(0, spent / budget);
+  const clamped = Math.min(ratio, 1);
+  const remaining = budget - spent;
+  const over = spent > budget;
+  const near = !over && ratio >= NEAR_BUDGET_AT;
+
+  const tone = over
+    ? theme.colors.bad
+    : near
+      ? theme.colors.warning
+      : theme.colors.good;
+
+  const spentText = `${CURRENCY_SYMBOL}${money2.format(spent)}`;
+  const budgetText = `${CURRENCY_SYMBOL}${money2.format(budget)}`;
+  const statusText = over
+    ? `${CURRENCY_SYMBOL}${money2.format(Math.abs(remaining))} over`
+    : `${CURRENCY_SYMBOL}${money2.format(remaining)} left`;
+
+  const period = monthLabel.format(new Date());
+  const detail =
+    loggedCount === 0
+      ? "Nothing logged yet this month"
+      : `${spentText} of ${budgetText} · ${statusText}`;
 
   return (
     <View
       style={[
-        styles.card,
-        { backgroundColor: colors.card, borderColor: colors.border },
+        styles.row,
+        {
+          backgroundColor: theme.colors.surface,
+          borderColor: theme.colors.border,
+          borderWidth: theme.platform.hairlineWidth,
+          borderRadius: theme.radius.md,
+          gap: theme.space.md,
+          paddingVertical: theme.space.lg,
+          paddingHorizontal: theme.space.lg,
+        },
       ]}
     >
-      {/* Header */}
-      <View style={styles.header}>
-        <View style={styles.titleRow}>
-          <Feather name="dollar-sign" size={15} color={colors.primary} />
-          <Text style={[styles.title, { color: colors.foreground }]}>
-            Monthly Budget
-          </Text>
-        </View>
-        <Pressable onPress={() => router.push("/(tabs)/settings")} hitSlop={8}>
-          <Feather name="settings" size={14} color={colors.mutedForeground} />
-        </Pressable>
-      </View>
-
-      <Text style={[styles.month, { color: colors.mutedForeground }]}>
-        {monthName}
-      </Text>
-
-      {/* Progress bar */}
-      <View style={[styles.track, { backgroundColor: colors.muted }]}>
+      {/* The figures are one group with one label. The gear is a sibling, not
+          a child, so VoiceOver can still reach it. */}
+      <View
+        style={[styles.heading, { gap: theme.space.xs }]}
+        accessible
+        accessibilityRole="summary"
+      >
+        <Txt variant="subhead" numberOfLines={1}>
+          {period} budget
+        </Txt>
+        <Txt
+          variant="caption"
+          color={over ? "bad" : near ? "warning" : "textSecondary"}
+          numberOfLines={2}
+        >
+          {detail}
+        </Txt>
         <View
           style={[
-            styles.fill,
-            { width: `${pct * 100}%` as any, backgroundColor: barColor },
-          ]}
-        />
-      </View>
-
-      {/* Numbers row */}
-      <View style={styles.row}>
-        <View style={styles.col}>
-          <Text style={[styles.amount, { color: colors.foreground }]}>
-            ${spent.toFixed(2)}
-          </Text>
-          <Text style={[styles.label, { color: colors.mutedForeground }]}>
-            spent
-          </Text>
-        </View>
-        <View style={styles.separator} />
-        <View style={styles.col}>
-          <Text style={[styles.amount, { color: colors.foreground }]}>
-            ${budget !== null ? budget.toFixed(2) : "—"}
-          </Text>
-          <Text style={[styles.label, { color: colors.mutedForeground }]}>
-            budget
-          </Text>
-        </View>
-        <View style={styles.separator} />
-        <View style={styles.col}>
-          <Text style={[styles.amount, { color: barColor }]}>
-            {isOver ? "−" : "+"}$
-            {remaining !== null ? Math.abs(remaining).toFixed(2) : "—"}
-          </Text>
-          <Text style={[styles.label, { color: colors.mutedForeground }]}>
-            {isOver ? "over" : "remaining"}
-          </Text>
-        </View>
-      </View>
-
-      {/* Status banner */}
-      {(isOver || isClose) && (
-        <View
-          style={[
-            styles.banner,
-            {
-              backgroundColor: isOver ? colors.destructive + "20" : "#F59E0B20",
-              borderColor: isOver ? colors.destructive + "40" : "#F59E0B40",
-            },
+            styles.track,
+            { backgroundColor: theme.colors.fill, marginTop: theme.space.xs },
           ]}
         >
-          <Feather
-            name={isOver ? "alert-circle" : "alert-triangle"}
-            size={13}
-            color={isOver ? colors.destructive : "#F59E0B"}
+          <View
+            style={[styles.fill, { width: `${clamped * 100}%`, backgroundColor: tone }]}
           />
-          <Text
-            style={[
-              styles.bannerText,
-              { color: isOver ? colors.destructive : "#F59E0B" },
-            ]}
-          >
-            {overAmount !== null
-              ? `$${Math.abs(overAmount).toFixed(2)} over budget this month`
-              : `${Math.round((1 - pct) * 100)}% remaining — approaching limit`}
-          </Text>
         </View>
-      )}
+      </View>
 
-      {/* Empty month note */}
-      {thisMonthFillUps.length === 0 && (
-        <Text style={[styles.noData, { color: colors.mutedForeground }]}>
-          No fill-ups logged this month yet.
-        </Text>
-      )}
+      {onEdit ? (
+        <Touchable
+          onPress={handleEdit}
+          scaleOnPress={false}
+          haptic="light"
+          accessibilityRole="button"
+          accessibilityLabel="Change monthly budget"
+          accessibilityHint="Opens settings where you can edit your monthly fuel budget"
+          style={[
+            styles.gear,
+            { minHeight: theme.platform.minTouch, minWidth: theme.platform.minTouch },
+          ]}
+        >
+          <Icon name={gearGlyph} size={18} color={theme.colors.textSecondary} />
+        </Touchable>
+      ) : null}
     </View>
   );
 }
 
+/**
+ * Spacing comes from `theme.space` at the render site rather than from here,
+ * so a row cannot be laid out one way here and another way on a screen that
+ * re-uses the component.
+ */
 const styles = StyleSheet.create({
-  card: {
-    borderRadius: 16,
-    borderWidth: 1,
-    padding: 16,
-    gap: 10,
-  },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  titleRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  title: { fontSize: 15, fontFamily: "Inter_600SemiBold" },
-  month: { fontSize: 12, fontFamily: "Inter_400Regular", marginTop: -4 },
-  track: {
-    height: 8,
-    borderRadius: 4,
-    overflow: "hidden",
-  },
-  fill: {
-    height: 8,
-    borderRadius: 4,
-    minWidth: 4,
-  },
-  row: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 0,
-  },
-  col: { flex: 1, alignItems: "center", gap: 2 },
-  separator: {
-    width: 1,
-    height: 32,
-    backgroundColor: "#00000015",
-  },
-  amount: { fontSize: 15, fontFamily: "Inter_700Bold" },
-  label: { fontSize: 11, fontFamily: "Inter_400Regular" },
-  banner: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 7,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderRadius: 10,
-    borderWidth: 1,
-  },
-  bannerText: { fontSize: 13, fontFamily: "Inter_500Medium", flex: 1 },
-  noData: {
-    fontSize: 12,
-    fontFamily: "Inter_400Regular",
-    textAlign: "center",
-  },
+  row: { flexDirection: "row", alignItems: "center" },
+  heading: { flex: 1 },
+  gear: { alignItems: "center", justifyContent: "center" },
+  track: { height: 3, borderRadius: 2, overflow: "hidden" },
+  fill: { height: 3, borderRadius: 2 },
 });
+
+export default BudgetCardComponent;

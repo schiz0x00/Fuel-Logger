@@ -135,6 +135,12 @@ const PAD_BOTTOM = 22;
  * A line with a scrubbable crosshair. Null points break the line rather than
  * being interpolated across, because a gap in fuel-economy history is a real
  * gap and smoothing over it would invent data.
+ *
+ * Every hook is above the empty-series return. A series that goes from empty to
+ * populated — switching range, logging the tank that completes an interval —
+ * would otherwise re-enter the component with a different number of hooks and
+ * throw, and the React Compiler (panicThreshold "all_errors") fails the bundle
+ * on the pattern outright.
  */
 export function LineChart({
   points,
@@ -150,6 +156,20 @@ export function LineChart({
   const [width, setWidth] = useState(0);
   const [active, setActive] = useState<number | null>(null);
 
+  const plotW = Math.max(0, width - PAD_LEFT - PAD_RIGHT);
+
+  const handleTouch = useCallback(
+    (locationX: number) => {
+      if (points.length === 0 || plotW <= 0) return;
+      const rel = locationX - PAD_LEFT;
+      const i = Math.round((rel / plotW) * (points.length - 1));
+      const clamped = Math.max(0, Math.min(points.length - 1, i));
+      setActive(clamped);
+      onScrub?.(points[clamped], clamped);
+    },
+    [onScrub, plotW, points],
+  );
+
   const values = points.map((p) => p.y).filter((y): y is number => y !== null);
   if (values.length === 0) {
     return <ChartEmpty message={emptyMessage} />;
@@ -162,7 +182,6 @@ export function LineChart({
   const max = rawMax + (pad || Math.abs(rawMax) * 0.05 || 1);
   const span = max - min || 1;
 
-  const plotW = Math.max(0, width - PAD_LEFT - PAD_RIGHT);
   const plotH = Math.max(0, height - PAD_TOP - PAD_BOTTOM);
   const xAt = (i: number) =>
     points.length <= 1
@@ -184,18 +203,6 @@ export function LineChart({
     run.push({ index: i, x: xAt(i), y: yAt(p.y) });
   });
   if (run.length > 0) runs.push(run);
-
-  const handleTouch = useCallback(
-    (locationX: number) => {
-      if (points.length === 0 || plotW <= 0) return;
-      const rel = locationX - PAD_LEFT;
-      const i = Math.round((rel / plotW) * (points.length - 1));
-      const clamped = Math.max(0, Math.min(points.length - 1, i));
-      setActive(clamped);
-      onScrub?.(points[clamped], clamped);
-    },
-    [onScrub, plotW, points],
-  );
 
   const activePoint = active !== null ? points[active] : null;
 
@@ -390,11 +397,21 @@ export interface BarDatum {
   muted?: boolean;
 }
 
+/**
+ * The default bar label, hoisted to module scope.
+ *
+ * As a default parameter it is a fresh arrow function on every render, which
+ * is not a value the React Compiler can memoise — it fails to lower the
+ * expression and, under `panicThreshold: "all_errors"`, takes the bundle down.
+ * A named module-scope function is both stable and referentially transparent.
+ */
+const defaultBarFormat = (v: number): string => formatTick(v);
+
 export function BarChart({
   data,
   color,
   height = 180,
-  format = (v: number) => formatTick(v),
+  format = defaultBarFormat,
   highlightLast = true,
   emptyMessage,
 }: {

@@ -17,11 +17,12 @@ import {
   type ViewStyle,
 } from "react-native";
 import Animated, {
-  runOnUI,
+  type SharedValue,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
 } from "react-native-reanimated";
+import { scheduleOnUI } from "react-native-worklets";
 
 import { useTheme, type Theme } from "@/theme";
 
@@ -35,6 +36,18 @@ import { useTheme, type Theme } from "@/theme";
  */
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+
+/** Press-scale worklets. Defined at module scope so the UI thread is handed the
+ *  same compiled worklet for every control rather than one per render. */
+const pressInWorklet = (scale: SharedValue<number>) => {
+  "worklet";
+  scale.value = withSpring(0.97, { damping: 20, stiffness: 400 });
+};
+
+const pressOutWorklet = (scale: SharedValue<number>) => {
+  "worklet";
+  scale.value = withSpring(1, { damping: 18, stiffness: 320 });
+};
 
 /**
  * Diameter of the Material floating action button, in points.
@@ -217,19 +230,16 @@ export function Touchable({
 
   const pressedFill = pressedBackgroundColor ?? theme.colors.fill;
 
-  // These are worklets: the press feedback must run on the UI thread, or the
-  // scale-up animates a frame late against a scroll. runOnUI is what lets a
-  // JS-thread Pressable event reach a shared value without crossing back —
+  // Press feedback has to reach the UI thread, or the scale-down animates a
+  // frame late against a fast scroll. scheduleOnUI (which supersedes the
+  // deprecated runOnUI) is what carries a JS-thread Pressable event across —
   // and it is also what keeps the React Compiler from treating the shared
   // value as a mutation of something it has memoised as immutable.
   const handlePressIn = useCallback<NonNullable<PressableProps["onPressIn"]>>(
     (e) => {
       if (haptic !== "none") fireHaptic(haptic);
       if (scaleOnPress) {
-        runOnUI(() => {
-          "worklet";
-          scale.value = withSpring(0.97, { damping: 20, stiffness: 400 });
-        })();
+        scheduleOnUI(pressInWorklet, scale);
       }
       onPressIn?.(e);
     },
@@ -238,10 +248,7 @@ export function Touchable({
 
   const handlePressOut = useCallback(() => {
     if (!scaleOnPress) return;
-    runOnUI(() => {
-      "worklet";
-      scale.value = withSpring(1, { damping: 18, stiffness: 320 });
-    })();
+    scheduleOnUI(pressOutWorklet, scale);
   }, [scale, scaleOnPress]);
 
   return (

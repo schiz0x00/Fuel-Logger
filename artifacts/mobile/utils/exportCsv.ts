@@ -3,6 +3,7 @@ import { Platform } from "react-native";
 import { buildBackup, type BackupFile } from "@/utils/dataValidation";
 import type { DerivedFillUp } from "@/utils/analytics";
 import type { PersistedSettings } from "@/types";
+import { DEFAULT_CURRENCY, isSupportedCurrency } from "@/utils/currency";
 import {
   distanceLabel,
   efficiencyLabel,
@@ -21,6 +22,11 @@ import {
  * unit, so the column headers are labelled from that same unit. Labelling them
  * from a record's STORED unit instead put kilometres under a "mi" header the
  * moment the user logged in one system and displayed in the other.
+ *
+ * Costs travel as bare numbers — a spreadsheet has to be able to sum them —
+ * so the file states the currency in its own column. Without it a € export
+ * and a $ export were byte-identical, and the only thing telling them apart
+ * was a number nobody could place.
  */
 
 function escapeCell(val: string | number | null | undefined): string {
@@ -44,10 +50,20 @@ function row(...cells: (string | number | null | undefined)[]): string {
   return cells.map(escapeCell).join(",");
 }
 
+/**
+ * `currency` is required, not defaulted. A default made a forgotten argument
+ * silent: one call site omitted it and every exported file said `USD` whatever
+ * the user had picked. A compile error is the cheap way to say that.
+ */
 export function buildCsv(
   rows: DerivedFillUp[],
   displayUnit: UnitSystem,
+  currency: string,
 ): string {
+  // An unrecognised code would put a blank in the only column saying what the
+  // money is in, which is worse than naming a real currency.
+  const money = isSupportedCurrency(currency) ? currency : DEFAULT_CURRENCY;
+
   const header = row(
     "Date",
     "Odometer",
@@ -57,6 +73,7 @@ export function buildCsv(
     "Volume Unit",
     "Price Per Unit",
     "Price Unit",
+    "Currency",
     "Total Cost",
     "Efficiency",
     "Efficiency Unit",
@@ -79,6 +96,7 @@ export function buildCsv(
       volumeLabel(displayUnit),
       num(d.pricePerUnit, 4),
       priceLabel(displayUnit),
+      money,
       num(d.fillUp.totalCost, 2),
       num(d.efficiency, 2),
       d.efficiency === null ? "" : efficiencyLabel(displayUnit),
@@ -146,10 +164,11 @@ async function writeAndShare(
 export async function shareCsv(
   rows: DerivedFillUp[],
   displayUnit: UnitSystem,
+  currency: string,
 ): Promise<void> {
   if (rows.length === 0) throw new Error("There is nothing to export yet.");
   await writeAndShare(
-    buildCsv(rows, displayUnit),
+    buildCsv(rows, displayUnit, currency),
     "fuel-history.csv",
     "text/csv",
     "Export Fill-Up History",

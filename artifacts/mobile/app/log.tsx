@@ -32,9 +32,11 @@ import {
 } from "@/components/ui";
 import { useFuel } from "@/context/FuelContext";
 import { useSettings } from "@/context/SettingsContext";
+import { useMoney } from "@/hooks/useMoney";
 import { useTheme } from "@/theme";
 import type { FillUp, FuelGrade } from "@/types";
 import { convertPricePerUnit, summariseStations } from "@/utils/analytics";
+import { moneyLabel } from "@/utils/currency";
 import {
   computeEfficiency,
   convertDistance,
@@ -100,10 +102,9 @@ function parseLocalizedNumber(raw: string): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
-function formatMoney(value: number): string {
-  const sign = value < 0 ? "-" : "";
-  return `${sign}$${Math.abs(value).toFixed(2)}`;
-}
+// Money is formatted by useMoney() inside the form that spends it, so every
+// amount on this screen follows the currency the user picked. There is no
+// module-scope money helper here to fall out of step with the setting.
 
 function formatNumber(value: number, digits = 0): string {
   return value.toLocaleString(undefined, { maximumFractionDigits: digits });
@@ -274,10 +275,17 @@ function FieldRow({
   );
 }
 
-function FieldLabel({ children }: { children: React.ReactNode }) {
+function FieldLabel({
+  children,
+  suffix,
+}: {
+  children: React.ReactNode;
+  suffix?: string;
+}) {
   return (
     <Txt variant="subhead" color="textSecondary">
       {children}
+      {typeof suffix === "string" && suffix !== "" ? ` (${suffix})` : ""}
     </Txt>
   );
 }
@@ -297,6 +305,7 @@ function Field({
   onSubmitEditing,
   inputRef,
   multiline,
+  suffix,
 }: {
   label: string;
   value: string;
@@ -312,13 +321,19 @@ function Field({
   onSubmitEditing?: () => void;
   inputRef?: React.RefObject<TextInput | null>;
   multiline?: boolean;
+  /** A unit marker on the label, e.g. the currency symbol on a price field. */
+  suffix?: string;
 }) {
   const theme = useTheme();
   const icon = useIconName();
   const hasError = typeof error === "string" && error !== "";
+  // The visible label carries the suffix, so the spoken one must too —
+  // otherwise VoiceOver reads "Total" and never says which currency.
+  const spokenLabel =
+    typeof suffix === "string" && suffix !== "" ? `${label}, ${suffix}` : label;
   return (
     <View style={styles.fieldBlock}>
-      <FieldLabel>{label}</FieldLabel>
+      <FieldLabel suffix={suffix}>{label}</FieldLabel>
       <TextInput
         ref={inputRef}
         value={value}
@@ -346,7 +361,7 @@ function Field({
         returnKeyType={multiline === true ? "default" : returnKeyType}
         onSubmitEditing={onSubmitEditing}
         selectionColor={theme.colors.primary}
-        accessibilityLabel={label}
+        accessibilityLabel={spokenLabel}
         style={[
           styles.input,
           theme.type.body,
@@ -1037,6 +1052,9 @@ function LogForm({ record }: { record: FillUp | null }) {
 
   const { addFillUp, updateFillUp, chain } = useFuel();
   const { activeVehicle, activeVehicleId, unitSystem, trips } = useSettings();
+  // format = a total the user paid, formatUnit = a price per gallon/litre.
+  // Both are memoised on the currency code, so the memos below stay stable.
+  const { format, formatUnit, code } = useMoney();
 
   const isEditing = record !== null;
 
@@ -1324,10 +1342,10 @@ function LogForm({ record }: { record: FillUp | null }) {
     if (enteredTotal === null) return "That is not a number.";
     if (enteredTotal <= 0) return "Must be greater than zero.";
     if (totalMismatch && !totalOverrideConfirmed) {
-      return `Disagrees with ${volume?.toFixed(2) ?? "—"} ${volLabel} × ${formatMoney(price ?? 0)} ${prLabel}. Choose which number to keep.`;
+      return `Disagrees with ${volume?.toFixed(2) ?? "—"} ${volLabel} × ${formatUnit(price)} ${prLabel}. Choose which number to keep.`;
     }
     return null;
-  }, [totalInput, enteredTotal, totalMismatch, totalOverrideConfirmed, volume, price, volLabel, prLabel]);
+  }, [totalInput, enteredTotal, totalMismatch, totalOverrideConfirmed, volume, price, volLabel, prLabel, formatUnit]);
 
   const showOdometerError = (touched.odometer || attempted) && odometerError !== null;
   const showVolumeError = (touched.volume || attempted) && volumeError !== null;
@@ -1359,10 +1377,11 @@ function LogForm({ record }: { record: FillUp | null }) {
     if (calculatedTotal === null) {
       return "Calculated from volume and price. Type the receipt total to override it.";
     }
-    const formula = `${volume?.toFixed(2) ?? "—"} ${volLabel} × ${formatMoney(price ?? 0)} ${prLabel} = ${formatMoney(calculatedTotal)}`;
+    const difference = enteredTotal === null ? null : enteredTotal - calculatedTotal;
+    const formula = `${volume?.toFixed(2) ?? "—"} ${volLabel} × ${formatUnit(price)} ${prLabel} = ${format(calculatedTotal)}`;
     if (!hasOverride) return `Calculated: ${formula}`;
     if (totalMismatch) {
-      return `${formula}, but you entered ${formatMoney(enteredTotal ?? 0)} — a difference of ${formatMoney((enteredTotal ?? 0) - calculatedTotal)}.`;
+      return `${formula}, but you entered ${format(enteredTotal)} — a difference of ${format(difference)}.`;
     }
     return `Matches ${formula}.`;
   }, [
@@ -1375,6 +1394,8 @@ function LogForm({ record }: { record: FillUp | null }) {
     hasOverride,
     totalMismatch,
     enteredTotal,
+    format,
+    formatUnit,
   ]);
 
   const odometerHint = useMemo(() => {
@@ -1385,13 +1406,13 @@ function LogForm({ record }: { record: FillUp | null }) {
 
   const stationHint = useMemo(() => {
     if (stationSummary !== null) {
-      return `You have paid ${formatMoney(stationSummary.avgPricePerUnit)} ${prLabel} on average over ${stationSummary.count} fill-ups.`;
+      return `You have paid ${formatUnit(stationSummary.avgPricePerUnit)} ${prLabel} on average over ${stationSummary.count} fill-ups.`;
     }
     if (stationGrade !== null) {
       return `You have always used ${GRADE_LABEL[stationGrade]} here.`;
     }
     return "Name a station to compare its price against the others you use.";
-  }, [stationSummary, stationGrade, prLabel]);
+  }, [stationSummary, stationGrade, prLabel, formatUnit]);
 
   // ── Dirty tracking ───────────────────────────────────────────────────────
   //
@@ -1718,6 +1739,7 @@ function LogForm({ record }: { record: FillUp | null }) {
           <FieldRow divided>
             <Field
               label="Price per unit"
+              suffix={moneyLabel(code)}
               value={priceInput}
               onChangeText={(v) => {
                 setPriceInput(v);
@@ -1737,6 +1759,7 @@ function LogForm({ record }: { record: FillUp | null }) {
           <FieldRow divided>
             <Field
               label="Total"
+              suffix={moneyLabel(code)}
               value={totalInput}
               onChangeText={setTotalInput}
               placeholder={calculatedTotal === null ? "Auto-calculated" : calculatedTotal.toFixed(2)}
@@ -1751,14 +1774,14 @@ function LogForm({ record }: { record: FillUp | null }) {
               {totalMismatch ? (
                 <>
                   <InlineAction
-                    label={`Use ${formatMoney(calculatedTotal ?? 0)}`}
+                    label={`Use ${format(calculatedTotal)}`}
                     onPress={() => {
                       setTotalInput((calculatedTotal ?? 0).toFixed(2));
                       setTotalOverrideConfirmed(false);
                     }}
                   />
                   <InlineAction
-                    label={`Keep ${formatMoney(enteredTotal ?? 0)}`}
+                    label={`Keep ${format(enteredTotal)}`}
                     tone="bad"
                     onPress={() => {
                       Haptics.selectionAsync();
@@ -1769,7 +1792,7 @@ function LogForm({ record }: { record: FillUp | null }) {
               ) : null}
               {!totalMismatch && hasOverride && calculatedTotal !== null ? (
                 <InlineAction
-                  label={`Use ${formatMoney(calculatedTotal)}`}
+                  label={`Use ${format(calculatedTotal)}`}
                   onPress={() => {
                     setTotalInput(calculatedTotal.toFixed(2));
                     setTotalOverrideConfirmed(false);

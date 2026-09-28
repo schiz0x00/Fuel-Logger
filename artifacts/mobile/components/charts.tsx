@@ -116,12 +116,47 @@ export function formatTick(value: number, unit?: string): string {
   return unit ? `${text} ${unit}` : text;
 }
 
+/**
+ * The default value formatter, hoisted to module scope.
+ *
+ * As a default parameter it is a fresh arrow function on every render, which
+ * is not a value the React Compiler can memoise — it fails to lower the
+ * expression and, under `panicThreshold: "all_errors"`, takes the bundle down.
+ * A named module-scope function is both stable and referentially transparent.
+ */
+const defaultValueFormat = (value: number): string => formatTick(value);
+
+/**
+ * `formatTick` with the unit appended, for any formatter.
+ *
+ * Keeping the unit here rather than inside each formatter is what lets a
+ * currency formatter be dropped in without having to re-learn how to suffix
+ * "per gal" — and it makes the default path byte-identical to the old
+ * `formatTick(value, unit)`.
+ */
+function withUnit(
+  format: (value: number) => string,
+  value: number,
+  unit?: string,
+): string {
+  const text = format(value);
+  return unit ? `${text} ${unit}` : text;
+}
+
 // ─── Line chart ─────────────────────────────────────────────────────────────
 
 export interface LineChartProps {
   points: Point[];
   color: string;
   unit?: string;
+  /**
+   * How a plotted value is rendered — the axis extremes, the scrub tooltip and
+   * the range read out loud. Defaults to `formatTick`, which knows nothing
+   * about money, so any series plotted in currency must pass the screen's
+   * `useMoney` formatter here or the chart will speak a different currency
+   * from the readout sitting directly beneath it.
+   */
+  format?: (value: number) => string;
   /** Drawn as a dashed reference — usually the user's own average. */
   reference?: { value: number; label: string } | null;
   height?: number;
@@ -151,6 +186,7 @@ export function LineChart({
   points,
   color,
   unit,
+  format = defaultValueFormat,
   reference,
   height = 180,
   anomalyIndices,
@@ -237,7 +273,7 @@ export function LineChart({
       }}
       accessible
       accessibilityRole="image"
-      accessibilityLabel={`Line chart. ${points.length} points, ranging ${formatTick(rawMin, unit)} to ${formatTick(rawMax, unit)}.`}
+      accessibilityLabel={`Line chart. ${points.length} points, ranging ${withUnit(format, rawMin, unit)} to ${withUnit(format, rawMax, unit)}.`}
     >
       {activePoint && active !== null ? (
         <View style={styles.tooltip} pointerEvents="none">
@@ -245,7 +281,7 @@ export function LineChart({
             {activePoint.label ?? `#${active + 1}`}
           </Text>
           <Text style={[theme.type.footnote, { color: color }]}>
-            {activePoint.y === null ? "—" : `${formatTick(activePoint.y, unit)}`}
+            {activePoint.y === null ? "—" : withUnit(format, activePoint.y, unit)}
           </Text>
         </View>
       ) : null}
@@ -350,13 +386,13 @@ export function LineChart({
           <SvgLabel
             x={2}
             y={yAt(max) + 8}
-            text={formatTick(max, undefined)}
+            text={format(max)}
             color={theme.colors.textTertiary}
           />
           <SvgLabel
             x={2}
             y={yAt(min) + 3}
-            text={formatTick(min, undefined)}
+            text={format(min)}
             color={theme.colors.textTertiary}
           />
           <SvgLabel
@@ -416,27 +452,30 @@ export interface BarDatum {
 }
 
 /**
- * The default bar label, hoisted to module scope.
+ * `format` is required, and there is no currency-less default.
  *
- * As a default parameter it is a fresh arrow function on every render, which
- * is not a value the React Compiler can memoise — it fails to lower the
- * expression and, under `panicThreshold: "all_errors"`, takes the bundle down.
- * A named module-scope function is both stable and referentially transparent.
+ * The obvious default — `formatTick` — is a bare number formatter, and a chart
+ * that fell back to it would draw its bars, its tooltip and its axis in no
+ * currency at all while the readout beneath it spoke the user's. Making the
+ * caller name the formatter turns that silent wrong answer into a type error,
+ * which is the only kind that gets fixed. A default parameter would also be a
+ * fresh arrow function on every render, which the React Compiler cannot
+ * memoise — under `panicThreshold: "all_errors"` it takes the bundle down.
  */
-const defaultBarFormat = (v: number): string => formatTick(v);
-
 export function BarChart({
   data,
   color,
   height = 180,
-  format = defaultBarFormat,
+  format,
   highlightLast = true,
   emptyMessage,
 }: {
   data: BarDatum[];
   color: string;
   height?: number;
-  format?: (v: number) => string;
+  /** Renders every value: the axis labels, the tap tooltip, the bar label and
+   *  the spoken maximum. One formatter, so they cannot disagree. */
+  format: (v: number) => string;
   highlightLast?: boolean;
   emptyMessage?: string;
 }) {
@@ -493,7 +532,7 @@ export function BarChart({
                 <SvgLabelText
                   x={2}
                   y={y - 3}
-                  text={formatTick(t)}
+                  text={format(t)}
                   color={theme.colors.textTertiary}
                 />
               </G>

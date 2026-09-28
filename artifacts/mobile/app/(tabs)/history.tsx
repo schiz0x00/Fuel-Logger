@@ -40,6 +40,7 @@ import {
 } from "@/components/ui";
 import { useFuel } from "@/context/FuelContext";
 import { useSettings } from "@/context/SettingsContext";
+import { useMoney } from "@/hooks/useMoney";
 import { useTheme } from "@/theme";
 import type { DerivedFillUp } from "@/utils/analytics";
 import { shareCsv } from "@/utils/exportCsv";
@@ -60,7 +61,10 @@ import { FUEL_GRADES } from "@/types";
  * `useMemo` whose dependencies are narrow, because the screen is measured at
  * 5,000 rows:
  *
- *  1. Every `Intl` formatter is a module-level constant. Calling
+ *  1. Every `Intl` formatter is a module-level constant — except the currency
+ *     one, which cannot be, because its code is a user setting. That lives in
+ *     `useMoney`, which memoises on the code and caches the underlying
+ *     `Intl.NumberFormat`. Calling
  *     `toLocaleDateString(undefined, {...})` builds a fresh `Intl.DateTimeFormat`
  *     on every single call — the previous version did that once per row per
  *     keystroke and measured 31.5 ms at 1,000 rows.
@@ -74,12 +78,12 @@ import { FUEL_GRADES } from "@/types";
  */
 
 // ─── Formatters. Module scope: constructing these is the expensive part. ────
+//
+// Money is deliberately absent from this list. A currency formatter cannot be
+// a module constant, because the code it formats in is a user setting, and it
+// is memoised on the code inside `useMoney` instead — see the row model below.
 
 const nfInt = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
-const nfMoney = new Intl.NumberFormat(undefined, {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
 const nfVolume = new Intl.NumberFormat(undefined, {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
@@ -313,6 +317,7 @@ export default function HistoryScreen() {
   const insets = useSafeAreaInsets();
   const { chain, deleteFillUp, loading } = useFuel();
   const { activeVehicle, unitSystem } = useSettings();
+  const { format: formatMoney, code: currencyCode } = useMoney();
 
   const [prefs, setPrefs] = useState<HistoryPrefs>(DEFAULT_PREFS);
   const [prefsLoaded, setPrefsLoaded] = useState(false);
@@ -381,7 +386,11 @@ export default function HistoryScreen() {
       const cost = Number.isFinite(fillUp.totalCost) ? fillUp.totalCost : 0;
       const odometerLabel = `${nfInt.format(Math.round(derived.odometer))} ${distUnit}`;
       const volumeLabel = `${nfVolume.format(derived.volume)} ${volUnit}`;
-      const costLabel = `$${nfMoney.format(cost)}`;
+      // Formatted here, in the one pass that already runs per row, rather than
+      // at render: the same string then serves the visible figure and the
+      // spoken label, so VoiceOver cannot say a different currency from the one
+      // on screen. It is rebuilt when the currency setting changes.
+      const costLabel = formatMoney(cost);
 
       // A partial never ends an interval, the first full tank has nothing to
       // measure against, and a full tank whose interval came out too short (or
@@ -452,7 +461,7 @@ export default function HistoryScreen() {
     }
 
     return out;
-  }, [chain, unitSystem]);
+  }, [chain, unitSystem, formatMoney]);
 
   // ── Filter, sort, group. The only per-keystroke work in the file. ────────
 
@@ -586,7 +595,7 @@ export default function HistoryScreen() {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     // No try/catch, no finally: Hermes V1 cannot lower either, and the whole
     // bundle fails to build if you try.
-    const failure = shareCsv(exportRows, unitSystem).then(
+    const failure = shareCsv(exportRows, unitSystem, currencyCode).then(
       () => null,
       (error: unknown) => (error instanceof Error ? error : new Error("Export failed.")),
     );
@@ -598,7 +607,7 @@ export default function HistoryScreen() {
       }
       showAlert("Export failed", error.message);
     });
-  }, [exportRows, unitSystem]);
+  }, [exportRows, unitSystem, currencyCode]);
 
   const openLog = useCallback(() => {
     router.push("/log");

@@ -18,8 +18,10 @@ import {
 } from "@/components/ui";
 import { useFuel } from "@/context/FuelContext";
 import { useSettings } from "@/context/SettingsContext";
+import { useMoney } from "@/hooks/useMoney";
 import { useTheme } from "@/theme";
 import type { Trip } from "@/types";
+import { moneyLabel } from "@/utils/currency";
 import { convertDistance, distanceLabel, type UnitSystem } from "@/utils/units";
 
 /**
@@ -84,10 +86,9 @@ function sameNumber(raw: string, stored: number | undefined): boolean {
   return parsed !== null && Math.abs(parsed - stored) < 1e-6;
 }
 
-function formatMoney(value: number): string {
-  const sign = value < 0 ? "-" : "";
-  return `${sign}$${Math.abs(value).toFixed(2)}`;
-}
+// Money on this screen goes through useMoney() inside TripForm, so the cost a
+// trip was logged at follows the currency the user picked. There is no
+// module-scope money helper here to fall out of step with that setting.
 
 function Decorative({ children }: { children: React.ReactNode }) {
   return (
@@ -164,6 +165,10 @@ function Field({
   const theme = useTheme();
   const icon = useIconName();
   const hasError = typeof error === "string" && error !== "";
+  // The visible label carries the suffix, so the spoken one must too —
+  // otherwise VoiceOver reads "Cost" and never says which currency.
+  const spokenLabel =
+    typeof suffix === "string" && suffix !== "" ? `${label}, ${suffix}` : label;
   return (
     <View style={styles.fieldBlock}>
       <Txt variant="subhead" color="textSecondary">
@@ -195,7 +200,7 @@ function Field({
         returnKeyType={multiline === true ? "default" : "next"}
         onSubmitEditing={onSubmitEditing}
         selectionColor={theme.colors.primary}
-        accessibilityLabel={label}
+        accessibilityLabel={spokenLabel}
         style={[
           styles.input,
           theme.type.body,
@@ -331,6 +336,9 @@ function TripForm({ trip }: { trip: Trip | null }) {
 
   const { chain } = useFuel();
   const { addTrip, updateTrip, endTrip, activeVehicle, activeVehicleId, unitSystem } = useSettings();
+  // format = a total the user paid; code so the cost field can say which
+  // currency the number under the user's fingers is meant to be.
+  const { format, code } = useMoney();
 
   const isEditing = trip !== null;
 
@@ -658,7 +666,7 @@ function TripForm({ trip }: { trip: Trip | null }) {
           <FieldRow>
             <Field
               label="Cost"
-              suffix="dollars"
+              suffix={moneyLabel(code)}
               value={costInput}
               onChangeText={setCostInput}
               placeholder="142.50"
@@ -669,7 +677,7 @@ function TripForm({ trip }: { trip: Trip | null }) {
               hint={
                 cost === null
                   ? "Tolls, parking, and anything else the trip cost you."
-                  : `Recorded as ${formatMoney(cost)}.`
+                  : `Recorded as ${format(cost)}.`
               }
             />
           </FieldRow>

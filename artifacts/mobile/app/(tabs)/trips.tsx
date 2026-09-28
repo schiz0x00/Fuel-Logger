@@ -6,6 +6,7 @@ import { ActivityIndicator, Alert, FlatList, StyleSheet, View } from "react-nati
 import { Button, Card, EmptyState, Icon, SectionHeader, Touchable, Txt } from "@/components/ui";
 import { useFuel } from "@/context/FuelContext";
 import { useSettings } from "@/context/SettingsContext";
+import { useMoney } from "@/hooks/useMoney";
 import { useTheme } from "@/theme";
 import type { Trip } from "@/types";
 import {
@@ -67,24 +68,21 @@ function formatDistanceValue(value: number): string {
   return value.toLocaleString(undefined, { maximumFractionDigits: 0 });
 }
 
-function formatMoney(value: number): string {
-  return `$${value.toLocaleString(undefined, {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
-}
-
 /**
  * Four numbers read as one sentence, so VoiceOver announces them together
  * instead of making the user swipe through four fragments.
  */
 function TripFigures({ view, unitSystem }: { view: TripView; unitSystem: UnitSystem }) {
   const theme = useTheme();
+  const { format: formatMoney } = useMoney();
   const distLabel = distanceLabel(unitSystem);
   const effLabel = efficiencyLabel(unitSystem);
 
   const distance = view.distance === null ? "—" : formatDistanceValue(view.distance);
-  const cost = view.cost === null ? "—" : formatMoney(view.cost);
+  // The formatter renders an em dash for a null cost, which is the same answer
+  // the guard used to give, and it carries the user's currency into the spoken
+  // label below — the sentence and the figure cannot disagree.
+  const cost = formatMoney(view.cost);
   const efficiency =
     view.stats.avgEfficiency === null ? "—" : view.stats.avgEfficiency.toFixed(1);
   const count = view.stats.fillUpCount;
@@ -157,6 +155,7 @@ const TripCard = React.memo(function TripCard({
 }) {
   const theme = useTheme();
   const icon = useIconName();
+  const { format: formatMoney } = useMoney();
   const { trip, stats } = view;
   const isActive = trip.endedAt === undefined;
   const distLabel = distanceLabel(unitSystem);

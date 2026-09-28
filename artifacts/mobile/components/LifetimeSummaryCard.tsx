@@ -2,6 +2,7 @@ import React, { memo, useCallback, useMemo } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 
 import { Icon, InsetGroup, SectionHeader, Touchable, Txt } from "@/components/ui";
+import { useMoney } from "@/hooks/useMoney";
 import { useTheme } from "@/theme";
 import type { DerivedFillUp, FuelStats } from "@/utils/analytics";
 import {
@@ -33,12 +34,6 @@ export interface LifetimeSummaryCardProps {
   onViewAll?: () => void;
 }
 
-const CURRENCY_SYMBOL = "$";
-const money0 = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
-const money3 = new Intl.NumberFormat(undefined, {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 3,
-});
 const whole = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
 const oneDp = new Intl.NumberFormat(undefined, {
   minimumFractionDigits: 1,
@@ -99,6 +94,7 @@ function LifetimeSummaryCardComponent({
   onViewAll,
 }: LifetimeSummaryCardProps) {
   const theme = useTheme();
+  const money = useMoney();
 
   const distLabel = distanceLabel(unitSystem);
   const volLabel = volumeLabel(unitSystem);
@@ -128,9 +124,17 @@ function LifetimeSummaryCardComponent({
     return { value: bestValue, measured };
   }, [chain, higherIsBetter]);
 
+  // Hooks must all run before the early return below: on a fresh install the
+  // chain is empty and the card returns null, so a hook declared after the
+  // branch would mount only on the second render and React would throw
+  // "Rendered more hooks than during the previous render".
+  const handleViewAll = useCallback(() => {
+    if (onViewAll) onViewAll();
+  }, [onViewAll]);
+
   if (!hasAnything) return null;
 
-  const spendText = `${CURRENCY_SYMBOL}${money0.format(stats.totalSpent)}`;
+  const spendText = money.formatCompact(stats.totalSpent);
   const distanceText = `${whole.format(stats.totalDistance)} ${distLabel}`;
   const volumeText = `${whole.format(stats.totalVolume)} ${volLabel}`;
 
@@ -173,13 +177,9 @@ function LifetimeSummaryCardComponent({
     value:
       stats.costPerDistance === null
         ? "Not enough data yet"
-        : `${CURRENCY_SYMBOL}${money3.format(stats.costPerDistance)} per ${distLabel}`,
+        : `${money.formatUnit(stats.costPerDistance)} per ${distLabel}`,
     caption: "what the fuel cost you to drive",
   };
-
-  const handleViewAll = useCallback(() => {
-    if (onViewAll) onViewAll();
-  }, [onViewAll]);
 
   return (
     <View>

@@ -12,6 +12,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { KeyboardAwareScrollViewCompat } from "@/components/KeyboardAwareScrollViewCompat";
 import { Button, Txt, Touchable } from "@/components/ui";
 import { useSettings } from "@/context/SettingsContext";
+import { useMoney } from "@/hooks/useMoney";
+import { currencySymbol } from "@/utils/currency";
 import type { UnitSystem } from "@/utils/units";
 import { distanceLabel, efficiencyLabel, priceLabel, volumeLabel } from "@/utils/units";
 import { useTheme } from "@/theme";
@@ -36,6 +38,7 @@ export default function OnboardingScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { addVehicle, completeOnboarding, unitSystem } = useSettings();
+  const { formatUnit, code } = useMoney();
 
   const [step, setStep] = useState<Step>("welcome");
   const [units, setUnits] = useState<UnitSystem>(unitSystem);
@@ -47,6 +50,11 @@ export default function OnboardingScreen() {
     units === "imperial"
       ? (SAMPLE.distance / SAMPLE.volume).toFixed(1)
       : ((SAMPLE.volume / SAMPLE.distance) * 100).toFixed(1);
+
+  // The welcome copy sits next to a glyph standing in for "money". A user
+  // whose fuel is priced in euros should not meet a dollar sign on the very
+  // first screen, so the glyph borrows their own symbol.
+  const symbol = currencySymbol(code);
 
   function finish() {
     const trimmed = name.trim();
@@ -92,13 +100,13 @@ export default function OnboardingScreen() {
 
             <View style={styles.points}>
               {[
-                ["activity", "Real fuel economy, measured tank to tank"],
-                ["dollar-sign", "Cost per mile, monthly and lifetime"],
-                ["tool", "Service history and reminders"],
+                ["economy", "Real fuel economy, measured tank to tank"],
+                ["money", "Cost per mile, monthly and lifetime"],
+                ["service", "Service history and reminders"],
               ].map(([icon, text]) => (
                 <View key={text} style={styles.point}>
                   <Text style={[styles.pointGlyph, { color: theme.colors.primary }]}>
-                    {icon === "activity" ? "↗" : icon === "dollar-sign" ? "$" : "✓"}
+                    {icon === "economy" ? "↗" : icon === "money" ? symbol : "✓"}
                   </Text>
                   <Txt variant="subhead" color="textSecondary" style={styles.pointText}>
                     {text}
@@ -148,7 +156,7 @@ export default function OnboardingScreen() {
                 </Txt>
               </Txt>
               <Txt variant="footnote" color="textSecondary">
-                {SAMPLE.volume} {volumeLabel(units)} at ${SAMPLE.price.toFixed(2)}
+                {SAMPLE.volume} {volumeLabel(units)} at {formatUnit(SAMPLE.price)}
                 {priceLabel(units)} covering {SAMPLE.distance} {distanceLabel(units)}
               </Txt>
             </View>

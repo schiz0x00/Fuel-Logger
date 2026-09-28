@@ -4,6 +4,7 @@ import { StyleSheet, Text, View } from "react-native";
 import { Card, Stat } from "@/components/ui";
 import { DecoIcon } from "@/components/stats-Deco";
 import { number } from "@/components/stats-utils";
+import { useMoney } from "@/hooks/useMoney";
 import { distanceLabel, volumeLabel, type UnitSystem } from "@/utils/units";
 import { formatDaysUntil, formatShortDate, type ForecastResult } from "@/utils/forecast";
 import { useTheme } from "@/theme";
@@ -26,6 +27,7 @@ function ForecastCardImpl({
   unitSystem: UnitSystem;
 }) {
   const theme = useTheme();
+  const money = useMoney();
   const dist = distanceLabel(unitSystem);
   const vol = volumeLabel(unitSystem);
 
@@ -91,10 +93,10 @@ function ForecastCardImpl({
             ]}
           >
             <Text style={[theme.type.title3, { color: theme.colors.primary }]}>
-              {forecast.estimatedCost.toFixed(2)}
+              {money.format(forecast.estimatedCost)}
             </Text>
             <Text style={[theme.type.micro, { color: theme.colors.textSecondary }]}>
-              $ ESTIMATED
+              ESTIMATED
             </Text>
           </View>
         ) : null}

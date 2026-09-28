@@ -23,7 +23,6 @@ import {
   type SeriesPoint,
   bucketByYear,
   describeTrend,
-  money,
   monthsSpanned,
   number,
   rangeOption,
@@ -32,7 +31,7 @@ import {
   sliceRange,
 } from "@/components/stats-utils";
 import { useFuel } from "@/context/FuelContext";
-import { type BarDatum } from "@/components/charts";
+import { type BarDatum, formatTick } from "@/components/charts";
 import {
   bucketByMonth,
   computeStats,
@@ -42,6 +41,7 @@ import {
 } from "@/utils/analytics";
 import { computeForecast } from "@/utils/forecast";
 import { useSettings } from "@/context/SettingsContext";
+import { useMoney } from "@/hooks/useMoney";
 import {
   distanceLabel,
   efficiencyLabel,
@@ -119,6 +119,11 @@ export default function StatsScreen() {
     activeVehicleId,
     maintenanceRecords,
   } = useSettings();
+
+  // Every price on this screen goes through these, so switching currency in
+  // Settings re-renders all of it in the user's own currency rather than the
+  // dollar the app used to assume.
+  const { format, formatCompact, formatUnit } = useMoney();
 
   const [range, setRange] = useState<RangeKey>("1y");
   // Read once. A range boundary that moved between two renders of the same
@@ -254,12 +259,12 @@ export default function StatsScreen() {
         return {
           label: shortDate(d.fillUp.date),
           value: price,
-          valueText: price === null ? "No price recorded" : `${money(price, 3)} per ${vol}`,
-          detail: `${number(d.volume, 1)} ${vol} · ${money(cost, 2)} paid`,
+          valueText: price === null ? "No price recorded" : `${formatUnit(price)} per ${vol}`,
+          detail: `${number(d.volume, 1)} ${vol} · ${format(cost)} paid`,
           date: d.fillUp.date,
         };
       }),
-    [priceIndices, rangeChain, vol],
+    [priceIndices, rangeChain, vol, formatUnit, format],
   );
 
   /**
@@ -316,17 +321,17 @@ export default function StatsScreen() {
           valueText:
             perDistance === null
               ? "No distance for this tank"
-              : `${money(perDistance, 3)} per ${dist}`,
+              : `${formatUnit(perDistance)} per ${dist}`,
           detail:
             d.distance === null
               ? d.isFullTank
                 ? "The first full tank has no distance behind it"
                 : "A partial fill does not end an interval"
-              : `${money(cost, 2)} of fuel over ${number(d.distance)} ${dist}`,
+              : `${format(cost)} of fuel over ${number(d.distance)} ${dist}`,
           date: d.fillUp.date,
         };
       }),
-    [priceIndices, rangeChain, intervalCost, dist],
+    [priceIndices, rangeChain, intervalCost, dist, formatUnit, format],
   );
 
   // ── Cost buckets ─────────────────────────────────────────────────────────
@@ -402,12 +407,12 @@ export default function StatsScreen() {
   const priceAverage =
     rangeStats.avgPricePerUnit === null
       ? null
-      : `${money(rangeStats.avgPricePerUnit, 3)} average per ${vol}`;
+      : `${formatUnit(rangeStats.avgPricePerUnit)} average per ${vol}`;
 
   const distanceCostAverage =
     rangeStats.costPerDistance === null
       ? null
-      : `${money(rangeStats.costPerDistance, 3)} average per ${dist}`;
+      : `${formatUnit(rangeStats.costPerDistance)} average per ${dist}`;
 
   const openHistory = useCallback(() => {
     router.push("/(tabs)/history");
@@ -578,7 +583,7 @@ export default function StatsScreen() {
             </StatCell>
             <StatCell>
               <Stat
-                value={money(rangeStats.totalSpent, 0)}
+                value={formatCompact(rangeStats.totalSpent)}
                 label="Fuel spend"
                 size="title3"
                 caption={`${number(rangeStats.totalVolume, 1)} ${vol}`}
@@ -595,11 +600,7 @@ export default function StatsScreen() {
             </StatCell>
             <StatCell>
               <Stat
-                value={
-                  rangeStats.costPerDistance === null
-                    ? "—"
-                    : money(rangeStats.costPerDistance, 3)
-                }
+                value={formatUnit(rangeStats.costPerDistance)}
                 unit={`per ${dist}`}
                 label="Cost to run"
                 size="title3"
@@ -608,11 +609,7 @@ export default function StatsScreen() {
             </StatCell>
             <StatCell>
               <Stat
-                value={
-                  rangeStats.avgPricePerUnit === null
-                    ? "—"
-                    : money(rangeStats.avgPricePerUnit, 3)
-                }
+                value={formatUnit(rangeStats.avgPricePerUnit)}
                 unit={`per ${vol}`}
                 label="Average price"
                 size="title3"
@@ -659,6 +656,10 @@ export default function StatsScreen() {
           readingsLabel={describeSeries(economyPoints, eff)}
           averageText={economyAverage}
           emptyMessage="Fuel economy needs two full tanks to measure between. Log the next fill-up and the line starts here."
+          // Miles per gallon is not money, so it keeps the chart's own
+          // formatter. Saying so explicitly rather than inheriting a default
+          // is what stops a future money series from borrowing the wrong one.
+          formatValue={formatTick}
         />
 
         <CostBars
@@ -671,11 +672,9 @@ export default function StatsScreen() {
 
         <SeriesChart
           title="What do I pay per unit of fuel?"
-          caption={`${rangePhrase} · dashed line is your lifetime average of ${
-            stats.avgPricePerUnit === null
-              ? "—"
-              : money(stats.avgPricePerUnit, 3)
-          }${priceThinned ? shownNote : ""}`}
+          caption={`${rangePhrase} · dashed line is your lifetime average of ${formatUnit(
+            stats.avgPricePerUnit,
+          )}${priceThinned ? shownNote : ""}`}
           points={pricePoints}
           color={theme.series[1]}
           unit={`per ${vol}`}
@@ -684,13 +683,16 @@ export default function StatsScreen() {
               ? null
               : {
                   value: stats.avgPricePerUnit,
-                  label: `avg ${money(stats.avgPricePerUnit, 3)}`,
+                  label: `avg ${formatUnit(stats.avgPricePerUnit)}`,
                 }
           }
           anomalies={NO_ANOMALIES}
           readingsLabel={describeSeries(pricePoints, "price readings")}
           averageText={priceAverage}
           emptyMessage="Log a fill-up with the price per unit to see what you have been paying."
+          // A price per unit: the same formatter as valueText above, so the
+          // chart's own axis and tooltip cannot disagree with the readout.
+          formatValue={formatUnit}
         />
 
         <SeriesChart
@@ -711,7 +713,7 @@ export default function StatsScreen() {
               ? null
               : {
                   value: stats.costPerDistance,
-                  label: `lifetime avg ${money(stats.costPerDistance, 3)}`,
+                  label: `lifetime avg ${formatUnit(stats.costPerDistance)}`,
                 }
           }
           // Flagged here, unlike the price chart: this series divides by the
@@ -720,6 +722,8 @@ export default function StatsScreen() {
           readingsLabel={describeSeries(distanceCostPoints, "cost readings")}
           averageText={distanceCostAverage}
           emptyMessage="This needs a full tank followed by another one, so there is a distance to divide the cost by."
+          // Cost per unit of distance — money, same as above.
+          formatValue={formatUnit}
         />
 
         <Stations

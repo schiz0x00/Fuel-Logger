@@ -1078,6 +1078,8 @@ export default function SettingsScreen() {
   const {
     unitSystem,
     setUnitSystem,
+    currency,
+    setCurrency,
     vehicles,
     activeVehicleId,
     setActiveVehicleId,
@@ -1243,6 +1245,7 @@ export default function SettingsScreen() {
   const backupSettings = useMemo<PersistedSettings>(
     () => ({
       unitSystem,
+      currency,
       vehicles,
       activeVehicleId,
       remindersEnabled,

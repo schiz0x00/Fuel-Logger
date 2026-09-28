@@ -88,3 +88,25 @@ export function formatEfficiency(val: number | null, u: UnitSystem) {
   if (val === null) return "—";
   return `${val.toFixed(1)} ${efficiencyLabel(u)}`;
 }
+
+/** The countries that measure road distance in miles. */
+const IMPERIAL_REGIONS = new Set(["US", "LR", "MM"]);
+
+/**
+ * Best guess at the user's unit system from a BCP 47 locale tag.
+ *
+ * `Intl.DateTimeFormat().resolvedOptions().locale` returns a full tag
+ * ("en-US"), not a bare region, and `Intl.Locale` does not exist in Hermes.
+ * Comparing the tag itself against "US" therefore never matches, which
+ * silently handed metric units to every user regardless of where they were.
+ *
+ * The UK is deliberately metric here: it drives in miles but sells fuel by the
+ * litre, and fuel is what this app measures.
+ */
+export function guessUnitSystemFromLocale(
+  tag: string | undefined | null,
+): UnitSystem {
+  if (!tag) return "metric";
+  const region = tag.split(/[-_]/).pop()?.toUpperCase() ?? "";
+  return IMPERIAL_REGIONS.has(region) ? "imperial" : "metric";
+}

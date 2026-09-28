@@ -22,6 +22,7 @@ import {
 } from "@/utils/analytics";
 import type { FillUp } from "@/types";
 import { getMaintenanceStatus } from "@/utils/maintenance";
+import { normalizeSettings } from "@/utils/dataValidation";
 import { computeTripStats } from "@/utils/tripStats";
 import { evaluateReminders, monthKeyOf, parseIsoDate } from "@/utils/analytics";
 
@@ -480,6 +481,48 @@ test("a trip with a single measurable interval has no economy to show", () => {
   const trip = computeTripStats(rows.filter((d) => d.fillUp.tripId === "t1"), "imperial");
   assert.equal(trip.fillUpCount, 1);
   assert.equal(trip.avgEfficiency, null, "the only interval began before the trip");
+});
+
+console.log("\nSettings import — one bad field must not cost the user everything");
+test("a malformed reminder does not take the vehicle list with it", () => {
+  // Validating the whole settings object at once meant one bad element failed
+  // the parse and returned DEFAULT_SETTINGS — which empties vehicles, and
+  // vehicles are the foreign key for every fill-up in the other store.
+  const parsed = normalizeSettings({
+    unitSystem: "metric",
+    currency: "EUR",
+    remindersEnabled: true,
+    vehicles: [
+      { id: "v1", name: "Daily", make: "Toyota", model: "Corolla", year: "2019" },
+      { id: "v2", name: "Truck", make: "Ford", model: "F150", year: "2021" },
+    ],
+    maintenanceReminders: [
+      { id: "r1", vehicleId: "v1", name: "Oil", intervalDistance: 5000, unitSystem: "metric", lastServiceOdometer: 10000 },
+      { id: "BROKEN" },
+      { vehicleId: "v2", name: "no id" },
+    ],
+  });
+  assert.equal(parsed.vehicles.length, 2, "the vehicle list must survive");
+  assert.equal(parsed.vehicles[0].name, "Daily");
+  assert.equal(parsed.unitSystem, "metric", "unrelated settings must survive");
+  assert.equal(parsed.currency, "EUR");
+  assert.equal(parsed.remindersEnabled, true);
+  assert.equal(parsed.maintenanceReminders.length, 1, "only the broken ones are dropped");
+  assert.equal(parsed.maintenanceReminders[0].name, "Oil");
+});
+
+test("an unsupported currency falls back rather than being stored", () => {
+  assert.equal(normalizeSettings({ currency: "ZZZ" }).currency, "USD");
+  assert.equal(normalizeSettings({ currency: "GBP" }).currency, "GBP");
+});
+
+test("garbage settings degrade to defaults, not to a crash", () => {
+  const parsed = normalizeSettings({ unitSystem: "furlongs", vehicles: "nope", trips: 42 });
+  assert.equal(parsed.unitSystem, "imperial");
+  assert.deepEqual(parsed.vehicles, []);
+  assert.deepEqual(parsed.trips, []);
+  assert.deepEqual(normalizeSettings(null).vehicles, []);
+  assert.deepEqual(normalizeSettings("string").vehicles, []);
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

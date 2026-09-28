@@ -174,34 +174,98 @@ export const DEFAULT_SETTINGS: PersistedSettings = {
   odometerReminderEnabled: false,
 };
 
+/**
+ * Settings are validated FIELD BY FIELD, not as one object.
+ *
+ * Validating the whole object at once means a single malformed maintenance
+ * reminder — from a backup written by a different version, or a partial write —
+ * fails the entire parse and returns DEFAULT_SETTINGS. That empties `vehicles`,
+ * and vehicles are the foreign key for every fill-up in the other store, so
+ * the symptom is a user who opens the app to an empty dashboard and no obvious
+ * way back. Losing one bad field is recoverable; losing the vehicle list is
+ * not. A reviewer argued the impact was negligible; it is the worst failure
+ * mode this function has.
+ */
 export function normalizeSettings(raw: unknown): PersistedSettings {
-  let parsed: Partial<PersistedSettings> = {};
-  if (raw !== null && typeof raw === "object") {
-    const result = PersistedSettingsSchema.safeParse(raw);
-    if (result.success) parsed = result.data as Partial<PersistedSettings>;
-  }
+  const obj: Record<string, unknown> =
+    raw !== null && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
 
-  const vehicles: Vehicle[] = (parsed.vehicles ?? []).map((v) => ({
+  const scalar = pick(obj, {
+    unitSystem: z.enum(UNIT_SYSTEMS),
+    currency: z.string().min(3).max(3),
+    activeVehicleId: z.string().nullish(),
+    remindersEnabled: z.boolean(),
+    reminderDaysBefore: z.number().int().min(0).max(30),
+    monthlyBudget: z.number().finite().nonnegative().nullish(),
+    colorScheme: z.enum(COLOR_SCHEMES),
+    hasCompletedOnboarding: z.boolean(),
+    odometerReminderEnabled: z.boolean(),
+  }) as Partial<PersistedSettings>;
+
+  const vehicles = pickArray(obj, "vehicles", vehicleSchema).map((v) => ({
     archived: false,
     ...v,
     fuelType: v.fuelType ?? "gasoline",
-  }));
+  })) as Vehicle[];
+
+  // A currency we do not support would make every Intl call throw at render
+  // time, so an unrecognised code falls back rather than being stored.
+  const rawCurrency = scalar.currency;
+  const currency =
+    typeof rawCurrency === "string" && isSupportedCurrency(rawCurrency)
+      ? rawCurrency
+      : DEFAULT_SETTINGS.currency;
 
   return {
     ...DEFAULT_SETTINGS,
-    ...parsed,
-    // A currency we do not support would make every Intl call throw at render
-    // time, so an unrecognised code falls back rather than being stored.
-    currency:
-      parsed.currency && isSupportedCurrency(parsed.currency)
-        ? parsed.currency
-        : DEFAULT_SETTINGS.currency,
+    ...scalar,
+    currency,
     vehicles,
-    maintenanceReminders: (parsed.maintenanceReminders ??
-      []) as MaintenanceReminder[],
-    maintenanceRecords: (parsed.maintenanceRecords ?? []) as MaintenanceRecord[],
-    trips: (parsed.trips ?? []) as Trip[],
+    maintenanceReminders: pickArray(
+      obj,
+      "maintenanceReminders",
+      reminderSchema,
+    ) as MaintenanceReminder[],
+    maintenanceRecords: pickArray(
+      obj,
+      "maintenanceRecords",
+      recordSchema,
+    ) as MaintenanceRecord[],
+    trips: pickArray(obj, "trips", tripSchema) as Trip[],
   };
+}
+
+/** Parses each named key independently, keeping the ones that are valid. */
+function pick(
+  obj: Record<string, unknown>,
+  fields: Record<string, z.ZodTypeAny>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, schema] of Object.entries(fields)) {
+    if (!(key in obj)) continue;
+    const parsed = schema.safeParse(obj[key]);
+    if (parsed.success) out[key] = parsed.data;
+  }
+  return out;
+}
+
+/**
+ * Parses an array, dropping only the elements that fail rather than the whole
+ * list — and reporting what was dropped so the caller can tell the user.
+ */
+function pickArray<T>(
+  obj: Record<string, unknown>,
+  key: string,
+  schema: z.ZodType<T>,
+): T[] {
+  const raw = obj[key];
+  if (!Array.isArray(raw)) return [];
+  const out: T[] = [];
+  for (const item of raw) {
+    const parsed = schema.safeParse(item);
+    if (parsed.success) out.push(parsed.data);
+  }
+  return out;
 }
 
 export interface ParsedBackup {

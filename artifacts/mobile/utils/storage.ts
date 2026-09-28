@@ -34,6 +34,13 @@ interface Envelope<T> {
 
 export interface StorageStatus {
   lastError: string | null;
+  /**
+   * A read that failed. Separate from `lastError` because a failed *write*
+   * leaves the data on screen merely stale, while a failed *read* means what
+   * is on screen is not the user's data at all — the difference between a
+   * quiet warning and a screen that must say so.
+   */
+  lastReadError: string | null;
   lastSavedAt: number | null;
   pendingWrites: number;
 }
@@ -42,6 +49,7 @@ type Listener = (status: StorageStatus) => void;
 
 const status: StorageStatus = {
   lastError: null,
+  lastReadError: null,
   lastSavedAt: null,
   pendingWrites: 0,
 };
@@ -61,6 +69,30 @@ export function subscribeToStorageStatus(listener: Listener): () => void {
 
 export function getStorageStatus(): StorageStatus {
   return { ...status };
+}
+
+/**
+ * Records the outcome of a read, so a screen can render an error state instead
+ * of an indefinite spinner. Each key reports independently — a healthy
+ * settings load must not mask a corrupt history — and the aggregate clears only
+ * once every reader has succeeded. Pass null to clear that reader's error.
+ */
+const readErrors = new Map<string, string>();
+
+export function reportReadError(key: string, message: string | null): void {
+  if (message === null) readErrors.delete(key);
+  else readErrors.set(key, message);
+  const next = readErrors.size === 0 ? null : [...readErrors.values()][0];
+  if (status.lastReadError === next) return;
+  status.lastReadError = next;
+  emit();
+}
+
+/** A read error as something a person can be shown. */
+export function errorMessage(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message !== "") return error.message;
+  if (typeof error === "string" && error !== "") return error;
+  return fallback;
 }
 
 /** Read a versioned payload, transparently accepting older shapes. */

@@ -21,7 +21,13 @@ import type { UnitSystem } from "@/utils/units";
 import { normalizeSettings } from "@/utils/dataValidation";
 import { getEmissionFactor } from "@/utils/co2";
 import { createId } from "@/utils/id";
-import { loadJSON, queueWrite, StorageKeys } from "@/utils/storage";
+import {
+  errorMessage,
+  loadJSON,
+  queueWrite,
+  reportReadError,
+  StorageKeys,
+} from "@/utils/storage";
 
 export type { Vehicle, MaintenanceReminder, MaintenanceRecord, Trip, PersistedSettings, FuelType };
 
@@ -80,6 +86,8 @@ interface SettingsContextValue extends PersistedSettings {
   deleteTrip: (id: string) => void;
   replaceAll: (settings: PersistedSettings) => Promise<void>;
   loading: boolean;
+  /** Re-reads settings from storage. The way back from a failed read. */
+  reload: () => void;
 }
 
 const SettingsContext = createContext<SettingsContextValue | null>(null);
@@ -108,27 +116,48 @@ function guessUnitSystem(): UnitSystem {
 export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<PersistedSettings>(DEFAULT);
   const [loading, setLoading] = useState(true);
+  // Bumped by reload() to re-run the load effect, which is the only way back
+  // from a payload AsyncStorage could not hand back.
+  const [loadToken, setLoadToken] = useState(0);
+
+  const reload = useCallback(() => setLoadToken((token) => token + 1), []);
 
   useEffect(() => {
     let cancelled = false;
-    loadJSON(StorageKeys.settings, normalizeSettings, DEFAULT).then((loaded) => {
-      if (cancelled) return;
-      // Seed the unit system from the device locale on a genuinely fresh
-      // install. It used to be hardcoded to imperial, so every metric user
-      // started life with the wrong units.
-      const next: PersistedSettings =
-        loaded.hasCompletedOnboarding === undefined
-          ? { ...loaded, unitSystem: guessUnitSystem() }
-          : loaded;
-      setState(next);
-      applyColorScheme(next.colorScheme);
-    }).then(() => {
-      if (!cancelled) setLoading(false);
-    });
+    setLoading(true);
+    // The rejection handler is not defensive: chaining only .then would skip
+    // the completion step below, and `loading` would stay true for the life of
+    // the app with an unhandled rejection on top.
+    loadJSON(StorageKeys.settings, normalizeSettings, DEFAULT)
+      .then(
+        (loaded) => {
+          if (cancelled) return;
+          // Seed the unit system from the device locale on a genuinely fresh
+          // install. It used to be hardcoded to imperial, so every metric user
+          // started life with the wrong units.
+          const next: PersistedSettings =
+            loaded.hasCompletedOnboarding === undefined
+              ? { ...loaded, unitSystem: guessUnitSystem() }
+              : loaded;
+          setState(next);
+          applyColorScheme(next.colorScheme);
+          reportReadError(StorageKeys.settings, null);
+        },
+        (error: unknown) => {
+          if (cancelled) return;
+          reportReadError(
+            StorageKeys.settings,
+            errorMessage(error, "Could not read your settings"),
+          );
+        },
+      )
+      .then(() => {
+        if (!cancelled) setLoading(false);
+      });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [loadToken]);
 
   const update = useCallback((patch: Partial<PersistedSettings>) => {
     setState((prev) => {
@@ -447,6 +476,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       deleteTrip,
       replaceAll,
       loading,
+      reload,
     }),
     [
       state,
@@ -477,6 +507,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       deleteTrip,
       replaceAll,
       loading,
+      reload,
     ],
   );
 

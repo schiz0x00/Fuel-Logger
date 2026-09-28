@@ -4,7 +4,6 @@ import React, {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
 } from "react";
 
@@ -17,7 +16,13 @@ import {
 } from "@/utils/analytics";
 import { normalizeFillUps } from "@/utils/dataValidation";
 import { createId } from "@/utils/id";
-import { loadJSON, queueWrite, StorageKeys } from "@/utils/storage";
+import {
+  errorMessage,
+  loadJSON,
+  queueWrite,
+  reportReadError,
+  StorageKeys,
+} from "@/utils/storage";
 import { useSettings } from "./SettingsContext";
 
 export type { FillUp };
@@ -38,6 +43,8 @@ interface FuelContextValue {
   replaceAll: (fillUps: FillUp[]) => Promise<void>;
   getById: (id: string) => FillUp | undefined;
   loading: boolean;
+  /** Re-reads history from storage. The way back from a failed read. */
+  reload: () => void;
 }
 
 const FuelContext = createContext<FuelContextValue | null>(null);
@@ -46,21 +53,40 @@ export function FuelProvider({ children }: { children: React.ReactNode }) {
   const { unitSystem, activeVehicleId, kgPerLitre } = useSettings();
   const [allFillUps, setAllFillUps] = useState<FillUp[]>([]);
   const [loading, setLoading] = useState(true);
+  // Bumped by reload() to re-run the load effect, which is the only way back
+  // from a payload AsyncStorage could not hand back.
+  const [loadToken, setLoadToken] = useState(0);
 
-  const kgPerLitreRef = useRef(kgPerLitre);
-  kgPerLitreRef.current = kgPerLitre;
+  const reload = useCallback(() => setLoadToken((token) => token + 1), []);
 
   useEffect(() => {
     let cancelled = false;
-    loadJSON(StorageKeys.fillUps, normalizeFillUps, []).then((data) => {
-      if (!cancelled) setAllFillUps(data);
-    }).then(() => {
-      if (!cancelled) setLoading(false);
-    });
+    setLoading(true);
+    // A rejection handler is mandatory, not defensive: chaining only .then
+    // would skip the completion step below, and `loading` would stay true for
+    // the life of the app with an unhandled rejection on top.
+    loadJSON(StorageKeys.fillUps, normalizeFillUps, [])
+      .then(
+        (data) => {
+          if (cancelled) return;
+          setAllFillUps(data);
+          reportReadError(StorageKeys.fillUps, null);
+        },
+        (error: unknown) => {
+          if (cancelled) return;
+          reportReadError(
+            StorageKeys.fillUps,
+            errorMessage(error, "Could not read your fill-up history"),
+          );
+        },
+      )
+      .then(() => {
+        if (!cancelled) setLoading(false);
+      });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [loadToken]);
 
   const vehicleFillUps = useMemo(
     () => allFillUps.filter((f) => f.vehicleId === activeVehicleId),
@@ -75,9 +101,13 @@ export function FuelProvider({ children }: { children: React.ReactNode }) {
     [vehicleFillUps, unitSystem],
   );
 
+  // The emission factor is a plain dependency, not a ref read during render:
+  // changing it in Settings must actually recompute the CO2 figures, which a
+  // ref could not do — the memo would not re-run — and the React Compiler
+  // rejects a ref written during render outright.
   const stats = useMemo(
-    () => computeStats(chain, unitSystem, kgPerLitreRef.current),
-    [chain, unitSystem],
+    () => computeStats(chain, unitSystem, kgPerLitre),
+    [chain, unitSystem, kgPerLitre],
   );
 
   const commit = useCallback(
@@ -148,6 +178,7 @@ export function FuelProvider({ children }: { children: React.ReactNode }) {
       replaceAll,
       getById,
       loading,
+      reload,
     }),
     [
       allFillUps,
@@ -160,6 +191,7 @@ export function FuelProvider({ children }: { children: React.ReactNode }) {
       replaceAll,
       getById,
       loading,
+      reload,
     ],
   );
 

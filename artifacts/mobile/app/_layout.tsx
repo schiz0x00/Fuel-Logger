@@ -6,48 +6,111 @@ import {
   useFonts,
 } from "@expo-google-fonts/inter";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { Stack } from "expo-router";
+import { Stack, useRouter, useSegments } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
+import { StatusBar } from "expo-status-bar";
 import React, { useEffect } from "react";
+import { View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { ErrorBoundary } from "@/components/ErrorBoundary";
-import { SettingsProvider } from "@/context/SettingsContext";
 import { FuelProvider } from "@/context/FuelContext";
+import { SettingsProvider, useSettings } from "@/context/SettingsContext";
 import { useReminders } from "@/hooks/useReminders";
+import { useTheme } from "@/theme";
+
+SplashScreen.preventAutoHideAsync();
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      // Nothing in this app talks to a network. These defaults exist so that a
+      // future feature cannot accidentally introduce refetch storms.
+      staleTime: 60_000,
+      gcTime: 5 * 60_000,
+      retry: 1,
+      refetchOnWindowFocus: false,
+    },
+  },
+});
 
 function NotificationScheduler() {
   useReminders();
   return null;
 }
 
-SplashScreen.preventAutoHideAsync();
+/**
+ * Gates the first run. Until settings have been read from storage we render
+ * nothing rather than flashing the wrong screen, and once we know the user has
+ * not onboarded we send them to onboarding instead of showing a dashboard that
+ * says "add a vehicle".
+ */
+function OnboardingGate({ children }: { children: React.ReactNode }) {
+  const segments = useSegments();
+  const router = useRouter();
+  const { loading, hasCompletedOnboarding } = useSettings();
 
-const queryClient = new QueryClient();
+  const inOnboarding = segments[0] === "onboarding";
 
-function RootLayoutNav() {
+  useEffect(() => {
+    if (loading) return;
+    if (!hasCompletedOnboarding && !inOnboarding) {
+      router.replace("/onboarding");
+      return;
+    }
+    if (hasCompletedOnboarding && inOnboarding) {
+      router.replace("/(tabs)");
+    }
+  }, [loading, hasCompletedOnboarding, inOnboarding, router]);
+
+  if (loading) return null;
+  return <>{children}</>;
+}
+
+function RootNav() {
+  const theme = useTheme();
+
   return (
-    <Stack screenOptions={{ headerBackTitle: "Back" }}>
-      <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-      <Stack.Screen
-        name="log"
-        options={{ title: "Log Fill-Up", presentation: "modal" }}
-      />
-      <Stack.Screen
-        name="vehicle"
-        options={{ title: "Add Vehicle", presentation: "modal" }}
-      />
-      <Stack.Screen
-        name="maintenance"
-        options={{ title: "Add Maintenance Reminder", presentation: "modal" }}
-      />
-      <Stack.Screen
-        name="trip"
-        options={{ title: "New Trip", presentation: "modal" }}
-      />
-    </Stack>
+    <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
+      <StatusBar style={theme.isDark ? "light" : "dark"} />
+      <OnboardingGate>
+        <Stack
+          screenOptions={{
+            headerBackTitle: "Back",
+            headerStyle: { backgroundColor: theme.colors.background },
+            headerTintColor: theme.colors.primary,
+            headerTitleStyle: { color: theme.colors.text },
+            headerShadowVisible: false,
+            contentStyle: { backgroundColor: theme.colors.background },
+          }}
+        >
+          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+          <Stack.Screen
+            name="onboarding"
+            options={{ headerShown: false, gestureEnabled: false }}
+          />
+          <Stack.Screen
+            name="log"
+            options={{ title: "Fill-Up", presentation: "modal" }}
+          />
+          <Stack.Screen
+            name="vehicle"
+            options={{ title: "Vehicle", presentation: "modal" }}
+          />
+          <Stack.Screen
+            name="maintenance"
+            options={{ title: "Service", presentation: "modal" }}
+          />
+          <Stack.Screen name="trip" options={{ title: "Trip", presentation: "modal" }} />
+          <Stack.Screen
+            name="legal/[doc]"
+            options={{ title: "Legal", presentation: "card" }}
+          />
+        </Stack>
+      </OnboardingGate>
+    </View>
   );
 }
 
@@ -65,6 +128,8 @@ export default function RootLayout() {
     }
   }, [fontsLoaded, fontError]);
 
+  // A missing font must not hold the app at the splash screen forever; the
+  // type scale degrades to the system face instead.
   if (!fontsLoaded && !fontError) return null;
 
   return (
@@ -74,9 +139,9 @@ export default function RootLayout() {
           <FuelProvider>
             <NotificationScheduler />
             <QueryClientProvider client={queryClient}>
-              <GestureHandlerRootView>
+              <GestureHandlerRootView style={{ flex: 1 }}>
                 <KeyboardProvider>
-                  <RootLayoutNav />
+                  <RootNav />
                 </KeyboardProvider>
               </GestureHandlerRootView>
             </QueryClientProvider>

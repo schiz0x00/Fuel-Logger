@@ -1,26 +1,48 @@
 {
   "expo": {
     "name": "Fuel Logger",
-    "slug": "mobile",
+    "slug": "fuel-logger",
+    "scheme": "fuellogger",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "mobile",
     "userInterfaceStyle": "automatic",
+    "primaryColor": "#ea6a08",
+    "description": "Track fuel, cost and maintenance for every vehicle you own. Log a fill-up in seconds, see real fuel economy over time, and get reminded before you run dry. Works entirely offline; your data never leaves your device.",
+    "keywords": [
+      "fuel",
+      "gas",
+      "mileage",
+      "mpg",
+      "odometer",
+      "petrol",
+      "car",
+      "vehicle",
+      "maintenance",
+      "cost"
+    ],
     "ios": {
+      "bundleIdentifier": "app.fuellogger.mobile",
+      "buildNumber": "1",
       "supportsTablet": false,
+      "category": "UTILITIES",
+      "config": {
+        "usesNonExemptEncryption": false
+      },
       "infoPlist": {
-        "NSUserNotificationsUsageDescription": "Fuel Logger reminds you when a fill-up is due based on your own refuelling history."
+        "NSUserNotificationsUsageDescription": "Fuel Logger reminds you when a fill-up is due, based on your own refuelling history.",
+        "ITSAppUsesNonExemptEncryption": false,
+        "UIBackgroundModes": []
       }
     },
     "android": {
-      "permissions": [
-        "android.permission.RECEIVE_BOOT_COMPLETED",
-        "android.permission.SCHEDULE_EXACT_ALARM"
-      ]
+      "package": "app.fuellogger.mobile",
+      "versionCode": 1,
+      "permissions": []
     },
     "web": {
-      "favicon": "./assets/images/icon.png"
+      "favicon": "./assets/images/icon.png",
+      "bundler": "metro"
     },
     "plugins": [
       [
@@ -30,7 +52,6 @@
         }
       ],
       "expo-font",
-      "expo-web-browser",
       [
         "expo-splash-screen",
         {
@@ -44,7 +65,7 @@
         "expo-notifications",
         {
           "icon": "./assets/images/icon.png",
-          "color": "#d97706",
+          "color": "#ea6a08",
           "sounds": []
         }
       ]

@@ -1,79 +1,376 @@
-import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import React, { useRef, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import {
+  ActivityIndicator,
+  Modal,
   Platform,
-  Pressable,
   StyleSheet,
-  Text,
   TextInput,
   View,
+  type TextInput as TextInputType,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { KeyboardAwareScrollViewCompat } from "@/components/KeyboardAwareScrollViewCompat";
+import {
+  Button,
+  Card,
+  Icon,
+  InsetGroup,
+  SectionHeader,
+  Touchable,
+  Txt,
+} from "@/components/ui";
+import { useFuel } from "@/context/FuelContext";
 import { useSettings, type Vehicle } from "@/context/SettingsContext";
-import { useColors } from "@/hooks/useColors";
-import { FuelType, FUEL_TYPE_OPTIONS, DEFAULT_FUEL_TYPE } from "@/utils/co2";
-import { UnitSystem } from "@/utils/units";
+import { useTheme, type Theme } from "@/theme";
+import { FUEL_TYPE_OPTIONS } from "@/utils/co2";
+import { DEFAULT_FUEL_TYPE, type FuelType } from "@/types";
+import { volumeFullLabel, type UnitSystem } from "@/utils/units";
 
-function InputField({
+/**
+ * The vehicle form, for both adding and editing.
+ *
+ * Validation is inline and immediate: the error sits under the field that
+ * caused it, in the same words the field is in, and never as a modal that
+ * blocks the form. A vehicle name is the only hard requirement — everything
+ * else can be filled in later, and an incomplete vehicle is still a usable
+ * vehicle.
+ *
+ * The form is keyed on the vehicle id in `VehicleScreen` below, so switching
+ * targets remounts it and every field resets. The previous version re-synced
+ * through a useEffect with a react-hooks/exhaustive-deps suppression, which
+ * the React Compiler refuses to compile past.
+ */
+
+// ─── local primitives ───────────────────────────────────────────────────────
+
+function groupSurface(theme: Theme): string {
+  return theme.isIOS ? theme.colors.surface : theme.colors.fill;
+}
+
+function sym(sf: string, feather: string): string {
+  return Platform.OS === "ios" ? sf : feather;
+}
+
+function Glyph({
+  name,
+  size = 20,
+  color,
+}: {
+  name: string;
+  size?: number;
+  color: string;
+}) {
+  return (
+    <View
+      accessible={false}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+    >
+      <Icon name={name} size={size} color={color} />
+    </View>
+  );
+}
+
+function Field({
   label,
   value,
   onChange,
   placeholder,
+  error,
+  hint,
+  required,
   autoFocus,
   nextRef,
   keyboardType = "default",
+  maxLength,
+  onBlur,
 }: {
   label: string;
   value: string;
-  onChange: (v: string) => void;
+  onChange: (next: string) => void;
   placeholder: string;
+  error?: string | null;
+  hint?: string;
+  required?: boolean;
   autoFocus?: boolean;
-  nextRef?: React.RefObject<TextInput | null>;
-  keyboardType?: "default" | "numeric";
+  nextRef?: React.RefObject<TextInputType | null>;
+  keyboardType?: "default" | "numeric" | "decimal-pad" | "number-pad";
+  maxLength?: number;
+  onBlur?: () => void;
 }) {
-  const colors = useColors();
+  const theme = useTheme();
   return (
     <View style={styles.field}>
-      <Text style={[styles.label, { color: colors.foreground }]}>{label}</Text>
+      <View style={styles.fieldHeader}>
+        <Txt variant="footnote" color="textSecondary">
+          {label.toUpperCase()}
+          {required ? " *" : ""}
+        </Txt>
+        {error ? (
+          <Txt variant="micro" color="bad">
+            {error}
+          </Txt>
+        ) : null}
+      </View>
       <TextInput
-        autoFocus={autoFocus}
         value={value}
         onChangeText={onChange}
+        onBlur={onBlur}
         placeholder={placeholder}
-        placeholderTextColor={colors.mutedForeground}
+        placeholderTextColor={theme.colors.placeholder}
         keyboardType={keyboardType}
+        autoFocus={autoFocus}
+        maxLength={maxLength}
         returnKeyType={nextRef ? "next" : "done"}
         onSubmitEditing={() => nextRef?.current?.focus()}
+        accessibilityLabel={required ? `${label}, required` : label}
+        accessibilityHint={hint}
         style={[
           styles.input,
           {
-            backgroundColor: colors.input,
-            borderColor: colors.border,
-            color: colors.foreground,
+            minHeight: theme.platform.minTouch,
+            backgroundColor: theme.colors.input,
+            borderColor: error ? theme.colors.bad : theme.colors.border,
+            borderRadius: theme.platform.controlRadius,
+            color: theme.colors.inputText,
           },
         ]}
-        selectionColor={colors.primary}
+        selectionColor={theme.colors.primary}
       />
+      {error ? null : hint ? (
+        <Txt variant="caption" color="textTertiary">
+          {hint}
+        </Txt>
+      ) : null}
+    </View>
+  );
+}
+
+function FormGroup({
+  title,
+  footer,
+  children,
+}: {
+  title: string;
+  footer?: string;
+  children: React.ReactNode;
+}) {
+  const theme = useTheme();
+  return (
+    <View style={styles.group}>
+      <SectionHeader title={title} />
+      <InsetGroup
+        style={
+          theme.isIOS
+            ? undefined
+            : {
+                backgroundColor: theme.colors.fill,
+                borderWidth: 0,
+                borderRadius: theme.radius.xl,
+              }
+        }
+      >
+        <View
+          style={[
+            styles.groupBody,
+            { backgroundColor: groupSurface(theme) },
+          ]}
+        >
+          {children}
+        </View>
+      </InsetGroup>
+      {footer ? (
+        <Txt variant="footnote" color="textSecondary" style={styles.footer}>
+          {footer}
+        </Txt>
+      ) : null}
+    </View>
+  );
+}
+
+function ActionRow({
+  title,
+  subtitle,
+  icon,
+  onPress,
+  destructive,
+  disabled,
+  first,
+}: {
+  title: string;
+  subtitle?: string;
+  icon: string;
+  onPress: () => void;
+  destructive?: boolean;
+  disabled?: boolean;
+  first?: boolean;
+}) {
+  const theme = useTheme();
+  return (
+    <Touchable
+      onPress={onPress}
+      scaleOnPress={false}
+      haptic={destructive ? "medium" : "light"}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityLabel={title}
+      accessibilityHint={subtitle}
+      accessibilityState={{ disabled: disabled === true }}
+      style={[
+        styles.actionRow,
+        {
+          minHeight: theme.platform.minTouch,
+          backgroundColor: groupSurface(theme),
+          borderTopWidth: first ? 0 : theme.platform.hairlineWidth,
+          borderTopColor: theme.colors.separator,
+          opacity: disabled ? 0.45 : 1,
+        },
+      ]}
+    >
+      <Glyph name={icon} color={destructive ? theme.colors.bad : theme.colors.info} />
+      <View style={styles.actionText}>
+        <Txt variant="body" color={destructive ? "bad" : "text"}>
+          {title}
+        </Txt>
+        {subtitle ? (
+          <Txt variant="footnote" color="textSecondary">
+            {subtitle}
+          </Txt>
+        ) : null}
+      </View>
+    </Touchable>
+  );
+}
+
+interface ConfirmSpec {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  onConfirm: () => void;
+  destructive?: boolean;
+  alternative?: { label: string; onPress: () => void };
+}
+
+function ConfirmDialog({
+  spec,
+  onCancel,
+}: {
+  spec: ConfirmSpec | null;
+  onCancel: () => void;
+}) {
+  const theme = useTheme();
+  if (!spec) return null;
+  return (
+    <Modal
+      visible
+      transparent
+      animationType="fade"
+      onRequestClose={onCancel}
+      statusBarTranslucent
+    >
+      <View style={[styles.scrim, { backgroundColor: theme.colors.scrim }]}>
+        <View style={styles.dialogWrap} pointerEvents="box-none">
+          <Card padded={false} style={styles.dialog}>
+            <View style={styles.dialogBody}>
+              <Txt variant="headline" center>
+                {spec.title}
+              </Txt>
+              <Txt variant="subhead" color="textSecondary" center>
+                {spec.message}
+              </Txt>
+            </View>
+            <View
+              style={{
+                height: theme.platform.hairlineWidth,
+                backgroundColor: theme.colors.separator,
+              }}
+            />
+            <View style={styles.dialogActions}>
+              <Button
+                label="Cancel"
+                variant="secondary"
+                onPress={onCancel}
+                fullWidth={false}
+                style={styles.dialogButton}
+              />
+              {spec.alternative ? (
+                <Button
+                  label={spec.alternative.label}
+                  variant="ghost"
+                  onPress={spec.alternative.onPress}
+                  fullWidth={false}
+                  style={styles.dialogButton}
+                />
+              ) : null}
+              <Button
+                label={spec.confirmLabel}
+                variant={spec.destructive ? "destructive" : "primary"}
+                onPress={spec.onConfirm}
+                fullWidth={false}
+                style={styles.dialogButton}
+              />
+            </View>
+          </Card>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+// ─── screen ─────────────────────────────────────────────────────────────────
+
+/** Storage has not answered yet. Saying so beats rendering an empty form. */
+function ScreenLoading({ label }: { label: string }) {
+  const theme = useTheme();
+  return (
+    <View
+      style={[styles.container, { backgroundColor: theme.colors.background }]}
+    >
+      <View
+        style={styles.loading}
+        accessible
+        accessibilityRole="text"
+        accessibilityLabel={label}
+      >
+        <ActivityIndicator color={theme.colors.primary} />
+        <Txt variant="footnote" color="textSecondary">
+          {label}
+        </Txt>
+      </View>
     </View>
   );
 }
 
 export default function VehicleScreen() {
-  const { vehicles } = useSettings();
+  const { vehicles, loading } = useSettings();
   const { id } = useLocalSearchParams<{ id?: string }>();
+
+  // Until settings have been read, `vehicles` is empty, so an edit request
+  // would resolve to "no such vehicle" and render the ADD form with the
+  // keyboard already focused — one stray keystroke and a save would create a
+  // duplicate instead of editing the vehicle that was asked for. The unit
+  // system is wrong for the same reason: the tank-size field seeds from it.
+  if (loading) {
+    return (
+      <ScreenLoading
+        label={
+          typeof id === "string" && id !== ""
+            ? "Loading this vehicle…"
+            : "Loading the vehicle form…"
+        }
+      />
+    );
+  }
 
   const existingVehicle = id
     ? (vehicles.find((v) => v.id === id) ?? null)
     : null;
 
   // Keying on the vehicle id remounts the form when the target changes, so
-  // every field resets from scratch. The previous version re-synced via a
-  // useEffect on [id] with a react-hooks/exhaustive-deps suppression, which
-  // the React Compiler refuses to compile past.
+  // every field resets from scratch.
   return (
     <VehicleForm
       key={existingVehicle?.id ?? "new-vehicle"}
@@ -83,12 +380,23 @@ export default function VehicleScreen() {
 }
 
 function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
-  const colors = useColors();
+  const theme = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { addVehicle, updateVehicle, unitSystem } = useSettings();
+  const {
+    addVehicle,
+    updateVehicle,
+    setVehicleArchived,
+    deleteVehicle,
+    setActiveVehicleId,
+    activeVehicleId,
+    vehicles,
+    unitSystem,
+  } = useSettings();
+  const { allFillUps } = useFuel();
 
   const isEditing = vehicle !== null;
+  const archived = vehicle?.archived === true;
 
   const [name, setName] = useState(vehicle?.name ?? "");
   const [make, setMake] = useState(vehicle?.make ?? "");
@@ -97,278 +405,504 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
   const [fuelType, setFuelType] = useState<FuelType>(
     vehicle?.fuelType ?? DEFAULT_FUEL_TYPE,
   );
-  const [tankSizeStr, setTankSizeStr] = useState(
-    vehicle?.tankSize?.toString() ?? "",
+  const [tankSize, setTankSize] = useState(
+    vehicle?.tankSize !== undefined ? String(vehicle.tankSize) : "",
   );
   const [tankSizeUnit, setTankSizeUnit] = useState<UnitSystem>(
     vehicle?.tankSizeUnit ?? unitSystem,
   );
+  const [submitted, setSubmitted] = useState(false);
+  const [nameTouched, setNameTouched] = useState(false);
+  const [tankSizeTouched, setTankSizeTouched] = useState(false);
+  const [confirm, setConfirm] = useState<ConfirmSpec | null>(null);
 
-  const makeRef = useRef<TextInput>(null);
-  const modelRef = useRef<TextInput>(null);
-  const yearRef = useRef<TextInput>(null);
+  const makeRef = useRef<TextInputType>(null);
+  const modelRef = useRef<TextInputType>(null);
+  const yearRef = useRef<TextInputType>(null);
+  const tankRef = useRef<TextInputType>(null);
 
-  const bottomPad = Platform.OS === "web" ? 34 : insets.bottom;
+  const bottomPad = theme.isWeb ? 24 : insets.bottom;
 
-  function handleSave() {
-    const trimmedName = name.trim();
-    if (!trimmedName) return;
+  // ── validation ───────────────────────────────────────────────────────────
 
-    const tankSizeNum = parseFloat(tankSizeStr);
+  const nameError =
+    name.trim() === "" && (nameTouched || submitted) ? "Required" : null;
+
+  const tankSizeError = useMemo(() => {
+    const raw = tankSize.trim();
+    if (raw === "" || !(tankSizeTouched || submitted)) return null;
+    const value = Number(raw);
+    if (!Number.isFinite(value)) return "Numbers only";
+    if (value <= 0) return "Must be above 0";
+    return null;
+  }, [tankSize, tankSizeTouched, submitted]);
+
+  const canSave = name.trim() !== "" && tankSizeError === null;
+
+  // ── save ─────────────────────────────────────────────────────────────────
+
+  const handleSave = () => {
+    setSubmitted(true);
+    if (name.trim() === "" || tankSizeError !== null) {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      return;
+    }
+
+    const rawTank = tankSize.trim();
+    const parsedTank = rawTank === "" ? NaN : Number(rawTank);
     const tankData =
-      !isNaN(tankSizeNum) && tankSizeNum > 0
-        ? { tankSize: tankSizeNum, tankSizeUnit: tankSizeUnit }
+      Number.isFinite(parsedTank) && parsedTank > 0
+        ? { tankSize: parsedTank, tankSizeUnit }
         : { tankSize: undefined, tankSizeUnit: undefined };
 
-    const payload = {
-      name: trimmedName,
-      make: make.trim(),
-      model: model.trim(),
-      year: year.trim(),
-      fuelType,
-      ...tankData,
-    };
-
-    if (isEditing && vehicle) {
-      updateVehicle(vehicle.id, payload);
+    if (vehicle) {
+      updateVehicle(vehicle.id, {
+        name: name.trim(),
+        make: make.trim(),
+        model: model.trim(),
+        year: year.trim(),
+        fuelType,
+        ...tankData,
+      });
     } else {
-      addVehicle(payload);
+      addVehicle({
+        name: name.trim(),
+        make: make.trim(),
+        model: model.trim(),
+        year: year.trim(),
+        fuelType,
+        ...tankData,
+      });
     }
 
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     router.back();
-  }
+  };
 
-  const canSave = name.trim().length > 0;
+  // ── vehicle actions ──────────────────────────────────────────────────────
+
+  const fillUpCount = useMemo(() => {
+    if (!vehicle) return 0;
+    let n = 0;
+    for (const f of allFillUps) if (f.vehicleId === vehicle.id) n += 1;
+    return n;
+  }, [allFillUps, vehicle]);
+
+  const requestDelete = () => {
+    if (!vehicle) return;
+    const count = `${fillUpCount} ${fillUpCount === 1 ? "fill-up" : "fill-ups"}`;
+    const isLast = vehicles.length === 1;
+
+    const performDelete = () => {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+      deleteVehicle(vehicle.id);
+      setConfirm(null);
+      router.back();
+    };
+
+    if (!isLast) {
+      setConfirm({
+        title: `Delete “${vehicle.name}”?`,
+        message: `${count[0].toUpperCase()}${count.slice(1)} recorded against this vehicle will stop being shown. The records are not erased, but they can only be reached again by restoring a backup.`,
+        confirmLabel: "Delete",
+        destructive: true,
+        onConfirm: performDelete,
+        alternative: {
+          label: "Archive instead",
+          onPress: () => {
+            setVehicleArchived(vehicle.id, true);
+            setConfirm(null);
+            router.back();
+          },
+        },
+      });
+      return;
+    }
+
+    setConfirm({
+      title: "This is your only vehicle",
+      message: `Deleting “${vehicle.name}” leaves its ${count} in storage with nothing pointing at them. Every screen will read as empty, and the only way back is restoring a backup. Archiving does the same job without any of that.`,
+      confirmLabel: "Continue",
+      destructive: true,
+      onConfirm: () => {
+        setConfirm({
+          title: `Permanently delete “${vehicle.name}”?`,
+          message: `${count[0].toUpperCase()}${count.slice(1)} will become unreachable from the app. This cannot be undone from inside Fuel Logger.`,
+          confirmLabel: "Delete",
+          destructive: true,
+          onConfirm: performDelete,
+        });
+      },
+    });
+  };
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.background }]}>
+    <View
+      style={[styles.container, { backgroundColor: theme.colors.background }]}
+    >
       <KeyboardAwareScrollViewCompat
         bottomOffset={16}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={[
           styles.scroll,
-          { paddingBottom: bottomPad + 24 },
+          { paddingBottom: bottomPad + theme.space.xl },
         ]}
         showsVerticalScrollIndicator={false}
       >
-        <View style={[styles.iconWrap, { backgroundColor: colors.primary }]}>
-          <Feather name="truck" size={28} color={colors.primaryForeground} />
-        </View>
-
-        {isEditing && (
+        {isEditing ? (
           <View
             style={[
-              styles.editBanner,
-              { backgroundColor: colors.muted, borderColor: colors.border },
+              styles.banner,
+              {
+                backgroundColor: theme.colors.fill,
+                borderColor: archived ? theme.colors.warning : theme.colors.border,
+              },
             ]}
+            accessible
+            accessibilityRole="text"
+            accessibilityLabel={
+              archived
+                ? "This vehicle is archived. It keeps all of its fill-ups and service history but is hidden from the picker."
+                : `Editing ${vehicle.name}`
+            }
           >
-            <Feather name="edit-2" size={14} color={colors.mutedForeground} />
-            <Text
-              style={[styles.editBannerText, { color: colors.mutedForeground }]}
-            >
-              Editing "{vehicle!.name}"
-            </Text>
+            <Glyph
+              name={archived ? sym("archivebox.fill", "archive") : sym("car", "truck")}
+              color={archived ? theme.colors.warning : theme.colors.info}
+            />
+            <View style={styles.flex}>
+              <Txt variant="subhead">{vehicle.name}</Txt>
+              <Txt variant="footnote" color="textSecondary">
+                {archived
+                  ? "Archived. Its history is kept, but the vehicle is hidden from the picker."
+                  : `${fillUpCount} ${fillUpCount === 1 ? "fill-up" : "fill-ups"} recorded against this vehicle.`}
+              </Txt>
+            </View>
           </View>
-        )}
+        ) : null}
 
-        <InputField
-          label="Vehicle Name *"
-          value={name}
-          onChange={setName}
-          placeholder='e.g. "Daily Driver" or "Family SUV"'
-          autoFocus={!isEditing}
-          nextRef={makeRef}
-        />
-        <InputField
-          label="Make"
-          value={make}
-          onChange={setMake}
-          placeholder="e.g. Toyota"
-          nextRef={modelRef}
-        />
-        <InputField
-          label="Model"
-          value={model}
-          onChange={setModel}
-          placeholder="e.g. Camry"
-          nextRef={yearRef}
-        />
-        <InputField
-          label="Year"
-          value={year}
-          onChange={setYear}
-          placeholder="e.g. 2021"
-          keyboardType="numeric"
-        />
-        <InputField
-          label={`Tank Size (${tankSizeUnit === "imperial" ? "gallons" : "liters"}) — optional`}
-          value={tankSizeStr}
-          onChange={setTankSizeStr}
-          placeholder={tankSizeUnit === "imperial" ? "e.g. 14.5" : "e.g. 55"}
-          keyboardType="numeric"
-        />
+        <FormGroup title="Vehicle">
+          <Field
+            label="Name"
+            required
+            value={name}
+            onChange={setName}
+            placeholder='e.g. "Daily Driver"'
+            error={nameError}
+            hint="Something you will recognise in a list"
+            autoFocus={!isEditing}
+            nextRef={makeRef}
+            onBlur={() => setNameTouched(true)}
+          />
+          <Field
+            label="Make"
+            value={make}
+            onChange={setMake}
+            placeholder="e.g. Toyota"
+            nextRef={modelRef}
+          />
+          <Field
+            label="Model"
+            value={model}
+            onChange={setModel}
+            placeholder="e.g. Camry"
+            nextRef={yearRef}
+          />
+          <Field
+            label="Year"
+            value={year}
+            onChange={setYear}
+            placeholder="e.g. 2021"
+            keyboardType="number-pad"
+            maxLength={4}
+            nextRef={tankRef}
+          />
+        </FormGroup>
 
-        {/* Fuel Type Picker */}
-        <View style={styles.field}>
-          <Text style={[styles.label, { color: colors.foreground }]}>
-            Fuel Type
-          </Text>
-          <Text style={[styles.fuelNote, { color: colors.mutedForeground }]}>
-            Used for CO₂ emission estimates
-          </Text>
-          <View style={styles.fuelGrid}>
-            {FUEL_TYPE_OPTIONS.map((opt) => {
-              const selected = fuelType === opt.value;
-              return (
-                <Pressable
-                  key={opt.value}
-                  onPress={() => {
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                    setFuelType(opt.value);
-                  }}
-                  style={({ pressed }) => [
-                    styles.fuelChip,
+        <FormGroup
+          title="Fuel"
+          footer="Used for CO₂ estimates. It has to match what you actually put in the tank."
+        >
+          {FUEL_TYPE_OPTIONS.map((option, index) => {
+            const selected = fuelType === option.value;
+            return (
+              <Touchable
+                key={option.value}
+                onPress={() => {
+                  Haptics.selectionAsync();
+                  setFuelType(option.value);
+                }}
+                scaleOnPress={false}
+                haptic="none"
+                accessibilityRole="radio"
+                accessibilityState={{ selected, checked: selected }}
+                accessibilityLabel={option.label}
+                accessibilityHint={option.sublabel}
+                style={[
+                  styles.optionRow,
+                  {
+                    minHeight: theme.platform.minTouch,
+                    borderTopWidth:
+                      index === 0 ? 0 : theme.platform.hairlineWidth,
+                    borderTopColor: theme.colors.separator,
+                  },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.fuelGlyph,
                     {
-                      backgroundColor: selected ? colors.primary : colors.card,
-                      borderColor: selected ? colors.primary : colors.border,
-                      opacity: pressed ? 0.85 : 1,
+                      backgroundColor: selected
+                        ? theme.colors.primary
+                        : theme.colors.fill,
+                      borderRadius: theme.radius.sm,
                     },
                   ]}
                 >
-                  <Text style={styles.fuelEmoji}>{opt.emoji}</Text>
-                  <View style={styles.fuelChipText}>
-                    <Text
-                      style={[
-                        styles.fuelChipLabel,
-                        {
-                          color: selected
-                            ? colors.primaryForeground
-                            : colors.foreground,
-                        },
-                      ]}
-                    >
-                      {opt.label}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.fuelChipSub,
-                        {
-                          color: selected
-                            ? colors.primaryForeground
-                            : colors.mutedForeground,
-                          opacity: selected ? 0.8 : 1,
-                        },
-                      ]}
-                    >
-                      {opt.sublabel}
-                    </Text>
-                  </View>
-                  {selected && (
-                    <Feather
-                      name="check"
-                      size={14}
-                      color={colors.primaryForeground}
-                    />
-                  )}
-                </Pressable>
-              );
-            })}
-          </View>
-        </View>
+                  <Txt
+                    variant="micro"
+                    style={{
+                      color: selected
+                        ? theme.colors.onPrimary
+                        : theme.colors.textSecondary,
+                    }}
+                  >
+                    {option.glyph}
+                  </Txt>
+                </View>
+                <View style={styles.actionText}>
+                  <Txt variant="body">{option.label}</Txt>
+                  <Txt variant="footnote" color="textSecondary">
+                    {option.sublabel}
+                  </Txt>
+                </View>
+                {selected ? (
+                  <Glyph
+                    name={sym("checkmark", "check")}
+                    size={18}
+                    color={theme.colors.primary}
+                  />
+                ) : null}
+              </Touchable>
+            );
+          })}
+        </FormGroup>
 
-        <Pressable
-          onPress={handleSave}
-          disabled={!canSave}
-          style={({ pressed }) => [
-            styles.saveBtn,
-            {
-              backgroundColor: canSave ? colors.primary : colors.muted,
-              opacity: pressed ? 0.85 : canSave ? 1 : 0.6,
-            },
-          ]}
+        <FormGroup
+          title="Tank"
+          footer="Optional. A tank size lets the app tell a full tank from a top-up, which is what makes fuel economy accurate."
         >
-          <Feather
-            name={isEditing ? "save" : "check"}
-            size={18}
-            color={canSave ? colors.primaryForeground : colors.mutedForeground}
+          <Field
+            label={`Tank size (${volumeFullLabel(tankSizeUnit)})`}
+            value={tankSize}
+            onChange={setTankSize}
+            placeholder={tankSizeUnit === "imperial" ? "e.g. 14.5" : "e.g. 55"}
+            keyboardType="decimal-pad"
+            error={tankSizeError}
+            hint="Leave empty if you are not sure"
+            onBlur={() => setTankSizeTouched(true)}
           />
-          <Text
+          <View
             style={[
-              styles.saveBtnText,
+              styles.unitToggle,
               {
-                color: canSave
-                  ? colors.primaryForeground
-                  : colors.mutedForeground,
+                borderTopColor: theme.colors.separator,
+                borderTopWidth: theme.platform.hairlineWidth,
               },
             ]}
           >
-            {isEditing ? "Save Changes" : "Add Vehicle"}
-          </Text>
-        </Pressable>
+            <Txt variant="footnote" color="textSecondary" style={styles.flex}>
+              Measured in
+            </Txt>
+            <SegmentedUnits
+              value={tankSizeUnit}
+              onChange={setTankSizeUnit}
+              unitSystem={unitSystem}
+            />
+          </View>
+        </FormGroup>
+
+        {isEditing && vehicle ? (
+          <FormGroup title="This vehicle">
+            <ActionRow
+              first
+              title="Set as active vehicle"
+              subtitle={
+                activeVehicleId === vehicle.id
+                  ? "Already the active vehicle"
+                  : "Dashboard, history and stats follow the active vehicle"
+              }
+              icon={sym("checkmark.circle", "check-circle")}
+              disabled={activeVehicleId === vehicle.id}
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                setActiveVehicleId(vehicle.id);
+                router.back();
+              }}
+            />
+            <ActionRow
+              title={archived ? "Restore this vehicle" : "Archive this vehicle"}
+              subtitle={
+                archived
+                  ? "Bring it back into the vehicle picker"
+                  : "Hides it from the picker and keeps every fill-up and service record"
+              }
+              icon={sym("archivebox", "archive")}
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                setVehicleArchived(vehicle.id, !archived);
+                router.back();
+              }}
+            />
+            <ActionRow
+              title="Delete this vehicle"
+              subtitle={`${fillUpCount} ${fillUpCount === 1 ? "fill-up" : "fill-ups"} will stop being shown. Archiving is the safer option.`}
+              icon={sym("trash", "trash-2")}
+              destructive
+              onPress={requestDelete}
+            />
+          </FormGroup>
+        ) : null}
+
+        <Button
+          label={isEditing ? "Save Changes" : "Add Vehicle"}
+          icon="check"
+          onPress={handleSave}
+          disabled={!canSave}
+          accessibilityHint="Saves the vehicle and returns to Settings"
+        />
+
+        {isEditing ? (
+          <Button
+            label="Cancel"
+            variant="ghost"
+            onPress={() => router.back()}
+          />
+        ) : null}
       </KeyboardAwareScrollViewCompat>
+
+      <ConfirmDialog spec={confirm} onCancel={() => setConfirm(null)} />
+    </View>
+  );
+}
+
+function SegmentedUnits({
+  value,
+  onChange,
+  unitSystem,
+}: {
+  value: UnitSystem;
+  onChange: (next: UnitSystem) => void;
+  unitSystem: UnitSystem;
+}) {
+  const theme = useTheme();
+  const options: { key: UnitSystem; label: string }[] = [
+    { key: "imperial", label: "Gallons" },
+    { key: "metric", label: "Litres" },
+  ];
+  return (
+    <View
+      style={[
+        styles.unitSegments,
+        {
+          backgroundColor: theme.colors.fill,
+          borderRadius: theme.radius.sm,
+        },
+      ]}
+      accessibilityRole="tablist"
+      accessibilityLabel="Tank size unit"
+    >
+      {options.map((option) => {
+        const selected = value === option.key;
+        return (
+          <Touchable
+            key={option.key}
+            onPress={() => {
+              Haptics.selectionAsync();
+              onChange(option.key);
+            }}
+            scaleOnPress={false}
+            haptic="none"
+            accessibilityRole="tab"
+            accessibilityState={{ selected }}
+            accessibilityLabel={option.label}
+            style={[
+              styles.unitSegment,
+              {
+                backgroundColor: selected
+                  ? theme.colors.surface
+                  : "transparent",
+                borderRadius: theme.radius.sm - 2,
+                minHeight: theme.isAndroid ? 40 : 32,
+              },
+            ]}
+          >
+            <Txt variant="footnote" color={selected ? "text" : "textSecondary"}>
+              {option.label}
+            </Txt>
+          </Touchable>
+        );
+      })}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  scroll: { padding: 24, gap: 16 },
-  iconWrap: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    alignItems: "center",
-    justifyContent: "center",
-    alignSelf: "center",
-    marginBottom: 8,
-  },
-  editBanner: {
+  loading: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12 },
+  scroll: { padding: 16, gap: 24 },
+  group: { gap: 8 },
+  groupBody: { padding: 16, gap: 16 },
+  footer: { paddingHorizontal: 4 },
+  flex: { flex: 1 },
+  field: { gap: 8 },
+  fieldHeader: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    justifyContent: "space-between",
   },
-  editBannerText: {
-    fontSize: 13,
-    fontFamily: "Inter_400Regular",
-    fontStyle: "italic",
-  },
-  field: { gap: 6 },
-  label: { fontSize: 14, fontFamily: "Inter_600SemiBold" },
-  fuelNote: { fontSize: 12, fontFamily: "Inter_400Regular", marginTop: -2 },
-  input: {
-    borderWidth: 1,
-    borderRadius: 12,
-    padding: 14,
-    fontSize: 16,
-    fontFamily: "Inter_400Regular",
-  },
-  fuelGrid: { gap: 8, marginTop: 2 },
-  fuelChip: {
+  input: { borderWidth: 1, paddingHorizontal: 12, paddingVertical: 12, fontSize: 16 },
+  banner: {
     flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
+    alignItems: "flex-start",
+    gap: 12,
+    borderRadius: 16,
     borderWidth: 1,
-    borderRadius: 12,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-  },
-  fuelEmoji: { fontSize: 20 },
-  fuelChipText: { flex: 1, gap: 1 },
-  fuelChipLabel: { fontSize: 14, fontFamily: "Inter_600SemiBold" },
-  fuelChipSub: { fontSize: 11, fontFamily: "Inter_400Regular" },
-  saveBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
     padding: 16,
-    borderRadius: 14,
-    marginTop: 8,
   },
-  saveBtnText: { fontSize: 16, fontFamily: "Inter_600SemiBold" },
+  optionRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    marginHorizontal: -16,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+  },
+  fuelGlyph: {
+    width: 32,
+    height: 32,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  unitToggle: { flexDirection: "row", alignItems: "center", gap: 12, paddingTop: 12 },
+  unitSegments: { flexDirection: "row", padding: 4 },
+  unitSegment: {
+    paddingHorizontal: 16,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  actionRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+  },
+  actionText: { flex: 1, gap: 4 },
+  scrim: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24 },
+  dialogWrap: { width: "100%", maxWidth: 400 },
+  dialog: { overflow: "hidden" },
+  dialogBody: { padding: 24, gap: 8 },
+  dialogActions: { flexDirection: "row", flexWrap: "wrap" },
+  dialogButton: { flexGrow: 1, flexBasis: 100 },
 });

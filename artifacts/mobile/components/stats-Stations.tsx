@@ -1,0 +1,192 @@
+import React, { memo } from "react";
+import { StyleSheet, Text, View } from "react-native";
+
+import { Card, EmptyState } from "@/components/ui";
+import { DecoIcon } from "@/components/stats-Deco";
+import { money, number } from "@/components/stats-utils";
+import type { StationSummary } from "@/utils/analytics";
+import { volumeLabel, type UnitSystem } from "@/utils/units";
+import { useTheme } from "@/theme";
+
+/**
+ * "Where do I fill up?"
+ *
+ * The station field is captured on every fill-up and then never used again;
+ * this is the payoff. It is a comparison, not a chart — two stations differing
+ * by $0.09 a gallon is a sentence, not a shape.
+ *
+ * Every judgement is spelled out in words ("Cheapest", "Most expensive",
+ * "$0.09 more per gallon") with a glyph beside it as reinforcement. A red/green
+ * pair as the sole signal is unreadable for roughly one man in twelve, and this
+ * list is read while standing in a forecourt.
+ */
+function StationsImpl({
+  stations,
+  unitSystem,
+  totalVolume,
+}: {
+  stations: StationSummary[];
+  unitSystem: UnitSystem;
+  /** Volume in range, used to turn a per-unit gap into money. */
+  totalVolume: number;
+}) {
+  const theme = useTheme();
+  const vol = volumeLabel(unitSystem);
+  const unitWord = unitSystem === "imperial" ? "gallon" : "litre";
+
+  if (stations.length === 0) {
+    return (
+      <Card>
+        <Text
+          style={[
+            theme.type.headline,
+            { color: theme.colors.text, marginBottom: 4 },
+          ]}
+        >
+          Where do I fill up?
+        </Text>
+        <EmptyState
+          icon="map-pin"
+          title="No station names yet"
+          message={`Add the station when you log a fill-up and this compares what each one charges you per ${vol}.`}
+        />
+      </Card>
+    );
+  }
+
+  const ranked = [...stations].sort((a, b) => a.avgPricePerUnit - b.avgPricePerUnit);
+  const cheapest = ranked[0];
+  const dearest = ranked[ranked.length - 1];
+  const gap =
+    cheapest === dearest ? 0 : dearest.avgPricePerUnit - cheapest.avgPricePerUnit;
+  const potential = Math.max(0, gap * totalVolume);
+
+  return (
+    <Card>
+      <View style={styles.header}>
+        <View style={styles.headerText}>
+          <Text style={[theme.type.headline, { color: theme.colors.text }]}>
+            Where do I fill up?
+          </Text>
+          <Text style={[theme.type.caption, { color: theme.colors.textSecondary }]}>
+            {ranked.length > 5
+              ? `${ranked.length} stations compared, cheapest first`
+              : "Average unit price by station, cheapest first"}
+          </Text>
+        </View>
+        <DecoIcon name="map-pin" size={18} color={theme.colors.textTertiary} />
+      </View>
+
+      <View style={styles.list}>
+        {ranked.slice(0, 5).map((station, i) => {
+          const isCheapest = i === 0;
+          const isDearest = i === ranked.length - 1 && ranked.length > 1;
+          return (
+            <View
+              key={station.station}
+              style={[
+                styles.stationRow,
+                {
+                  borderTopWidth: i === 0 ? 0 : theme.platform.hairlineWidth,
+                  borderTopColor: theme.colors.separator,
+                },
+              ]}
+            >
+              <View style={styles.stationName}>
+                <Text
+                  style={[theme.type.body, { color: theme.colors.text }]}
+                  numberOfLines={1}
+                >
+                  {station.station}
+                </Text>
+                <Text
+                  style={[theme.type.caption, { color: theme.colors.textTertiary }]}
+                >
+                  {number(station.count)} fill-up{station.count === 1 ? "" : "s"}
+                </Text>
+              </View>
+              <View
+                style={styles.stationValue}
+                accessible
+                accessibilityRole="text"
+                accessibilityLabel={`${station.station}: ${money(
+                  station.avgPricePerUnit,
+                  3,
+                )} per ${unitWord} across ${station.count} fill-ups. ${
+                  isCheapest ? "Cheapest." : isDearest ? "Most expensive." : ""
+                }`}
+              >
+                <Text
+                  style={[theme.type.callout, { color: theme.colors.text }]}
+                >
+                  {money(station.avgPricePerUnit, 3)}
+                </Text>
+                <Text
+                  style={[
+                    theme.type.micro,
+                    {
+                      color: isCheapest
+                        ? theme.colors.good
+                        : isDearest
+                          ? theme.colors.warning
+                          : theme.colors.textTertiary,
+                    },
+                  ]}
+                >
+                  {isCheapest
+                    ? "▼ cheapest"
+                    : isDearest
+                      ? "▲ highest"
+                      : `${number(station.totalVolume, 1)} ${vol} bought`}
+                </Text>
+              </View>
+            </View>
+          );
+        })}
+      </View>
+
+      {gap > 0 ? (
+        <View
+          style={[
+            styles.verdict,
+            { backgroundColor: theme.colors.fill, borderRadius: theme.radius.md },
+          ]}
+        >
+          <Text
+            style={[theme.type.subhead, { color: theme.colors.text }]}
+          >
+            {cheapest.station} charges {money(gap, 3)} less per {vol} than{" "}
+            {dearest.station}.
+          </Text>
+          <Text
+            style={[theme.type.caption, { color: theme.colors.textSecondary }]}
+          >
+            {totalVolume > 0
+              ? `Had all ${number(totalVolume, 1)} ${vol} of this range been bought at the dearer price, that is ${money(
+                  potential,
+                  0,
+                )} more.`
+              : "Switching the bulk of your fill-ups to the cheaper one would put that difference back in your pocket."}
+          </Text>
+        </View>
+      ) : null}
+    </Card>
+  );
+}
+
+export const Stations = memo(StationsImpl);
+
+const styles = StyleSheet.create({
+  header: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
+  headerText: { flex: 1, gap: 2 },
+  list: { marginTop: 12 },
+  stationRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingVertical: 10,
+  },
+  stationName: { flex: 1, gap: 1 },
+  stationValue: { alignItems: "flex-end", gap: 1 },
+  verdict: { marginTop: 12, padding: 12, gap: 4 },
+});

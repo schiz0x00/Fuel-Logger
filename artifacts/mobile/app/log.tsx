@@ -1,113 +1,1137 @@
-import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import { useRouter } from "expo-router";
-import React, { useRef, useState } from "react";
+import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
+// Not re-exported from the package root in SDK 57, but it is the hook the
+// Stack itself uses, and it is the only way to intercept the iOS
+// swipe-to-dismiss on a form sheet. Without it a half-typed fill-up is lost
+// to a gesture.
+import { usePreventRemove } from "expo-router/build/react-navigation/core/usePreventRemove";
+import React, { useMemo, useRef, useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
   Modal,
   Platform,
   Pressable,
   StyleSheet,
-  Text,
   TextInput,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { Segmented } from "@/components/charts";
 import { KeyboardAwareScrollViewCompat } from "@/components/KeyboardAwareScrollViewCompat";
-import { useSettings, Trip } from "@/context/SettingsContext";
-import { useFuel, FuelGrade } from "@/context/FuelContext";
-import { useColors } from "@/hooks/useColors";
+import {
+  Button,
+  Card,
+  EmptyState,
+  Icon,
+  InsetGroup,
+  SectionHeader,
+  Touchable,
+  Txt,
+} from "@/components/ui";
+import { useFuel } from "@/context/FuelContext";
+import { useSettings } from "@/context/SettingsContext";
+import { useTheme } from "@/theme";
+import type { FillUp, FuelGrade } from "@/types";
+import { convertPricePerUnit, summariseStations } from "@/utils/analytics";
 import {
   computeEfficiency,
   convertDistance,
+  convertVolume,
   distanceLabel,
   efficiencyLabel,
   isHigherBetter,
   priceLabel,
-  toMpg,
   volumeLabel,
 } from "@/utils/units";
+import type { UnitSystem } from "@/utils/units";
 
-function InputField({
+// ─── Numbers ────────────────────────────────────────────────────────────────
+//
+// The keypad renders the locale's decimal separator, so a user in Germany types
+// "12,5". parseFloat("12,5") is 12, which passes every guard in this form and
+// is stored as 12 litres. Every numeric field in this app goes through here.
+
+let cachedDecimalSeparator: string | null = null;
+
+function decimalSeparatorParts(): Intl.NumberFormatPart[] {
+  // A try body may not contain a branch, so the fallback lives outside it.
+  let parts: Intl.NumberFormatPart[] = [];
+  try {
+    parts = Intl.NumberFormat().formatToParts(1.1);
+  } catch (_) {
+    // Intl is unavailable on this engine; a period is the safe default.
+  }
+  return parts;
+}
+
+function decimalSeparator(): string {
+  if (cachedDecimalSeparator !== null) return cachedDecimalSeparator;
+  const match = decimalSeparatorParts().find((p) => p.type === "decimal");
+  cachedDecimalSeparator = match === undefined ? "." : match.value;
+  return cachedDecimalSeparator;
+}
+
+// Regular spaces plus the narrow no-break and thin spaces several locales use
+// as group separators.
+const SPACE_CHARS = /[\s   ]/g;
+
+/**
+ * Parses a number the user typed, in their own locale. Returns null for
+ * anything that is not one well-formed number, so callers can tell "empty" and
+ * "nonsense" apart from zero.
+ */
+function parseLocalizedNumber(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (trimmed === "") return null;
+  const stripped = trimmed.replace(SPACE_CHARS, "");
+  let normalised: string;
+  if (decimalSeparator() === ",") {
+    if (stripped.split(",").length > 2) return null;
+    normalised = stripped.replace(/\./g, "").replace(",", ".");
+  } else {
+    normalised = stripped.replace(/,/g, "");
+  }
+  if (normalised === "") return null;
+  // "5", "5.", ".5", "5.25" and nothing else: no exponents, no stray signs.
+  if (!/^\d*(\.\d*)?$/.test(normalised)) return null;
+  const value = Number(normalised);
+  return Number.isFinite(value) ? value : null;
+}
+
+function formatMoney(value: number): string {
+  const sign = value < 0 ? "-" : "";
+  return `${sign}$${Math.abs(value).toFixed(2)}`;
+}
+
+function formatNumber(value: number, digits = 0): string {
+  return value.toLocaleString(undefined, { maximumFractionDigits: digits });
+}
+
+function roundTo(value: number, places: number): number {
+  const f = 10 ** places;
+  return Math.round(value * f) / f;
+}
+
+// ─── Dates ──────────────────────────────────────────────────────────────────
+//
+// Stored as YYYY-MM-DD — the type says so, and utils/dataValidation truncates
+// on read. Parsed back through local noon so a user east of UTC does not see
+// their fill-up on the previous day.
+
+function toISODate(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function fromISODate(iso: string): Date {
+  const parts = iso.split("-");
+  const y = Number.parseInt(parts[0] ?? "", 10);
+  const m = Number.parseInt(parts[1] ?? "", 10);
+  const d = Number.parseInt(parts[2] ?? "", 10);
+  return new Date(y, m - 1, d, 12, 0, 0, 0);
+}
+
+function todayISO(): string {
+  return toISODate(new Date());
+}
+
+/**
+ * Whether a text field still holds the stored value. Numeric, so "12.50" and
+ * 12.5 are the same entry and an untouched edit form is not reported dirty
+ * because of a float printed at full precision.
+ */
+function sameNumber(raw: string, stored: number | undefined): boolean {
+  if (stored === undefined) return raw.trim() === "";
+  const parsed = parseLocalizedNumber(raw);
+  return parsed !== null && Math.abs(parsed - stored) < 1e-6;
+}
+
+/** Strips a stored date to its YYYY-MM-DD day, whatever time it carries. */
+function dateKey(iso: string): string {
+  return iso.slice(0, 10);
+}
+
+function longDate(iso: string): string {
+  return fromISODate(iso).toLocaleDateString(undefined, {
+    weekday: "short",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+}
+
+function relativeDayLabel(iso: string): string {
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12);
+  const target = fromISODate(iso);
+  const days = Math.round((target.getTime() - today.getTime()) / 86_400_000);
+  if (days === 0) return "Today";
+  if (days === -1) return "Yesterday";
+  if (days === 1) return "Tomorrow";
+  if (days < 0 && days >= -6) return `${-days} days ago`;
+  if (days > 1 && days <= 6) return `In ${days} days`;
+  return target.toLocaleDateString(undefined, {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  });
+}
+
+function useWeekdayInitials(): string[] {
+  return useMemo(() => {
+    // 7 January 2024 was a Sunday, so stepping a day from there lines the
+    // columns up with Date#getDay, which is Sunday-first.
+    const out: string[] = [];
+    for (let i = 0; i < 7; i += 1) {
+      out.push(new Date(2024, 0, 7 + i).toLocaleDateString(undefined, { weekday: "narrow" }));
+    }
+    return out;
+  }, []);
+}
+
+function buildMonthGrid(year: number, month: number): (string | null)[] {
+  const cells: (string | null)[] = [];
+  const lead = new Date(year, month, 1).getDay();
+  const days = new Date(year, month + 1, 0).getDate();
+  for (let i = 0; i < lead; i += 1) cells.push(null);
+  for (let day = 1; day <= days; day += 1) {
+    cells.push(`${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`);
+  }
+  while (cells.length % 7 !== 0) cells.push(null);
+  return cells;
+}
+
+// ─── Small shared pieces ────────────────────────────────────────────────────
+
+/**
+ * `Icon` resolves an SF Symbol on iOS and a Feather glyph elsewhere, and the
+ * two do not share names. This picks the right one per platform so no call
+ * site has to branch inline.
+ */
+function useIconName(): (sf: string, feather: string) => string {
+  const theme = useTheme();
+  return (sf, feather) => (theme.isIOS ? sf : feather);
+}
+
+/** The uppercase section-label treatment, which lives outside theme.type. */
+function Overline({ children, style }: { children: React.ReactNode; style?: object }) {
+  const theme = useTheme();
+  return (
+    <Txt variant="caption" color="textTertiary" style={[theme.overline, style]}>
+      {children}
+    </Txt>
+  );
+}
+
+/** Feather renders glyphs as text, which VoiceOver will otherwise read aloud. */
+function Decorative({ children }: { children: React.ReactNode }) {
+  return (
+    <View accessible={false} importantForAccessibility="no-hide-descendants">
+      {children}
+    </View>
+  );
+}
+
+/**
+ * The form's surface. iOS gets an inset-grouped container with hairlines
+ * between rows; Android gets a Material surface with tonal elevation. Same
+ * product, each platform's language.
+ */
+function FieldGroup({ children }: { children: React.ReactNode }) {
+  const theme = useTheme();
+  if (theme.isIOS) return <InsetGroup>{children}</InsetGroup>;
+  // Unpadded: FieldRow owns the padding, so the Material separator spans the
+  // card edge to edge instead of floating 16px in from both sides.
+  return <Card padded={false}>{children}</Card>;
+}
+
+function FieldRow({
+  children,
+  divided,
+}: {
+  children: React.ReactNode;
+  divided?: boolean;
+}) {
+  const theme = useTheme();
+  return (
+    <View
+      style={[
+        styles.fieldRow,
+        {
+          paddingHorizontal: theme.space.lg,
+          paddingVertical: theme.space.md,
+          borderTopWidth: divided === true ? theme.platform.hairlineWidth : 0,
+          borderTopColor: theme.colors.separator,
+        },
+      ]}
+    >
+      {children}
+    </View>
+  );
+}
+
+function FieldLabel({ children }: { children: React.ReactNode }) {
+  return (
+    <Txt variant="subhead" color="textSecondary">
+      {children}
+    </Txt>
+  );
+}
+
+function Field({
   label,
   value,
-  onChange,
+  onChangeText,
   placeholder,
-  keyboardType,
+  numeric,
+  integer,
   autoFocus,
   hint,
-  nextRef,
+  error,
+  onBlur,
+  returnKeyType,
+  onSubmitEditing,
+  inputRef,
+  multiline,
 }: {
   label: string;
   value: string;
-  onChange: (v: string) => void;
+  onChangeText: (v: string) => void;
   placeholder: string;
-  keyboardType: "numeric" | "decimal-pad" | "default";
+  numeric?: boolean;
+  integer?: boolean;
   autoFocus?: boolean;
   hint?: string;
-  nextRef?: React.RefObject<TextInput | null>;
+  error?: string | null;
+  onBlur?: () => void;
+  returnKeyType?: "next" | "done";
+  onSubmitEditing?: () => void;
+  inputRef?: React.RefObject<TextInput | null>;
+  multiline?: boolean;
 }) {
-  const colors = useColors();
+  const theme = useTheme();
+  const icon = useIconName();
+  const hasError = typeof error === "string" && error !== "";
   return (
-    <View style={styles.fieldWrapper}>
-      <Text style={[styles.fieldLabel, { color: colors.foreground }]}>
-        {label}
-      </Text>
+    <View style={styles.fieldBlock}>
+      <FieldLabel>{label}</FieldLabel>
       <TextInput
-        autoFocus={autoFocus}
+        ref={inputRef}
         value={value}
-        onChangeText={onChange}
+        onChangeText={onChangeText}
+        onBlur={onBlur}
         placeholder={placeholder}
-        placeholderTextColor={colors.mutedForeground}
-        keyboardType={keyboardType}
-        returnKeyType={nextRef ? "next" : "done"}
-        onSubmitEditing={() => nextRef?.current?.focus()}
+        placeholderTextColor={theme.colors.placeholder}
+        autoFocus={autoFocus}
+        autoCorrect={false}
+        autoComplete="off"
+        spellCheck={false}
+        multiline={multiline}
+        // iOS takes the keyboard from keyboardType, Android from inputMode;
+        // passing both on both platforms makes the two disagree.
+        keyboardType={
+          numeric === true && Platform.OS === "ios"
+            ? integer === true
+              ? "number-pad"
+              : "decimal-pad"
+            : undefined
+        }
+        inputMode={
+          numeric === true ? (integer === true ? "numeric" : "decimal") : "text"
+        }
+        returnKeyType={multiline === true ? "default" : returnKeyType}
+        onSubmitEditing={onSubmitEditing}
+        selectionColor={theme.colors.primary}
+        accessibilityLabel={label}
         style={[
           styles.input,
+          theme.type.body,
           {
-            backgroundColor: colors.input,
-            borderColor: colors.border,
-            color: colors.foreground,
+            color: theme.colors.inputText,
+            backgroundColor: theme.colors.input,
+            borderRadius: theme.radius.md,
+            borderWidth: hasError ? 1.5 : theme.platform.hairlineWidth,
+            borderColor: hasError ? theme.colors.bad : theme.colors.border,
+            minHeight: multiline === true ? 88 : theme.platform.minTouch + 8,
           },
+          multiline === true ? styles.multilineInput : null,
         ]}
-        selectionColor={colors.primary}
       />
-      {hint ? (
-        <Text style={[styles.hint, { color: colors.mutedForeground }]}>
+      {hasError ? (
+        <View style={styles.hintRow}>
+          <Decorative>
+            <Icon name={icon("exclamationmark.circle.fill", "alert-circle")} size={13} color={theme.colors.bad} />
+          </Decorative>
+          <Txt
+            variant="caption"
+            style={[styles.hintText, { color: theme.colors.bad }]}
+            accessibilityLiveRegion="polite"
+          >
+            {error}
+          </Txt>
+        </View>
+      ) : typeof hint === "string" && hint !== "" ? (
+        <Txt variant="caption" color="textTertiary" style={styles.hintText}>
           {hint}
-        </Text>
+        </Txt>
       ) : null}
     </View>
   );
 }
 
-export default function LogScreen() {
-  const colors = useColors();
+/** A tappable phrase inside a hint line. */
+function InlineAction({
+  label,
+  onPress,
+  tone = "primary",
+}: {
+  label: string;
+  onPress: () => void;
+  tone?: "primary" | "bad";
+}) {
+  const theme = useTheme();
+  return (
+    <Touchable
+      onPress={onPress}
+      haptic="selection"
+      scaleOnPress={false}
+      hitSlop={theme.hitSlop}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      style={styles.inlineAction}
+    >
+      <Txt
+        variant="caption"
+        style={{
+          color: tone === "bad" ? theme.colors.bad : theme.colors.primary,
+        }}
+      >
+        {label}
+      </Txt>
+    </Touchable>
+  );
+}
+
+function Note({
+  icon,
+  tone = "neutral",
+  children,
+}: {
+  icon: string;
+  tone?: "neutral" | "warning" | "info";
+  children: React.ReactNode;
+}) {
+  const theme = useTheme();
+  // The icon carries the meaning as much as the colour does, so a warning is
+  // never signalled by hue alone.
+  const accent =
+    tone === "warning" ? theme.colors.warning : tone === "info" ? theme.colors.info : theme.colors.textSecondary;
+  return (
+    <View
+      style={[
+        styles.note,
+        {
+          backgroundColor: theme.colors.fill,
+          borderColor: tone === "neutral" ? theme.colors.borderStrong : accent,
+          borderRadius: theme.radius.md,
+        },
+      ]}
+    >
+      <Decorative>
+        <Icon name={icon} size={15} color={accent} />
+      </Decorative>
+      <Txt variant="caption" color="textSecondary" style={styles.noteText}>
+        {children}
+      </Txt>
+    </View>
+  );
+}
+
+function Checkbox({
+  checked,
+  label,
+  onPress,
+}: {
+  checked: boolean;
+  label: string;
+  onPress: () => void;
+}) {
+  const theme = useTheme();
+  const icon = useIconName();
+  return (
+    <Touchable
+      onPress={onPress}
+      haptic="selection"
+      scaleOnPress={false}
+      accessibilityRole="checkbox"
+      accessibilityLabel={label}
+      accessibilityState={{ checked }}
+      style={[
+        styles.checkbox,
+        {
+          borderRadius: theme.radius.md,
+          backgroundColor: checked ? theme.colors.selected : theme.colors.fill,
+          borderColor: checked ? theme.colors.primary : theme.colors.border,
+        },
+      ]}
+    >
+      <View
+        style={[
+          styles.checkboxBox,
+          { borderColor: checked ? theme.colors.primary : theme.colors.borderStrong },
+        ]}
+      >
+        {checked ? (
+          <Decorative>
+            <Icon name={icon("checkmark", "check")} size={14} color={theme.colors.primary} />
+          </Decorative>
+        ) : null}
+      </View>
+      <Txt variant="caption" color="text" style={styles.checkboxLabel}>
+        {label}
+      </Txt>
+    </Touchable>
+  );
+}
+
+function Chip({
+  label,
+  selected,
+  onPress,
+  glyph,
+}: {
+  label: string;
+  selected: boolean;
+  onPress: () => void;
+  glyph?: string;
+}) {
+  const theme = useTheme();
+  return (
+    <Touchable
+      onPress={onPress}
+      haptic="none"
+      scaleOnPress={false}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ selected }}
+      style={[
+        styles.chip,
+        {
+          borderRadius: theme.radius.pill,
+          minHeight: theme.platform.minTouch - 8,
+          backgroundColor: selected ? theme.colors.selected : theme.colors.fill,
+          borderColor: selected ? theme.colors.primary : theme.colors.border,
+        },
+      ]}
+    >
+      {typeof glyph === "string" ? (
+        <Decorative>
+          <Icon
+            name={glyph}
+            size={13}
+            color={selected ? theme.colors.primary : theme.colors.textSecondary}
+          />
+        </Decorative>
+      ) : null}
+      <Txt variant="caption" color={selected ? "primary" : "text"} numberOfLines={1}>
+        {label}
+      </Txt>
+    </Touchable>
+  );
+}
+
+// ─── Cancel / Save bar ──────────────────────────────────────────────────────
+
+function SheetBar({
+  title,
+  subtitle,
+  onCancel,
+  onSave,
+}: {
+  title: string;
+  subtitle?: string;
+  onCancel: () => void;
+  onSave: () => void;
+}) {
+  const theme = useTheme();
+  // headerShown: false, so this bar is the first thing on screen and is
+  // responsible for clearing the status bar itself.
   const insets = useSafeAreaInsets();
+  return (
+    <View
+      style={[
+        styles.sheetBar,
+        {
+          paddingTop: insets.top + theme.space.sm,
+          paddingHorizontal: theme.space.lg,
+          paddingBottom: theme.space.sm,
+          backgroundColor: theme.colors.surface,
+          borderBottomWidth: theme.platform.hairlineWidth,
+          borderBottomColor: theme.colors.separator,
+        },
+      ]}
+    >
+      <Touchable
+        onPress={onCancel}
+        scaleOnPress={false}
+        accessibilityRole="button"
+        accessibilityLabel="Cancel"
+        accessibilityHint="Closes this form without saving"
+        style={styles.barButton}
+      >
+        <Txt variant="callout" color="textSecondary">
+          Cancel
+        </Txt>
+      </Touchable>
+      <View style={styles.barTitle}>
+        <Txt variant="callout" center numberOfLines={1}>
+          {title}
+        </Txt>
+        {typeof subtitle === "string" && subtitle !== "" ? (
+          <Txt variant="caption" color="textTertiary" center numberOfLines={1}>
+            {subtitle}
+          </Txt>
+        ) : null}
+      </View>
+      <Touchable
+        onPress={onSave}
+        haptic="medium"
+        scaleOnPress={false}
+        accessibilityRole="button"
+        accessibilityLabel="Save"
+        style={styles.barButton}
+      >
+        <Txt variant="callout" style={{ color: theme.colors.primary }}>
+          Save
+        </Txt>
+      </Touchable>
+    </View>
+  );
+}
+
+// ─── Date picker ────────────────────────────────────────────────────────────
+//
+// A month grid rather than a text field: typing "2026-03-04" on a phone
+// keyboard is a worse experience than picking a day, and it keeps the stored
+// value honest.
+
+function CalendarSheet({
+  value,
+  onSelect,
+  onClose,
+}: {
+  value: string;
+  onSelect: (iso: string) => void;
+  onClose: () => void;
+}) {
+  const theme = useTheme();
+  const icon = useIconName();
+  const insets = useSafeAreaInsets();
+  const weekdayInitials = useWeekdayInitials();
+
+  const seed = fromISODate(value);
+  const [cursor, setCursor] = useState(() => ({
+    year: seed.getFullYear(),
+    month: seed.getMonth(),
+  }));
+
+  const now = new Date();
+  const today = toISODate(now);
+  const atCurrentMonth = cursor.year === now.getFullYear() && cursor.month === now.getMonth();
+  const cells = useMemo(() => buildMonthGrid(cursor.year, cursor.month), [cursor.year, cursor.month]);
+  const monthLabel = new Date(cursor.year, cursor.month, 1).toLocaleDateString(undefined, {
+    month: "long",
+    year: "numeric",
+  });
+
+  function shiftMonth(delta: number) {
+    const next = new Date(cursor.year, cursor.month + delta, 1);
+    setCursor({ year: next.getFullYear(), month: next.getMonth() });
+  }
+
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
+      <Pressable
+        style={[StyleSheet.absoluteFill, { backgroundColor: theme.colors.scrim }]}
+        onPress={onClose}
+        accessibilityRole="button"
+        accessibilityLabel="Dismiss date picker"
+      />
+      <View style={styles.sheetWrap} pointerEvents="box-none">
+        <View
+          style={[
+            styles.sheet,
+            {
+              backgroundColor: theme.colors.surface,
+              borderRadius: theme.radius.xl,
+              paddingBottom: Math.max(insets.bottom, theme.space.lg),
+            },
+          ]}
+        >
+          <View style={styles.sheetHeader}>
+            <View style={styles.sheetNav}>
+              <Touchable
+                onPress={() => shiftMonth(-1)}
+                haptic="selection"
+                scaleOnPress={false}
+                accessibilityRole="button"
+                accessibilityLabel="Previous month"
+                style={styles.navButton}
+              >
+                <Icon name={icon("chevron.left", "chevron-left")} size={20} color={theme.colors.primary} />
+              </Touchable>
+            </View>
+            <Txt variant="headline">{monthLabel}</Txt>
+            <View style={styles.sheetNav}>
+              {atCurrentMonth ? null : (
+                <Touchable
+                  onPress={() => shiftMonth(1)}
+                  haptic="selection"
+                  scaleOnPress={false}
+                  accessibilityRole="button"
+                  accessibilityLabel="Next month"
+                  style={styles.navButton}
+                >
+                  <Icon name={icon("chevron.right", "chevron-right")} size={20} color={theme.colors.primary} />
+                </Touchable>
+              )}
+            </View>
+          </View>
+
+          <View style={styles.weekRow}>
+            {weekdayInitials.map((initial, index) => (
+              <Txt
+                key={`${initial}-${index}`}
+                variant="caption"
+                color="textTertiary"
+                center
+                style={styles.gridCell}
+              >
+                {initial}
+              </Txt>
+            ))}
+          </View>
+
+          <View style={styles.grid}>
+            {cells.map((iso, index) => {
+              if (iso === null) return <View key={`pad-${index}`} style={styles.gridCell} />;
+              const selected = iso === value;
+              const isToday = iso === today;
+              const future = iso > today;
+              const day = Number(iso.slice(8, 10));
+              return (
+                <View key={iso} style={styles.gridCell}>
+                  <Touchable
+                    onPress={() => {
+                      Haptics.selectionAsync();
+                      onSelect(iso);
+                    }}
+                    haptic="none"
+                    scaleOnPress={false}
+                    disabled={future}
+                    accessibilityRole="button"
+                    accessibilityLabel={fromISODate(iso).toLocaleDateString(undefined, {
+                      weekday: "long",
+                      day: "numeric",
+                      month: "long",
+                      year: "numeric",
+                    })}
+                    accessibilityState={{ selected, disabled: future }}
+                    style={[
+                      styles.day,
+                      {
+                        minHeight: theme.platform.minTouch,
+                        borderRadius: theme.radius.pill,
+                        backgroundColor: selected
+                          ? theme.colors.primary
+                          : isToday
+                            ? theme.colors.selected
+                            : "transparent",
+                      },
+                    ]}
+                  >
+                    <Txt
+                      variant="subhead"
+                      center
+                      style={{
+                        color: selected
+                          ? theme.colors.onPrimary
+                          : future
+                            ? theme.colors.textTertiary
+                            : theme.colors.text,
+                      }}
+                    >
+                      {day}
+                    </Txt>
+                  </Touchable>
+                </View>
+              );
+            })}
+          </View>
+
+          <View style={styles.sheetActions}>
+            <Button
+              label="Today"
+              onPress={() => onSelect(today)}
+              variant="secondary"
+              icon="clock"
+              fullWidth={false}
+              style={styles.sheetActionButton}
+            />
+            <Button
+              label="Cancel"
+              onPress={onClose}
+              variant="ghost"
+              fullWidth={false}
+              style={styles.sheetActionButton}
+            />
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+// ─── Live economy preview ───────────────────────────────────────────────────
+
+function EconomyPreview({
+  efficiency,
+  distance,
+  consumed,
+  average,
+  unitSystem,
+  higher,
+  isPartial,
+  waitingForOdometer,
+}: {
+  efficiency: number | null;
+  distance: number;
+  consumed: number;
+  average: number | null;
+  unitSystem: UnitSystem;
+  /** Whether a larger number is the better economy, in `unitSystem`. */
+  higher: boolean;
+  isPartial: boolean;
+  waitingForOdometer: boolean;
+}) {
+  const theme = useTheme();
+  const icon = useIconName();
+  const unit = efficiencyLabel(unitSystem);
+
+  if (isPartial) {
+    return (
+      <Card style={styles.previewCard}>
+        <View style={styles.previewHeader}>
+          <Decorative>
+            <Icon name={icon("drop", "droplet")} size={15} color={theme.colors.textSecondary} />
+          </Decorative>
+          <Overline style={styles.previewOverline}>
+            THIS FILL-UP
+          </Overline>
+        </View>
+        <Txt variant="body" color="textSecondary">
+          A partial fill does not empty the tank, so it has no economy reading of its
+          own — its fuel is carried into the next full tank.
+        </Txt>
+      </Card>
+    );
+  }
+
+  if (efficiency === null) {
+    return (
+      <Card style={styles.previewCard}>
+        <View style={styles.previewHeader}>
+          <Decorative>
+            <Icon name={icon("info.circle", "info")} size={15} color={theme.colors.textSecondary} />
+          </Decorative>
+          <Overline style={styles.previewOverline}>
+            THIS FILL-UP
+          </Overline>
+        </View>
+        <Txt variant="body" color="textSecondary">
+          {waitingForOdometer
+            ? "Enter the odometer and the volume to see the economy this fill-up will record."
+            : "This is the first full tank on record. Economy starts from the next one."}
+        </Txt>
+      </Card>
+    );
+  }
+
+  const delta = average === null ? null : efficiency - average;
+  // mpg goes up when you improve; L/100km goes down. Reading the sign without
+  // asking which scale we are on tells a metric driver that 8.0 is worse than
+  // their usual 9.0.
+  const same = delta !== null && Math.abs(delta) < 0.05;
+  const better = delta === null || same ? null : higher ? delta > 0 : delta < 0;
+
+  return (
+    <Card style={styles.previewCard}>
+      <View style={styles.previewHeader}>
+        <Decorative>
+          <Icon name={icon("speedometer", "gauge")} size={15} color={theme.colors.primary} />
+        </Decorative>
+        <Overline style={styles.previewOverline}>
+          THIS FILL-UP WILL RECORD
+        </Overline>
+      </View>
+      <View
+        style={styles.previewValueRow}
+        accessible
+        accessibilityRole="text"
+        accessibilityLabel={`This fill-up records ${efficiency.toFixed(1)} ${unit}`}
+      >
+        <Txt variant="display" color="text">
+          {efficiency.toFixed(1)}
+        </Txt>
+        <Txt variant="subhead" color="textSecondary" style={styles.previewUnit}>
+          {unit}
+        </Txt>
+      </View>
+      <Txt variant="caption" color="textSecondary">
+        {formatNumber(distance, 1)} {distanceLabel(unitSystem)} on {consumed.toFixed(2)}{" "}
+        {volumeLabel(unitSystem)}
+      </Txt>
+      {delta === null || average === null ? (
+        <Txt variant="caption" color="textTertiary">
+          Your first full tank on record — this sets the baseline.
+        </Txt>
+      ) : same ? (
+        <View style={styles.comparisonRow}>
+          <Decorative>
+            <Icon
+              name={icon("equal", "minus")}
+              size={15}
+              color={theme.colors.textSecondary}
+            />
+          </Decorative>
+          <Txt variant="footnote" color="textSecondary" style={styles.comparisonText}>
+            {`Matches your usual ${average.toFixed(1)} ${unit}`}
+          </Txt>
+        </View>
+      ) : (
+        <View style={styles.comparisonRow}>
+          <Decorative>
+            <Icon
+              name={
+                better === true
+                  ? icon("arrow.up.right", "trending-up")
+                  : icon("arrow.down.right", "trending-down")
+              }
+              size={15}
+              color={better === true ? theme.colors.good : theme.colors.bad}
+            />
+          </Decorative>
+          <Txt
+            variant="footnote"
+            style={{
+              flex: 1,
+              color: better === true ? theme.colors.good : theme.colors.bad,
+            }}
+          >
+            {better === true ? "Better" : "Worse"} than your usual {average.toFixed(1)}{" "}
+            {unit} — by {Math.abs(delta).toFixed(1)}
+          </Txt>
+        </View>
+      )}
+    </Card>
+  );
+}
+
+function PersonalBestSheet({
+  value,
+  previous,
+  unit,
+  onDone,
+}: {
+  value: number;
+  previous: number | null;
+  unit: string;
+  onDone: () => void;
+}) {
+  const theme = useTheme();
+  const icon = useIconName();
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={onDone} statusBarTranslucent>
+      <View style={[styles.centered, { backgroundColor: theme.colors.scrim }]}>
+        <Card style={styles.personalBest}>
+          <Decorative>
+            <Icon name={icon("star.fill", "star")} size={44} color={theme.colors.primary} />
+          </Decorative>
+          <Txt variant="title3" center>
+            New personal best
+          </Txt>
+          <View style={styles.previewValueRow}>
+            <Txt variant="display" color="primary">
+              {value.toFixed(1)}
+            </Txt>
+            <Txt variant="subhead" color="textSecondary" style={styles.previewUnit}>
+              {unit}
+            </Txt>
+          </View>
+          {previous !== null ? (
+            <Txt variant="footnote" color="textSecondary" center>
+              Previous best {previous.toFixed(1)} {unit}
+            </Txt>
+          ) : null}
+          <Button label="Done" onPress={onDone} style={styles.personalBestButton} />
+        </Card>
+      </View>
+    </Modal>
+  );
+}
+
+// ─── Fuel grade ─────────────────────────────────────────────────────────────
+
+const GRADE_LABEL: Record<FuelGrade, string> = {
+  regular: "Regular",
+  midgrade: "Midgrade",
+  premium: "Premium",
+  diesel: "Diesel",
+  e85: "E85",
+};
+
+type GradeChoice = "any" | FuelGrade;
+
+function gradeChoices(fuelType: string | undefined): { key: GradeChoice; label: string }[] {
+  // A diesel car cannot take midgrade, so the control offers what the car can
+  // actually be filled with rather than a fixed five.
+  if (fuelType === "diesel") {
+    return [
+      { key: "any", label: "Any" },
+      { key: "diesel", label: "Diesel" },
+    ];
+  }
+  if (fuelType === "e85") {
+    return [
+      { key: "any", label: "Any" },
+      { key: "e85", label: "E85" },
+    ];
+  }
+  return [
+    { key: "any", label: "Any" },
+    { key: "regular", label: "Reg" },
+    { key: "midgrade", label: "Mid" },
+    { key: "premium", label: "Prem" },
+  ];
+}
+
+function defaultGrade(fuelType: string | undefined, existing: FuelGrade | undefined): GradeChoice {
+  if (existing !== undefined) return existing;
+  if (fuelType === "diesel") return "diesel";
+  if (fuelType === "e85") return "e85";
+  return "any";
+}
+
+// ─── The form ───────────────────────────────────────────────────────────────
+
+function LogForm({ record }: { record: FillUp | null }) {
+  const theme = useTheme();
   const router = useRouter();
-  const { addFillUp, vehicleFillUps, stats } = useFuel();
-  const { activeVehicle, unitSystem, trips, activeVehicleId } = useSettings();
+  const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
+  const icon = useIconName();
 
-  const [odometer, setOdometer] = useState("");
-  const [volume, setVolume] = useState("");
-  const [pricePerUnit, setPricePerUnit] = useState("");
-  const [totalCost, setTotalCost] = useState("");
-  const [notes, setNotes] = useState("");
-  const [totalEdited, setTotalEdited] = useState(false);
-  const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
-  const [station, setStation] = useState("");
-  const [isPartial, setIsPartial] = useState(false);
-  const [fuelGrade, setFuelGrade] = useState<FuelGrade | null>(null);
+  const { addFillUp, updateFillUp, chain } = useFuel();
+  const { activeVehicle, activeVehicleId, unitSystem, trips } = useSettings();
 
-  const [showPBModal, setShowPBModal] = useState(false);
-  const [pbValue, setPbValue] = useState<number | null>(null);
-  const [prevBest, setPrevBest] = useState<number | null>(null);
+  const isEditing = record !== null;
 
+  /**
+   * The record being edited, as the chain sees it. A stored fill-up carries the
+   * unit system it was entered in; `deriveChain` has already converted it to
+   * the one the app is displaying now. Seeding the form from here rather than
+   * from the raw record is what makes every label on the screen — and every
+   * number the preview divides — true in the user's current units.
+   */
+  const editing = useMemo(() => {
+    if (record === null) return null;
+    for (const entry of chain) {
+      if (entry.fillUp.id === record.id) return entry;
+    }
+    // A record belonging to another vehicle is not in this vehicle's chain, but
+    // it is still editable — so fall back to converting it directly rather than
+    // opening an empty form that would blank the history on save.
+    return {
+      odometer: convertDistance(record.odometer, record.unitSystem, unitSystem),
+      volume: convertVolume(record.volume, record.unitSystem, unitSystem),
+      pricePerUnit: convertPricePerUnit(
+        record.pricePerUnit,
+        record.unitSystem,
+        unitSystem,
+      ),
+    };
+  }, [chain, record, unitSystem]);
+
+  /**
+   * The same values rounded the way the fields will round them. Held as one
+   * object so the state initialisers and the dirty check compare against
+   * literally the same numbers — comparing a rounded field against the raw
+   * derived value would report an untouched form as edited.
+   */
+  const seed = useMemo(() => {
+    if (editing === null) return null;
+    return {
+      odometer: roundTo(editing.odometer, 0),
+      volume: roundTo(editing.volume, 3),
+      pricePerUnit: roundTo(editing.pricePerUnit, 4),
+    };
+  }, [editing]);
+
+  // Seeded once per mount. The parent remounts this component under a key that
+  // changes with the target, so moving between a new fill-up and an edit resets
+  // every field without an effect that synchronises state — which is the shape
+  // the React Compiler refuses to compile past.
+  const [dateISO, setDateISO] = useState(() =>
+    record !== null ? record.date.slice(0, 10) : todayISO(),
+  );
+  const [odometerInput, setOdometerInput] = useState(() =>
+    seed === null ? "" : formatNumber(seed.odometer),
+  );
+  const [volumeInput, setVolumeInput] = useState(() =>
+    seed === null ? "" : String(seed.volume),
+  );
+  const [priceInput, setPriceInput] = useState(() =>
+    seed === null ? "" : String(seed.pricePerUnit),
+  );
+  const [totalInput, setTotalInput] = useState(() =>
+    record !== null ? String(record.totalCost) : "",
+  );
+  const [stationInput, setStationInput] = useState(() => record?.station ?? "");
+  const [notes, setNotes] = useState(() => record?.notes ?? "");
+  const [grade, setGrade] = useState<GradeChoice>(() =>
+    defaultGrade(activeVehicle?.fuelType, record?.fuelGrade),
+  );
+  const [isPartial, setIsPartial] = useState(() => record?.isPartial === true);
+  const [tripId, setTripId] = useState<string | null>(() => record?.tripId ?? null);
+  const [isCorrection, setIsCorrection] = useState(false);
+
+  const [touched, setTouched] = useState({ odometer: false, volume: false, price: false });
+  const [attempted, setAttempted] = useState(false);
+  const [showCalendar, setShowCalendar] = useState(false);
+  // The user's acknowledgement that a hand-entered total really is the number
+  // on the receipt, when it disagrees with volume x price. It is cleared
+  // whenever either of those changes, because then it is a new disagreement.
+  const [totalOverrideConfirmed, setTotalOverrideConfirmed] = useState(false);
+  const [personalBest, setPersonalBest] = useState<{ value: number; previous: number | null } | null>(
+    null,
+  );
+  const [settled, setSettled] = useState(false);
+
+  // Set the moment the form is saved or explicitly discarded. The
+  // unsaved-changes guard is registered from render, so a same-tick
+  // setState would not have reached it by the time router.back() runs; the ref
+  // is what actually lets the navigation through.
+  const settledRef = useRef(false);
+
+  const odometerRef = useRef<TextInput>(null);
   const volumeRef = useRef<TextInput>(null);
   const priceRef = useRef<TextInput>(null);
   const totalRef = useRef<TextInput>(null);
-  const notesRef = useRef<TextInput>(null);
+  const stationRef = useRef<TextInput>(null);
 
   const distLabel = distanceLabel(unitSystem);
   const volLabel = volumeLabel(unitSystem);
@@ -115,772 +1139,931 @@ export default function LogScreen() {
   const effLabel = efficiencyLabel(unitSystem);
   const higher = isHigherBetter(unitSystem);
 
-  // Last fill-up by highest converted odometer
-  const lastFillUp =
-    vehicleFillUps.length > 0
-      ? vehicleFillUps.reduce((best, f) => {
-          const fOdo = convertDistance(f.odometer, f.unitSystem, unitSystem);
-          const bestOdo = convertDistance(
-            best.odometer,
-            best.unitSystem,
-            unitSystem,
-          );
-          return fOdo > bestOdo ? f : best;
-        })
-      : null;
-  const lastOdo = lastFillUp
-    ? convertDistance(lastFillUp.odometer, lastFillUp.unitSystem, unitSystem)
-    : null;
+  // ── Derived numbers ──────────────────────────────────────────────────────
 
-  // Average gap between consecutive fill-ups (for gap warning).
-  // Partial fill-ups don't reset the odometer and have null efficiency,
-  // so exclude them and skip negative/near-zero deltas.
-  const sortedByOdo = [...vehicleFillUps]
-    .filter((f) => !f.isPartial)
-    .sort(
-      (a, b) =>
-        convertDistance(a.odometer, a.unitSystem, unitSystem) -
-        convertDistance(b.odometer, b.unitSystem, unitSystem),
-    );
-  const gaps = sortedByOdo
-    .slice(1)
-    .map((f, i) => {
+  const odometer = useMemo(() => parseLocalizedNumber(odometerInput), [odometerInput]);
+  const volume = useMemo(() => parseLocalizedNumber(volumeInput), [volumeInput]);
+  const price = useMemo(() => parseLocalizedNumber(priceInput), [priceInput]);
+  const enteredTotal = useMemo(() => parseLocalizedNumber(totalInput), [totalInput]);
+
+  const calculatedTotal = useMemo(() => {
+    if (volume === null || price === null) return null;
+    if (volume <= 0 || price <= 0) return null;
+    return roundTo(volume * price, 2);
+  }, [volume, price]);
+
+  const hasOverride = enteredTotal !== null && enteredTotal > 0;
+  const totalMismatch =
+    hasOverride && calculatedTotal !== null ? Math.abs(enteredTotal - calculatedTotal) > 0.01 : false;
+  const effectiveTotal = hasOverride
+    ? roundTo(enteredTotal, 2)
+    : calculatedTotal;
+
+  /**
+   * Everything the form needs to know about the history around this record: the
+   * last full tank, the fuel poured in since it, the previous reading, and the
+   * economy of everything that came before. Recomputed when the date moves,
+   * because a backdated fill-up is measured against a different part of the
+   * chain. The record being edited is excluded, so editing a number never
+   * compares the record to itself.
+   */
+  const history = useMemo(() => {
+    const others = record === null ? chain : chain.filter((d) => d.fillUp.id !== record.id);
+    // Compared as day strings, not timestamps: a stored "2026-09-28" is UTC
+    // midnight, which is the previous day for anyone east of UTC, and a
+    // backdated fill-up would then land on the wrong side of the cut.
+    const before = others.filter((d) => dateKey(d.fillUp.date) <= dateISO);
+    const after = others.filter((d) => dateKey(d.fillUp.date) > dateISO);
+    // A fill-up dated before every record has no measured baseline behind it;
+    // the earliest known full tank is the least wrong stand-in.
+    const pool = before.length > 0 ? before : after;
+
+    let lastFullOdo: number | null = null;
+    let pendingPartials = 0;
+    let bestBefore: number | null = null;
+    let measuredDistance = 0;
+    let measuredFuel = 0;
+
+    for (const entry of pool) {
+      if (entry.isFullTank) {
+        lastFullOdo = entry.odometer;
+        pendingPartials = 0;
+      } else {
+        pendingPartials += entry.volume;
+      }
+      if (entry.efficiency === null) continue;
+      if (bestBefore === null) {
+        bestBefore = entry.efficiency;
+      } else if (higher ? entry.efficiency > bestBefore : entry.efficiency < bestBefore) {
+        bestBefore = entry.efficiency;
+      }
+      if (entry.distance !== null && entry.consumed !== null) {
+        measuredDistance += entry.distance;
+        measuredFuel += entry.consumed;
+      }
+    }
+
+    const averageBefore =
+      measuredFuel > 0
+        ? unitSystem === "imperial"
+          ? measuredDistance / measuredFuel
+          : (measuredFuel / measuredDistance) * 100
+        : null;
+
+    // The reading this one follows is the last one dated before it — not the
+    // newest reading in the log, or backfilling three months of history would
+    // demand a "correction" acknowledgement for every entry.
+    const previousEntry = before.length > 0 ? before[before.length - 1] : null;
+    return {
+      lastFullOdo,
+      pendingPartials,
+      bestBefore,
+      averageBefore,
+      lastOdo: previousEntry !== null ? previousEntry.odometer : null,
+      lastDate: previousEntry !== null ? dateKey(previousEntry.fillUp.date) : null,
+    };
+  }, [chain, record, dateISO, higher, unitSystem]);
+
+  // The average gap between full tanks, used only to notice a missed fill-up.
+  const averageGap = useMemo(() => {
+    const fulls: number[] = [];
+    for (const entry of chain) {
+      if (record !== null && entry.fillUp.id === record.id) continue;
+      if (entry.isFullTank) fulls.push(entry.odometer);
+    }
+    if (fulls.length < 2) return null;
+    let total = 0;
+    let counted = 0;
+    for (let i = 1; i < fulls.length; i += 1) {
+      const gap = fulls[i] - fulls[i - 1];
+      if (gap > 1) {
+        total += gap;
+        counted += 1;
+      }
+    }
+    return counted > 0 ? total / counted : null;
+  }, [chain, record]);
+
+  const stations = useMemo(() => summariseStations(chain, 6), [chain]);
+
+  /**
+   * The one grade this user has always put in at this station. When the
+   * history contains no disagreement it is a safe thing to pre-select, which
+   * is the difference between capturing a grade and capturing a useful one.
+   */
+  const stationGrade = useMemo(() => {
+    const wanted = stationInput.trim().toLowerCase();
+    if (wanted === "") return null;
+    const seen = new Set<FuelGrade>();
+    for (const entry of chain) {
+      const name = entry.fillUp.station?.trim().toLowerCase();
+      if (name !== wanted) continue;
+      const g = entry.fillUp.fuelGrade;
+      if (g !== undefined) seen.add(g);
+      if (seen.size > 1) return null;
+    }
+    if (seen.size !== 1) return null;
+    const only: FuelGrade | undefined = seen.values().next().value;
+    return only === undefined ? null : only;
+  }, [chain, stationInput]);
+
+  const stationSummary = useMemo(() => {
+    const wanted = stationInput.trim().toLowerCase();
+    if (wanted === "") return null;
+    for (const s of stations) {
+      if (s.station.toLowerCase() === wanted) return s;
+    }
+    return null;
+  }, [stations, stationInput]);
+
+  // What this fill-up will do to the economy record, as it is typed.
+  const preview = useMemo(() => {
+    const empty = { efficiency: null, distance: 0, consumed: 0 };
+    if (isPartial) return empty;
+    if (odometer === null || volume === null || volume <= 0) return empty;
+    if (history.lastFullOdo === null) return empty;
+    const distance = odometer - history.lastFullOdo;
+    if (distance <= 0) return empty;
+    const consumed = history.pendingPartials + volume;
+    if (consumed <= 0) return empty;
+    return {
+      efficiency: computeEfficiency(odometer, history.lastFullOdo, consumed, unitSystem),
+      distance,
+      consumed,
+    };
+  }, [isPartial, odometer, volume, history.lastFullOdo, history.pendingPartials, unitSystem]);
+
+  // ── Validation ───────────────────────────────────────────────────────────
+
+  const odometerError = useMemo(() => {
+    if (odometerInput.trim() === "") return "Enter the reading on the dashboard.";
+    if (odometer === null) return "That is not a number.";
+    if (odometer <= 0) return "Must be greater than zero.";
+    if (history.lastOdo !== null && odometer < history.lastOdo && !isCorrection) {
+      return `Lower than your last reading of ${formatNumber(history.lastOdo)} ${distLabel}.`;
+    }
+    return null;
+  }, [odometerInput, odometer, history.lastOdo, isCorrection, distLabel]);
+
+  const volumeError = useMemo(() => {
+    if (volumeInput.trim() === "") return `Enter the fuel added, in ${volLabel}.`;
+    if (volume === null) return "That is not a number.";
+    if (volume <= 0) return "Must be greater than zero.";
+    return null;
+  }, [volumeInput, volume, volLabel]);
+
+  const priceError = useMemo(() => {
+    if (priceInput.trim() === "") return `Enter the price per ${volLabel}.`;
+    if (price === null) return "That is not a number.";
+    if (price <= 0) return "Must be greater than zero.";
+    return null;
+  }, [priceInput, price, volLabel]);
+
+  const totalError = useMemo(() => {
+    if (totalInput.trim() === "") return null;
+    if (enteredTotal === null) return "That is not a number.";
+    if (enteredTotal <= 0) return "Must be greater than zero.";
+    if (totalMismatch && !totalOverrideConfirmed) {
+      return `Disagrees with ${volume?.toFixed(2) ?? "—"} ${volLabel} × ${formatMoney(price ?? 0)} ${prLabel}. Choose which number to keep.`;
+    }
+    return null;
+  }, [totalInput, enteredTotal, totalMismatch, totalOverrideConfirmed, volume, price, volLabel, prLabel]);
+
+  const showOdometerError = (touched.odometer || attempted) && odometerError !== null;
+  const showVolumeError = (touched.volume || attempted) && volumeError !== null;
+  const showPriceError = (touched.price || attempted) && priceError !== null;
+  const showTotalError = totalMismatch && !totalOverrideConfirmed;
+
+  const goesBackwards = odometer !== null && history.lastOdo !== null && odometer < history.lastOdo;
+
+  const largeGap = useMemo(() => {
+    if (odometer === null || isPartial || history.lastFullOdo === null) return null;
+    const distance = odometer - history.lastFullOdo;
+    if (distance <= 0) return null;
+    if (averageGap !== null && averageGap > 0 && distance > averageGap * 1.6) return distance;
+    if (unitSystem === "imperial" ? distance > 500 : distance > 800) return distance;
+    return null;
+  }, [odometer, isPartial, history.lastFullOdo, averageGap, unitSystem]);
+
+  const canSave =
+    odometerError === null &&
+    volumeError === null &&
+    priceError === null &&
+    totalError === null &&
+    effectiveTotal !== null;
+
+  // The total field's hint: what it was derived from, and — when the two
+  // disagree — exactly by how much.
+  const totalHint = useMemo(() => {
+    if (showTotalError) return undefined;
+    if (calculatedTotal === null) {
+      return "Calculated from volume and price. Type the receipt total to override it.";
+    }
+    const formula = `${volume?.toFixed(2) ?? "—"} ${volLabel} × ${formatMoney(price ?? 0)} ${prLabel} = ${formatMoney(calculatedTotal)}`;
+    if (!hasOverride) return `Calculated: ${formula}`;
+    if (totalMismatch) {
+      return `${formula}, but you entered ${formatMoney(enteredTotal ?? 0)} — a difference of ${formatMoney((enteredTotal ?? 0) - calculatedTotal)}.`;
+    }
+    return `Matches ${formula}.`;
+  }, [
+    showTotalError,
+    calculatedTotal,
+    volume,
+    price,
+    volLabel,
+    prLabel,
+    hasOverride,
+    totalMismatch,
+    enteredTotal,
+  ]);
+
+  const odometerHint = useMemo(() => {
+    if (history.lastOdo === null) return "Current reading on the dashboard";
+    const when = history.lastDate === null ? "" : ` · ${relativeDayLabel(history.lastDate)}`;
+    return `Your last was ${formatNumber(history.lastOdo)} ${distLabel}${when}`;
+  }, [history.lastOdo, history.lastDate, distLabel]);
+
+  const stationHint = useMemo(() => {
+    if (stationSummary !== null) {
+      return `You have paid ${formatMoney(stationSummary.avgPricePerUnit)} ${prLabel} on average over ${stationSummary.count} fill-ups.`;
+    }
+    if (stationGrade !== null) {
+      return `You have always used ${GRADE_LABEL[stationGrade]} here.`;
+    }
+    return "Name a station to compare its price against the others you use.";
+  }, [stationSummary, stationGrade, prLabel]);
+
+  // ── Dirty tracking ───────────────────────────────────────────────────────
+  //
+  // Derived from the state rather than tracked by a flag a stray keystroke can
+  // desynchronise: the form is dirty when any field differs from what it was
+  // seeded with.
+
+  const dirty = useMemo(() => {
+    if (settled) return false;
+    if (record === null) {
       return (
-        convertDistance(f.odometer, f.unitSystem, unitSystem) -
-        convertDistance(
-          sortedByOdo[i].odometer,
-          sortedByOdo[i].unitSystem,
-          unitSystem,
-        )
+        odometerInput !== "" ||
+        volumeInput !== "" ||
+        priceInput !== "" ||
+        totalInput !== "" ||
+        stationInput !== "" ||
+        notes !== "" ||
+        isPartial ||
+        tripId !== null ||
+        grade !== defaultGrade(activeVehicle?.fuelType, undefined) ||
+        dateISO !== todayISO()
       );
-    })
-    .filter((g) => g > 1);
-  const avgGap =
-    gaps.length > 0 ? gaps.reduce((a, b) => a + b, 0) / gaps.length : null;
-
-  const odoNum = parseFloat(odometer);
-  const gapToLast =
-    lastOdo !== null && !isNaN(odoNum) && odoNum > lastOdo
-      ? odoNum - lastOdo
-      : null;
-  const showGapWarning =
-    gapToLast !== null &&
-    avgGap !== null &&
-    avgGap > 0 &&
-    gapToLast > avgGap * 1.6 &&
-    gapToLast > (unitSystem === "imperial" ? 150 : 240);
-
-  // Days since last fill-up
-  const daysSinceLast =
-    lastFillUp !== null
-      ? Math.floor(
-          (Date.now() - new Date(lastFillUp.date).getTime()) /
-            (1000 * 60 * 60 * 24),
-        )
-      : null;
-
-  function handleVolumeChange(v: string) {
-    setVolume(v);
-    if (!totalEdited) {
-      const g = parseFloat(v);
-      const p = parseFloat(pricePerUnit);
-      if (!isNaN(g) && !isNaN(p)) setTotalCost((g * p).toFixed(2));
     }
-  }
+    return (
+      // Compared against the seeds, not the raw record: the fields are seeded
+      // in display units, so a record stored in the other unit system would
+      // otherwise look edited the moment the form opened.
+      !sameNumber(odometerInput, seed?.odometer) ||
+      !sameNumber(volumeInput, seed?.volume) ||
+      !sameNumber(priceInput, seed?.pricePerUnit) ||
+      !sameNumber(totalInput, record.totalCost) ||
+      stationInput !== (record.station ?? "") ||
+      notes !== record.notes ||
+      isPartial !== (record.isPartial === true) ||
+      (tripId ?? undefined) !== record.tripId ||
+      (grade === "any" ? undefined : grade) !== record.fuelGrade ||
+      dateISO !== record.date.slice(0, 10)
+    );
+  }, [
+    record,
+    seed,
+    odometerInput,
+    volumeInput,
+    priceInput,
+    totalInput,
+    stationInput,
+    notes,
+    isPartial,
+    tripId,
+    grade,
+    dateISO,
+    activeVehicle?.fuelType,
+    settled,
+  ]);
 
-  function handlePriceChange(v: string) {
-    setPricePerUnit(v);
-    if (!totalEdited) {
-      const g = parseFloat(volume);
-      const p = parseFloat(v);
-      if (!isNaN(g) && !isNaN(p)) setTotalCost((g * p).toFixed(2));
+  usePreventRemove(dirty, ({ data }) => {
+    const action = data.action;
+    if (settledRef.current) {
+      navigation.dispatch(action);
+      return;
     }
-  }
+    Alert.alert("Discard changes?", "This fill-up has edits that have not been saved.", [
+      { text: "Keep Editing", style: "cancel" },
+      {
+        text: "Discard",
+        style: "destructive",
+        onPress: () => {
+          settledRef.current = true;
+          navigation.dispatch(action);
+        },
+      },
+    ]);
+  });
 
-  function handleTotalChange(v: string) {
-    setTotalCost(v);
-    setTotalEdited(true);
+  // ── Actions ──────────────────────────────────────────────────────────────
+
+  function focusFirstProblem() {
+    if (odometerError !== null) {
+      odometerRef.current?.focus();
+      return;
+    }
+    if (volumeError !== null) {
+      volumeRef.current?.focus();
+      return;
+    }
+    if (priceError !== null) {
+      priceRef.current?.focus();
+      return;
+    }
+    totalRef.current?.focus();
   }
 
   function handleSave() {
-    if (!activeVehicle) {
-      Alert.alert("No Vehicle", "Please select a vehicle in Settings first.");
+    setAttempted(true);
+    if (!canSave || odometer === null || volume === null || price === null || effectiveTotal === null) {
+      focusFirstProblem();
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       return;
     }
+    if (activeVehicle === null) return;
 
-    const odo = parseFloat(odometer);
-    const vol = parseFloat(volume);
-    const ppu = parseFloat(pricePerUnit);
-    const cost = parseFloat(totalCost);
-
-    if (isNaN(odo) || odo <= 0) {
-      Alert.alert("Invalid odometer", "Please enter a valid odometer reading.");
-      return;
-    }
-    if (isNaN(vol) || vol <= 0) {
-      Alert.alert(
-        "Invalid volume",
-        `Please enter a valid amount in ${volLabel}.`,
-      );
-      return;
-    }
-    if (isNaN(ppu) || ppu <= 0) {
-      Alert.alert("Invalid price", `Please enter a valid price ${prLabel}.`);
-      return;
-    }
-    let finalCost = vol * ppu;
-    if (isFinite(cost) && cost > 0) finalCost = cost;
-    if (!isFinite(finalCost) || finalCost <= 0) {
-      Alert.alert(
-        "Invalid total cost",
-        "Please enter a valid total cost, or leave it blank to auto-calculate.",
-      );
-      return;
-    }
-
-    // Compute expected efficiency to check for personal best
-    const expectedEff =
-      lastOdo !== null && odo > lastOdo
-        ? computeEfficiency(odo, lastOdo, vol, unitSystem)
-        : null;
-
-    const isPB =
-      !isPartial &&
-      expectedEff !== null &&
-      (stats.bestEfficiency === null ||
-        (higher && expectedEff > stats.bestEfficiency) ||
-        (!higher && expectedEff < stats.bestEfficiency));
-
-    addFillUp({
-      date: new Date().toISOString(),
-      odometer: odo,
-      volume: vol,
-      pricePerUnit: ppu,
-      totalCost: finalCost,
+    const payload = {
+      date: dateISO,
+      odometer,
+      volume,
+      pricePerUnit: price,
+      totalCost: effectiveTotal,
       notes: notes.trim(),
-      tripId: selectedTripId ?? undefined,
-      station: station.trim() || undefined,
+      tripId: tripId ?? undefined,
+      station: stationInput.trim() === "" ? undefined : stationInput.trim(),
       isPartial,
-      fuelGrade: fuelGrade ?? undefined,
-    });
+      fuelGrade: grade === "any" ? undefined : grade,
+    };
 
+    const beatPreviousBest =
+      preview.efficiency !== null &&
+      history.bestBefore !== null &&
+      (higher
+        ? preview.efficiency > history.bestBefore
+        : preview.efficiency < history.bestBefore);
+
+    // Every number in that payload is in the display unit system, so the
+    // record has to carry that tag. Without it an edit to a fill-up logged in
+    // kilometres would be saved back as though the user had read kilometres off
+    // a dashboard showing miles.
+    if (record !== null) updateFillUp(record.id, { ...payload, unitSystem });
+    else addFillUp(payload);
+
+    settledRef.current = true;
+    setSettled(true);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
-    if (isPB && expectedEff !== null) {
-      setPbValue(expectedEff);
-      setPrevBest(stats.bestEfficiency);
-      setShowPBModal(true);
+    if (beatPreviousBest && preview.efficiency !== null) {
+      setPersonalBest({ value: preview.efficiency, previous: history.bestBefore });
     } else {
       router.back();
     }
   }
 
-  const bottomPad = Platform.OS === "web" ? 34 : insets.bottom;
+  function handleDiscard() {
+    Alert.alert("Discard changes?", "This fill-up has edits that have not been saved.", [
+      { text: "Keep Editing", style: "cancel" },
+      {
+        text: "Discard",
+        style: "destructive",
+        onPress: () => {
+          settledRef.current = true;
+          setSettled(true);
+          router.back();
+        },
+      },
+    ]);
+  }
 
-  if (!activeVehicle) {
+  function handleCancel() {
+    if (dirty) {
+      handleDiscard();
+      return;
+    }
+    settledRef.current = true;
+    setSettled(true);
+    router.back();
+  }
+
+  function chooseStation(name: string) {
+    Haptics.selectionAsync();
+    setStationInput(name);
+    if (stationGrade !== null) setGrade(stationGrade);
+  }
+
+  const activeTrips = useMemo(
+    () => trips.filter((t) => t.vehicleId === activeVehicleId && !t.endedAt),
+    [trips, activeVehicleId],
+  );
+
+  if (activeVehicle === null) {
     return (
-      <View style={[styles.noVehicle, { backgroundColor: colors.background }]}>
-        <Feather name="truck" size={40} color={colors.mutedForeground} />
-        <Text style={[styles.noVehicleTitle, { color: colors.foreground }]}>
-          No vehicle selected
-        </Text>
-        <Text style={[styles.noVehicleText, { color: colors.mutedForeground }]}>
-          Go to Settings to add and select a vehicle first.
-        </Text>
-        <Pressable
-          onPress={() => {
-            router.back();
-            router.push("/(tabs)/settings");
-          }}
-          style={[styles.settingsBtn, { backgroundColor: colors.primary }]}
-        >
-          <Text
-            style={[
-              styles.settingsBtnText,
-              { color: colors.primaryForeground },
-            ]}
-          >
-            Go to Settings
-          </Text>
-        </Pressable>
+      <View style={[styles.centered, { backgroundColor: theme.colors.background }]}>
+        <EmptyState
+          icon={icon("car", "truck")}
+          title="No vehicle selected"
+          message="Pick a vehicle in Settings before logging a fill-up."
+          action={
+            <Button
+              label="Go to Settings"
+              onPress={() => {
+                settledRef.current = true;
+                setSettled(true);
+                router.back();
+                router.push("/(tabs)/settings");
+              }}
+              fullWidth={false}
+              icon="settings"
+            />
+          }
+        />
       </View>
     );
   }
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.background }]}>
+    <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
+      <SheetBar
+        title={isEditing ? "Edit Fill-Up" : "New Fill-Up"}
+        subtitle={
+          isEditing
+            ? `Logged ${relativeDayLabel(record.date.slice(0, 10))}`
+            : `${activeVehicle.name} · ${activeVehicle.year} ${activeVehicle.make} ${activeVehicle.model}`
+        }
+        onCancel={handleCancel}
+        onSave={handleSave}
+      />
+
       <KeyboardAwareScrollViewCompat
-        bottomOffset={16}
+        bottomOffset={0}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={[
           styles.scroll,
-          { paddingBottom: bottomPad + 24 },
+          { paddingBottom: insets.bottom + theme.space.xxl },
         ]}
         showsVerticalScrollIndicator={false}
       >
-        {/* Vehicle badge */}
-        <View style={[styles.vehicleBadge, { backgroundColor: colors.accent }]}>
-          <Feather name="truck" size={13} color={colors.accentForeground} />
-          <Text
-            style={[
-              styles.vehicleBadgeText,
-              { color: colors.accentForeground },
-            ]}
-          >
-            {activeVehicle.year} {activeVehicle.make} {activeVehicle.model} —{" "}
-            {effLabel}
-          </Text>
-        </View>
-
-        {/* Last fill-up context */}
-        {lastOdo !== null && (
-          <View
-            style={[
-              styles.infoBanner,
-              { backgroundColor: colors.muted, borderColor: colors.border },
-            ]}
-          >
-            <Feather name="info" size={13} color={colors.mutedForeground} />
-            <Text
-              style={[styles.infoBannerText, { color: colors.mutedForeground }]}
-            >
-              Last reading: {lastOdo.toLocaleString()} {distLabel}
-              {daysSinceLast !== null && daysSinceLast > 0
-                ? ` · ${daysSinceLast}d ago`
-                : daysSinceLast === 0
-                  ? " · today"
-                  : ""}
-            </Text>
-          </View>
-        )}
-
-        <InputField
-          label={`Odometer (${distLabel})`}
-          value={odometer}
-          onChange={setOdometer}
-          placeholder={unitSystem === "imperial" ? "e.g. 42500" : "e.g. 68400"}
-          keyboardType="numeric"
-          autoFocus
-          hint="Current reading on your dashboard"
-          nextRef={volumeRef}
-        />
-
-        {/* Odometer gap warning */}
-        {showGapWarning && (
-          <View
-            style={[
-              styles.warningBanner,
-              { backgroundColor: "#F59E0B18", borderColor: "#F59E0B55" },
-            ]}
-          >
-            <Text style={styles.warningIcon}>⚠️</Text>
-            <Text style={[styles.warningText, { color: "#B45309" }]}>
-              Large gap ({gapToLast!.toFixed(0)} {distLabel}) — did you miss a
-              fill-up? Your average is {avgGap!.toFixed(0)} {distLabel}.
-            </Text>
-          </View>
-        )}
-
-        <InputField
-          label={`Volume (${volLabel})`}
-          value={volume}
-          onChange={handleVolumeChange}
-          placeholder={unitSystem === "imperial" ? "e.g. 12.5" : "e.g. 47.3"}
-          keyboardType="decimal-pad"
-          nextRef={priceRef}
-        />
-
-        <InputField
-          label={`Price ${prLabel} ($)`}
-          value={pricePerUnit}
-          onChange={handlePriceChange}
-          placeholder={unitSystem === "imperial" ? "e.g. 3.49" : "e.g. 1.52"}
-          keyboardType="decimal-pad"
-          nextRef={totalRef}
-        />
-
-        <InputField
-          label="Total Cost ($)"
-          value={totalCost}
-          onChange={handleTotalChange}
-          placeholder="Auto-calculated"
-          keyboardType="decimal-pad"
-          hint="Auto-calculated — edit to override"
-          nextRef={notesRef}
-        />
-
-        <View style={styles.fieldWrapper}>
-          <Text style={[styles.fieldLabel, { color: colors.foreground }]}>
-            Notes (optional)
-          </Text>
-          <TextInput
-            ref={notesRef}
-            value={notes}
-            onChangeText={setNotes}
-            placeholder="Any observations…"
-            placeholderTextColor={colors.mutedForeground}
-            multiline
-            style={[
-              styles.input,
-              styles.notesInput,
-              {
-                backgroundColor: colors.input,
-                borderColor: colors.border,
-                color: colors.foreground,
-              },
-            ]}
-            selectionColor={colors.primary}
-          />
-        </View>
-
-        <InputField
-          label="Station (optional)"
-          value={station}
-          onChange={setStation}
-          placeholder="e.g. Shell, Costco, BP"
-          keyboardType="default"
-        />
-
-        {/* Fill type */}
-        <View style={styles.fieldWrapper}>
-          <Text style={[styles.fieldLabel, { color: colors.foreground }]}>
-            Fill Type
-          </Text>
-          <View style={styles.chipRow}>
-            {([false, true] as const).map((partial) => {
-              const active = isPartial === partial;
-              return (
-                <Pressable
-                  key={String(partial)}
-                  onPress={() => setIsPartial(partial)}
-                  style={[
-                    styles.typeChip,
-                    {
-                      backgroundColor: active ? colors.primary : colors.card,
-                      borderColor: active ? colors.primary : colors.border,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.typeChipText,
-                      {
-                        color: active
-                          ? colors.primaryForeground
-                          : colors.foreground,
-                      },
-                    ]}
-                  >
-                    {partial ? "Partial" : "Full Fill-Up"}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-          {isPartial && (
-            <Text
-              style={[styles.partialHint, { color: colors.mutedForeground }]}
-            >
-              Efficiency won't be calculated for partial fill-ups
-            </Text>
+        <SectionHeader title="When" />
+        <FieldGroup>
+          <FieldRow>
+            <View style={styles.dateRow}>
+              <View style={styles.dateText}>
+                <FieldLabel>Date</FieldLabel>
+                <Txt variant="body" color="text" numberOfLines={1}>
+                  {relativeDayLabel(dateISO)}
+                </Txt>
+                <Txt variant="caption" color="textTertiary" numberOfLines={1}>
+                  {longDate(dateISO)}
+                </Txt>
+              </View>
+              <Button
+                label="Change"
+                onPress={() => setShowCalendar(true)}
+                variant="secondary"
+                icon="calendar"
+                fullWidth={false}
+                accessibilityHint="Opens a calendar to backdate this fill-up"
+              />
+            </View>
+            <Txt variant="caption" color="textTertiary" style={styles.explainer}>
+              Fill-ups are logged days after they happen. Set the day you actually filled up.
+            </Txt>
+          </FieldRow>
+          {largeGap === null ? null : (
+            <FieldRow divided>
+              <Note tone="warning" icon={icon("exclamationmark.triangle", "alert-triangle")}>
+                {formatNumber(largeGap, 0)} {distLabel} since your last full tank
+                {averageGap !== null && averageGap > 0
+                  ? `, against an average tank of ${formatNumber(averageGap, 0)} ${distLabel}. Did you miss one?`
+                  : ". Did you miss a fill-up?"}
+              </Note>
+            </FieldRow>
           )}
-        </View>
+        </FieldGroup>
 
-        {/* Fuel grade */}
-        <View style={styles.fieldWrapper}>
-          <Text style={[styles.fieldLabel, { color: colors.foreground }]}>
-            Fuel Grade (optional)
-          </Text>
-          <View style={styles.chipRow}>
-            {(["regular", "midgrade", "premium"] as FuelGrade[]).map((g) => {
-              const gradeLabel: Record<FuelGrade, string> = {
-                regular: "Regular",
-                midgrade: "Midgrade",
-                premium: "Premium",
-                diesel: "Diesel",
-                e85: "E85",
-              };
-              const active = fuelGrade === g;
-              return (
-                <Pressable
-                  key={g}
-                  onPress={() => setFuelGrade(active ? null : g)}
-                  style={[
-                    styles.typeChip,
-                    {
-                      backgroundColor: active ? colors.primary : colors.card,
-                      borderColor: active ? colors.primary : colors.border,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.typeChipText,
-                      {
-                        color: active
-                          ? colors.primaryForeground
-                          : colors.foreground,
-                      },
-                    ]}
-                  >
-                    {gradeLabel[g]}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        </View>
+        <SectionHeader title="Reading" />
+        <FieldGroup>
+          <FieldRow>
+            <Field
+              label="Odometer"
+              value={odometerInput}
+              onChangeText={setOdometerInput}
+              placeholder={unitSystem === "imperial" ? "42500" : "68400"}
+              numeric
+              integer
+              autoFocus={!isEditing}
+              hint={odometerHint}
+              error={showOdometerError ? odometerError : null}
+              onBlur={() => setTouched((t) => ({ ...t, odometer: true }))}
+              returnKeyType="next"
+              onSubmitEditing={() => volumeRef.current?.focus()}
+              inputRef={odometerRef}
+            />
+          </FieldRow>
 
-        {/* Trip picker */}
-        {(() => {
-          const vehicleActiveTrips = trips.filter(
-            (t) => t.vehicleId === activeVehicleId && !t.endedAt,
-          );
-          if (vehicleActiveTrips.length === 0) return null;
-          return (
-            <View style={styles.fieldWrapper}>
-              <Text style={[styles.fieldLabel, { color: colors.foreground }]}>
-                Trip (optional)
-              </Text>
-              <View style={styles.tripChips}>
-                <Pressable
-                  onPress={() => setSelectedTripId(null)}
-                  style={[
-                    styles.tripChip,
-                    {
-                      backgroundColor:
-                        selectedTripId === null ? colors.primary : colors.card,
-                      borderColor:
-                        selectedTripId === null
-                          ? colors.primary
-                          : colors.border,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.tripChipText,
-                      {
-                        color:
-                          selectedTripId === null
-                            ? colors.primaryForeground
-                            : colors.foreground,
-                      },
-                    ]}
-                  >
-                    No Trip
-                  </Text>
-                </Pressable>
-                {vehicleActiveTrips.map((t: Trip) => (
-                  <Pressable
-                    key={t.id}
-                    onPress={() => setSelectedTripId(t.id)}
-                    style={[
-                      styles.tripChip,
-                      {
-                        backgroundColor:
-                          selectedTripId === t.id
-                            ? colors.primary
-                            : colors.card,
-                        borderColor:
-                          selectedTripId === t.id
-                            ? colors.primary
-                            : colors.border,
-                      },
-                    ]}
-                  >
-                    <Feather
-                      name="map"
-                      size={12}
-                      color={
-                        selectedTripId === t.id
-                          ? colors.primaryForeground
-                          : colors.mutedForeground
-                      }
-                    />
-                    <Text
-                      style={[
-                        styles.tripChipText,
-                        {
-                          color:
-                            selectedTripId === t.id
-                              ? colors.primaryForeground
-                              : colors.foreground,
-                        },
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {t.name}
-                    </Text>
-                  </Pressable>
+          {goesBackwards && !isCorrection ? (
+            <FieldRow divided>
+              <Note tone="warning" icon={icon("exclamationmark.triangle", "alert-triangle")}>
+                This is lower than your last reading. If you are fixing a typo that is
+                expected — otherwise the distance between these two fill-ups is wrong.
+              </Note>
+              <View style={styles.checkboxWrap}>
+                <Checkbox
+                  checked={isCorrection}
+                  label="This is a correction to an earlier reading"
+                  onPress={() => setIsCorrection((v) => !v)}
+                />
+              </View>
+            </FieldRow>
+          ) : null}
+
+          {goesBackwards && isCorrection ? (
+            <FieldRow divided>
+              <Note tone="info" icon={icon("info.circle", "info")}>
+                Saved as a correction. Earlier records keep their own readings.
+              </Note>
+            </FieldRow>
+          ) : null}
+
+          <FieldRow divided>
+            <Field
+              label="Volume"
+              value={volumeInput}
+              onChangeText={(v) => {
+                setVolumeInput(v);
+                setTotalOverrideConfirmed(false);
+              }}
+              placeholder={unitSystem === "imperial" ? "12.5" : "47.3"}
+              numeric
+              hint={volumeError !== null ? undefined : `Fuel added, in ${volLabel}`}
+              error={showVolumeError ? volumeError : null}
+              onBlur={() => setTouched((t) => ({ ...t, volume: true }))}
+              returnKeyType="next"
+              onSubmitEditing={() => priceRef.current?.focus()}
+              inputRef={volumeRef}
+            />
+          </FieldRow>
+
+          <FieldRow divided>
+            <Field
+              label="Price per unit"
+              value={priceInput}
+              onChangeText={(v) => {
+                setPriceInput(v);
+                setTotalOverrideConfirmed(false);
+              }}
+              placeholder={unitSystem === "imperial" ? "3.49" : "1.52"}
+              numeric
+              hint={priceError !== null ? undefined : prLabel}
+              error={showPriceError ? priceError : null}
+              onBlur={() => setTouched((t) => ({ ...t, price: true }))}
+              returnKeyType="next"
+              onSubmitEditing={() => totalRef.current?.focus()}
+              inputRef={priceRef}
+            />
+          </FieldRow>
+
+          <FieldRow divided>
+            <Field
+              label="Total"
+              value={totalInput}
+              onChangeText={setTotalInput}
+              placeholder={calculatedTotal === null ? "Auto-calculated" : calculatedTotal.toFixed(2)}
+              numeric
+              hint={totalHint}
+              error={showTotalError ? totalError : null}
+              returnKeyType="next"
+              onSubmitEditing={() => stationRef.current?.focus()}
+              inputRef={totalRef}
+            />
+            <View style={styles.totalActions}>
+              {totalMismatch ? (
+                <>
+                  <InlineAction
+                    label={`Use ${formatMoney(calculatedTotal ?? 0)}`}
+                    onPress={() => {
+                      setTotalInput((calculatedTotal ?? 0).toFixed(2));
+                      setTotalOverrideConfirmed(false);
+                    }}
+                  />
+                  <InlineAction
+                    label={`Keep ${formatMoney(enteredTotal ?? 0)}`}
+                    tone="bad"
+                    onPress={() => {
+                      Haptics.selectionAsync();
+                      setTotalOverrideConfirmed(true);
+                    }}
+                  />
+                </>
+              ) : null}
+              {!totalMismatch && hasOverride && calculatedTotal !== null ? (
+                <InlineAction
+                  label={`Use ${formatMoney(calculatedTotal)}`}
+                  onPress={() => {
+                    setTotalInput(calculatedTotal.toFixed(2));
+                    setTotalOverrideConfirmed(false);
+                  }}
+                />
+              ) : null}
+              {totalInput !== "" && !totalMismatch ? (
+                <InlineAction
+                  label="Back to calculated"
+                  onPress={() => {
+                    setTotalInput("");
+                    setTotalOverrideConfirmed(false);
+                  }}
+                />
+              ) : null}
+            </View>
+          </FieldRow>
+        </FieldGroup>
+
+        <SectionHeader title="Result" />
+        <EconomyPreview
+          efficiency={preview.efficiency}
+          distance={preview.distance}
+          consumed={preview.consumed}
+          average={history.averageBefore}
+          unitSystem={unitSystem}
+          higher={higher}
+          isPartial={isPartial}
+          waitingForOdometer={odometerError !== null}
+        />
+
+        <SectionHeader title="Where" />
+        <FieldGroup>
+          <FieldRow>
+            <Field
+              label="Station"
+              value={stationInput}
+              onChangeText={setStationInput}
+              placeholder="Shell, Costco, BP…"
+              hint={stationHint}
+              returnKeyType="done"
+              inputRef={stationRef}
+            />
+            {stations.length === 0 ? null : (
+              <View style={styles.chipWrap}>
+                {stations.map((s) => (
+                  <Chip
+                    key={s.station}
+                    label={s.station}
+                    selected={stationInput.trim() === s.station}
+                    onPress={() => chooseStation(s.station)}
+                  />
                 ))}
               </View>
-            </View>
-          );
-        })()}
+            )}
+          </FieldRow>
+        </FieldGroup>
 
-        <Pressable
-          onPress={handleSave}
-          style={({ pressed }) => [
-            styles.saveBtn,
-            {
-              backgroundColor: colors.primary,
-              opacity: pressed ? 0.85 : 1,
-            },
-          ]}
-        >
-          <Feather name="check" size={18} color={colors.primaryForeground} />
-          <Text
-            style={[styles.saveBtnText, { color: colors.primaryForeground }]}
-          >
-            Save Fill-Up
-          </Text>
-        </Pressable>
+        <SectionHeader title="What" />
+        <FieldGroup>
+          <FieldRow>
+            <FieldLabel>Fuel grade</FieldLabel>
+            <View style={styles.segmentWrap}>
+              <Segmented
+                options={gradeChoices(activeVehicle.fuelType)}
+                value={grade}
+                onChange={(v) => {
+                  Haptics.selectionAsync();
+                  setGrade(v);
+                }}
+                accessibilityLabel="Fuel grade"
+              />
+            </View>
+            <Txt variant="caption" color="textTertiary" style={styles.explainer}>
+              {grade === "any"
+                ? "Not recorded. Grade is what makes price-per-grade and grade-mix analysis possible."
+                : `${GRADE_LABEL[grade]} — recorded against this fill-up.`}
+            </Txt>
+          </FieldRow>
+          <FieldRow divided>
+            <FieldLabel>Fill type</FieldLabel>
+            <View style={styles.segmentWrap}>
+              <Segmented
+                options={[
+                  { key: "full", label: "Full tank" },
+                  { key: "partial", label: "Partial" },
+                ]}
+                value={isPartial ? "partial" : "full"}
+                onChange={(v) => {
+                  Haptics.selectionAsync();
+                  setIsPartial(v === "partial");
+                }}
+                accessibilityLabel="Fill type"
+              />
+            </View>
+            <Txt variant="caption" color="textTertiary" style={styles.explainer}>
+              {isPartial
+                ? "A top-up that does not empty the tank. Its fuel is added to the next full tank, so it records no economy of its own."
+                : "A full tank ends a measurement interval — this is what produces an economy reading."}
+            </Txt>
+          </FieldRow>
+        </FieldGroup>
+
+        {activeTrips.length === 0 ? null : (
+          <>
+            <SectionHeader title="Trip" />
+            <FieldGroup>
+              <FieldRow>
+                <View style={styles.chipWrap}>
+                  <Chip
+                    label="No trip"
+                    selected={tripId === null}
+                    onPress={() => {
+                      Haptics.selectionAsync();
+                      setTripId(null);
+                    }}
+                  />
+                  {activeTrips.map((t) => (
+                    <Chip
+                      key={t.id}
+                      label={t.name}
+                      glyph={icon("map", "map")}
+                      selected={tripId === t.id}
+                      onPress={() => {
+                        Haptics.selectionAsync();
+                        setTripId(t.id);
+                      }}
+                    />
+                  ))}
+                </View>
+              </FieldRow>
+            </FieldGroup>
+          </>
+        )}
+
+        <SectionHeader title="Notes" />
+        <FieldGroup>
+          <FieldRow>
+            <Field
+              label="Notes"
+              value={notes}
+              onChangeText={setNotes}
+              placeholder="Anything worth remembering…"
+              multiline
+            />
+          </FieldRow>
+        </FieldGroup>
+
+        <Txt variant="caption" color="textTertiary" center style={styles.footerNote}>
+          {isEditing
+            ? "The original date is kept unless you change it above."
+            : "Every field can be corrected later — tap a fill-up in History to edit it."}
+        </Txt>
       </KeyboardAwareScrollViewCompat>
 
-      {/* Personal Best Modal */}
-      <Modal
-        visible={showPBModal}
-        transparent
-        animationType="fade"
-        onRequestClose={() => {
-          setShowPBModal(false);
-          router.back();
-        }}
-      >
-        <View style={styles.modalOverlay}>
-          <View
-            style={[
-              styles.modalCard,
-              { backgroundColor: colors.card, borderColor: colors.border },
-            ]}
-          >
-            <Text style={styles.pbTrophy}>🏆</Text>
-            <Text style={[styles.pbTitle, { color: colors.foreground }]}>
-              New Personal Best!
-            </Text>
-            <Text style={[styles.pbValue, { color: colors.primary }]}>
-              {pbValue?.toFixed(1)} {effLabel}
-            </Text>
-            {prevBest !== null && (
-              <Text style={[styles.pbPrev, { color: colors.mutedForeground }]}>
-                Previous best: {prevBest.toFixed(1)} {effLabel}
-              </Text>
-            )}
-            <Pressable
-              onPress={() => {
-                Haptics.notificationAsync(
-                  Haptics.NotificationFeedbackType.Success,
-                );
-                setShowPBModal(false);
-                router.back();
-              }}
-              style={[styles.pbBtn, { backgroundColor: colors.primary }]}
-            >
-              <Text
-                style={[styles.pbBtnText, { color: colors.primaryForeground }]}
-              >
-                Continue
-              </Text>
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
+      {showCalendar ? (
+        <CalendarSheet
+          value={dateISO}
+          onSelect={(iso) => {
+            setDateISO(iso);
+            setShowCalendar(false);
+          }}
+          onClose={() => setShowCalendar(false)}
+        />
+      ) : null}
+
+      {personalBest === null ? null : (
+        <PersonalBestSheet
+          value={personalBest.value}
+          previous={personalBest.previous}
+          unit={effLabel}
+          onDone={() => {
+            settledRef.current = true;
+            setSettled(true);
+            setPersonalBest(null);
+            router.back();
+          }}
+        />
+      )}
     </View>
+  );
+}
+
+export default function LogScreen() {
+  const theme = useTheme();
+  const router = useRouter();
+  const icon = useIconName();
+  const { id } = useLocalSearchParams<{ id?: string }>();
+  const { getById, loading } = useFuel();
+
+  const record = useMemo(() => {
+    if (typeof id !== "string" || id === "") return null;
+    return getById(id) ?? null;
+  }, [id, getById]);
+
+  const missing = id !== undefined && record === null;
+
+  return (
+    <>
+      {/* Set from inside this file: app/_layout.tsx belongs to another agent.
+          A form sheet with its own Cancel/Save bar, not a full-screen modal
+          with a Back button the user has to find. */}
+      <Stack.Screen
+        options={{
+          presentation: theme.isIOS ? "formSheet" : "modal",
+          headerShown: false,
+          animation: theme.isIOS ? "default" : "slide_from_bottom",
+        }}
+      />
+      {loading ? (
+        <View style={[styles.centered, { backgroundColor: theme.colors.background }]}>
+          <ActivityIndicator color={theme.colors.primary} />
+        </View>
+      ) : missing ? (
+        <View style={[styles.centered, { backgroundColor: theme.colors.background }]}>
+          <EmptyState
+            icon={icon("exclamationmark.circle", "alert-circle")}
+            title="Fill-up not found"
+            message="It may have been deleted, or belong to a different vehicle."
+            action={<Button label="Close" onPress={() => router.back()} fullWidth={false} />}
+          />
+        </View>
+      ) : (
+        <LogForm key={record?.id ?? "new-fill-up"} record={record} />
+      )}
+    </>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  scroll: { padding: 20, gap: 16 },
-  noVehicle: {
-    flex: 1,
+  scroll: { padding: 16, gap: 8 },
+  centered: { flex: 1, alignItems: "center", justifyContent: "center", padding: 32 },
+  fieldRow: { gap: 6 },
+  fieldBlock: { gap: 6 },
+  input: { paddingHorizontal: 14, paddingVertical: 12 },
+  multilineInput: { textAlignVertical: "top" },
+  hintRow: { flexDirection: "row", alignItems: "center", gap: 5 },
+  hintText: { flex: 1 },
+  inlineAction: { paddingHorizontal: 4, paddingVertical: 6 },
+  note: { flexDirection: "row", gap: 8, borderWidth: 1, padding: 12, alignItems: "flex-start" },
+  noteText: { flex: 1 },
+  checkboxWrap: { marginTop: 2 },
+  checkbox: { flexDirection: "row", alignItems: "center", gap: 10, padding: 10 },
+  checkboxBox: {
+    width: 20,
+    height: 20,
+    borderRadius: 6,
+    borderWidth: 1.5,
     alignItems: "center",
     justifyContent: "center",
-    padding: 40,
-    gap: 12,
   },
-  noVehicleTitle: {
-    fontSize: 18,
-    fontFamily: "Inter_600SemiBold",
-  },
-  noVehicleText: {
-    fontSize: 14,
-    fontFamily: "Inter_400Regular",
-    textAlign: "center",
-    lineHeight: 20,
-  },
-  settingsBtn: {
-    marginTop: 8,
-    paddingHorizontal: 24,
-    paddingVertical: 12,
-    borderRadius: 12,
-  },
-  settingsBtnText: {
-    fontSize: 15,
-    fontFamily: "Inter_600SemiBold",
-  },
-  vehicleBadge: {
+  checkboxLabel: { flex: 1 },
+  chip: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 7,
-    padding: 10,
-    borderRadius: 10,
-  },
-  vehicleBadgeText: {
-    fontSize: 13,
-    fontFamily: "Inter_500Medium",
-    flex: 1,
-  },
-  infoBanner: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    padding: 10,
-    borderRadius: 10,
-    borderWidth: 1,
-  },
-  infoBannerText: {
-    fontSize: 13,
-    fontFamily: "Inter_400Regular",
-    flex: 1,
-  },
-  warningBanner: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 8,
-    padding: 12,
-    borderRadius: 10,
-    borderWidth: 1,
-    marginTop: -8,
-  },
-  warningIcon: {
-    fontSize: 14,
-    lineHeight: 20,
-  },
-  warningText: {
-    flex: 1,
-    fontSize: 13,
-    fontFamily: "Inter_400Regular",
-    lineHeight: 18,
-  },
-  fieldWrapper: { gap: 6 },
-  fieldLabel: {
-    fontSize: 14,
-    fontFamily: "Inter_600SemiBold",
-  },
-  input: {
-    borderWidth: 1,
-    borderRadius: 12,
-    padding: 14,
-    fontSize: 16,
-    fontFamily: "Inter_400Regular",
-  },
-  notesInput: {
-    minHeight: 80,
-    textAlignVertical: "top",
-  },
-  hint: {
-    fontSize: 12,
-    fontFamily: "Inter_400Regular",
-  },
-  chipRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-  },
-  typeChip: {
-    borderWidth: 1,
-    borderRadius: 20,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-  },
-  typeChipText: {
-    fontSize: 13,
-    fontFamily: "Inter_600SemiBold",
-  },
-  partialHint: {
-    fontSize: 12,
-    fontFamily: "Inter_400Regular",
-    marginTop: 2,
-    lineHeight: 16,
-  },
-  tripChips: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-  },
-  tripChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
+    gap: 6,
     paddingHorizontal: 12,
     paddingVertical: 8,
-    borderRadius: 20,
     borderWidth: 1,
     maxWidth: "100%",
   },
-  tripChipText: {
-    fontSize: 13,
-    fontFamily: "Inter_500Medium",
-    flexShrink: 1,
-  },
-  saveBtn: {
+  sheetBar: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
     gap: 8,
-    padding: 16,
-    borderRadius: 14,
-    marginTop: 8,
   },
-  saveBtnText: {
-    fontSize: 16,
-    fontFamily: "Inter_600SemiBold",
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: "rgba(0,0,0,0.55)",
-    alignItems: "center",
-    justifyContent: "center",
-    padding: 32,
-  },
-  modalCard: {
-    width: "100%",
-    borderRadius: 24,
-    borderWidth: 1,
-    padding: 32,
-    alignItems: "center",
-    gap: 10,
-  },
-  pbTrophy: {
-    fontSize: 56,
-    marginBottom: 4,
-  },
-  pbTitle: {
-    fontSize: 22,
-    fontFamily: "Inter_700Bold",
-    textAlign: "center",
-  },
-  pbValue: {
-    fontSize: 40,
-    fontFamily: "Inter_700Bold",
-    marginVertical: 4,
-  },
-  pbPrev: {
-    fontSize: 14,
-    fontFamily: "Inter_400Regular",
-  },
-  pbBtn: {
-    marginTop: 16,
-    paddingHorizontal: 40,
-    paddingVertical: 14,
-    borderRadius: 14,
-    width: "100%",
-    alignItems: "center",
-  },
-  pbBtnText: {
-    fontSize: 16,
-    fontFamily: "Inter_600SemiBold",
-  },
+  barButton: { minWidth: 60, minHeight: 44, justifyContent: "center" },
+  barTitle: { flex: 1, alignItems: "center" },
+  sheetWrap: { flex: 1, justifyContent: "flex-end", padding: 12 },
+  sheet: { padding: 16, gap: 12 },
+  sheetHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  sheetNav: { width: 44, alignItems: "center" },
+  navButton: { minHeight: 44, minWidth: 44, alignItems: "center", justifyContent: "center" },
+  weekRow: { flexDirection: "row" },
+  grid: { flexDirection: "row", flexWrap: "wrap" },
+  gridCell: { width: "14.2857%", alignItems: "center", justifyContent: "center" },
+  day: { width: 42, alignItems: "center", justifyContent: "center" },
+  sheetActions: { flexDirection: "row", justifyContent: "flex-end", gap: 8 },
+  sheetActionButton: { minWidth: 96 },
+  previewCard: { gap: 6 },
+  previewHeader: { flexDirection: "row", alignItems: "center", gap: 6 },
+  previewOverline: { flex: 1 },
+  previewValueRow: { flexDirection: "row", alignItems: "baseline" },
+  previewUnit: { marginLeft: 6, marginBottom: 4 },
+  comparisonRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 2 },
+  comparisonText: { flex: 1 },
+  dateRow: { flexDirection: "row", alignItems: "center", gap: 12 },
+  dateText: { flex: 1, gap: 2 },
+  totalActions: { flexDirection: "row", flexWrap: "wrap", gap: 16, marginTop: 2 },
+  chipWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4 },
+  segmentWrap: { marginTop: 2 },
+  explainer: { marginTop: 2 },
+  footerNote: { marginTop: 8 },
+  personalBest: { gap: 8, alignItems: "center", padding: 24, width: "100%", maxWidth: 360 },
+  personalBestButton: { marginTop: 8 },
 });

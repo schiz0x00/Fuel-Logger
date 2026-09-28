@@ -1,0 +1,69 @@
+# Privacy Policy
+
+**Fuel Logger** — last updated 28 September 2026
+
+## The short version
+
+Fuel Logger does not have a server. Your data never leaves your device unless you explicitly export it, and we could not show you your data if we wanted to, because we do not have it.
+
+We collect nothing. We do not run analytics, we do not track you, we do not use advertising or third-party SDKs, and we do not require an account.
+
+## What the app stores
+
+Everything is stored on your device only, in the app's private storage area.
+
+| Data | Why | Where it lives |
+| --- | --- | --- |
+| Fill-up records (date, odometer, volume, price, cost, station, fuel grade, notes) | The core function of the app | On device |
+| Vehicles (name, make, model, year, fuel type, tank size) | Fuel economy depends on which vehicle you are tracking | On device |
+| Maintenance reminders and service history | Service scheduling | On device |
+| Trips | Grouping fill-ups by journey | On device |
+| Preferences (units, theme, monthly budget) | Settings you chose | On device |
+| Local notifications you scheduled | Fill-up reminders | On device |
+
+## What leaves your device
+
+Only when you ask it to:
+
+- Export writes a CSV or JSON file to a location you choose, and hands it to the system share sheet. From there it goes wherever you send it.
+- Import reads a file you chose and nothing else.
+- Deleting the app removes all of the above. There is nothing on a server to delete, and nothing to recover afterwards.
+
+We cannot see, access, recover, or transfer your data. If your device is lost or damaged, your data is lost with it unless you have exported a backup. This is a real limitation, and it is the trade-off for the app having no server and no account.
+
+## Permissions the app asks for, and why
+
+| Permission | Why | When it is requested |
+| --- | --- | --- |
+| Notifications | To remind you when a fill-up is due, based on your own refuelling history | Only when you turn reminders on |
+| Files (Android) | To write a backup file and to read a backup you choose | Only when you use Export or Import |
+
+The app requests no location access, no camera access, no contacts, no microphone, and no background location. It does not read your vehicle's data through OBD, and it does not connect to any manufacturer.
+
+Notification permission can be declined. The app will still work; you simply will not get reminders.
+
+## Third parties
+
+None. Fuel Logger contains no third-party analytics, advertising, attribution or crash-reporting SDKs. No data is sold, rented or shared, because none is collected.
+
+Your device's operating system may collect diagnostic data about the app itself (crash logs, performance). That is controlled by Apple and Google under their own policies, not by us, and we do not have access to it.
+
+## Children
+
+Fuel Logger is not directed at children under 13 and does not knowingly collect personal information from them. Since we collect no personal information from anyone, this applies equally to all users.
+
+## Security
+
+All data is stored in the operating system's private app sandbox. On iOS this is protected by the app's bundle identifier; on Android by the app's signing key. We recommend protecting your device with a screen lock, particularly if your fill-up history is sensitive to you.
+
+> Exported backups are unencrypted. A CSV or JSON file you export is readable by anything that can read that file. Store it accordingly.
+
+## Your rights
+
+Because we hold no data about you, there is nothing for us to disclose, correct, export on request, or delete on request. Your rights are exercised directly on your device: view your data in the app, edit it, export it, or delete the app.
+
+If you have a question about privacy, contact us at privacy@fuel-logger.app.
+
+## Changes
+
+If this policy changes materially, we will update the date at the top and describe the change in the app's release notes. Because the app has no server and no account, we cannot email you about it.

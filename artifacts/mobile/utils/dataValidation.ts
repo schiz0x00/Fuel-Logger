@@ -135,6 +135,7 @@ const tripSchema = z.object({
   startOdometer: z.number().finite().nonnegative().optional(),
   endOdometer: z.number().finite().nonnegative().optional(),
   startUnitSystem: z.enum(UNIT_SYSTEMS).optional(),
+  endUnitSystem: z.enum(UNIT_SYSTEMS).optional(),
   cost: z.number().finite().nonnegative().optional(),
   notes: z.string().optional(),
 });

@@ -1,199 +1,166 @@
-import { Feather } from "@expo/vector-icons";
-import React from "react";
+import React, { memo } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
-import { useColors } from "@/hooks/useColors";
-import { UnitSystem, distanceLabel, volumeLabel } from "@/utils/units";
-import {
-  ForecastResult,
-  formatDate,
-  formatDaysUntil,
-} from "@/utils/forecast";
+import { Card, Stat } from "@/components/ui";
+import { DecoIcon } from "@/components/stats-Deco";
+import { number } from "@/components/stats-utils";
+import { distanceLabel, volumeLabel, type UnitSystem } from "@/utils/units";
+import { formatDaysUntil, formatShortDate, type ForecastResult } from "@/utils/forecast";
+import { useTheme } from "@/theme";
 
-interface Props {
+/**
+ * "When am I due next, and what will it cost?"
+ *
+ * The card states its own confidence rather than presenting two data points as
+ * a plan. With one interval behind it, a projection is a guess, and the copy
+ * says so.
+ *
+ * Props are unchanged from the version the dashboard renders, so this file can
+ * be rebuilt on the design system without touching the screen that uses it.
+ */
+function ForecastCardImpl({
+  forecast,
+  unitSystem,
+}: {
   forecast: ForecastResult;
   unitSystem: UnitSystem;
-}
-
-export default function ForecastCard({ forecast, unitSystem }: Props) {
-  const colors = useColors();
-  const distLbl = distanceLabel(unitSystem);
-  const volLbl = volumeLabel(unitSystem);
+}) {
+  const theme = useTheme();
+  const dist = distanceLabel(unitSystem);
+  const vol = volumeLabel(unitSystem);
 
   if (!forecast.hasEnoughData) {
     return (
-      <View
-        style={[
-          styles.card,
-          { backgroundColor: colors.card, borderColor: colors.border },
-        ]}
-      >
+      <Card>
         <View style={styles.header}>
-          <Feather name="trending-up" size={16} color={colors.primary} />
-          <Text style={[styles.title, { color: colors.foreground }]}>
-            Next Fill-Up Forecast
+          <DecoIcon name="trending-up" size={18} color={theme.colors.textTertiary} />
+          <Text style={[theme.type.headline, { color: theme.colors.text }]}>
+            When is the next fill-up?
           </Text>
         </View>
-        <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>
-          Log at least 2 fill-ups to see your forecast.
+        <Text
+          style={[
+            theme.type.subhead,
+            { color: theme.colors.textSecondary, marginTop: 8 },
+          ]}
+        >
+          Log two fill-ups with odometer readings and this projects the next one
+          from how you actually drive.
         </Text>
-      </View>
+      </Card>
     );
   }
 
-  const urgencyColor =
-    forecast.daysUntilNextFillUp !== null && forecast.daysUntilNextFillUp < 2
-      ? colors.destructive ?? "#ef4444"
-      : forecast.daysUntilNextFillUp !== null && forecast.daysUntilNextFillUp < 5
-      ? "#f59e0b"
-      : colors.primary;
+  const due = forecast.daysUntilNextFillUp !== null && forecast.daysUntilNextFillUp < 2;
+  const soon =
+    forecast.daysUntilNextFillUp !== null &&
+    forecast.daysUntilNextFillUp >= 2 &&
+    forecast.daysUntilNextFillUp < 5;
+  const tone = due ? "bad" : soon ? "warning" : "good";
 
   return (
-    <View
-      style={[
-        styles.card,
-        { backgroundColor: colors.card, borderColor: colors.border },
-      ]}
-    >
+    <Card>
       <View style={styles.header}>
-        <Feather name="trending-up" size={16} color={colors.primary} />
-        <Text style={[styles.title, { color: colors.foreground }]}>
-          Next Fill-Up Forecast
-        </Text>
-      </View>
-
-      {/* Primary: when + estimated cost */}
-      <View style={styles.primaryRow}>
-        <View style={styles.primaryBlock}>
-          <Text style={[styles.bigLabel, { color: urgencyColor }]}>
-            {formatDaysUntil(forecast.daysUntilNextFillUp)}
+        <DecoIcon name="trending-up" size={18} color={theme.colors.textTertiary} />
+        <View style={styles.headerText}>
+          <Text style={[theme.type.headline, { color: theme.colors.text }]}>
+            When is the next fill-up?
           </Text>
-          {forecast.nextFillUpDate && (
-            <Text style={[styles.subLabel, { color: colors.mutedForeground }]}>
-              ~{formatDate(forecast.nextFillUpDate)}
-            </Text>
-          )}
+          <Text style={[theme.type.caption, { color: theme.colors.textSecondary }]}>
+            {forecast.nextFillUpDate
+              ? `Around ${formatShortDate(forecast.nextFillUpDate)}`
+              : "Based on how often you fill up"}
+          </Text>
         </View>
-        {forecast.estimatedCost !== null && (
-          <View style={[styles.costBadge, { backgroundColor: colors.primary + "20" }]}>
-            <Text style={[styles.costValue, { color: colors.primary }]}>
-              ${forecast.estimatedCost.toFixed(2)}
-            </Text>
-            <Text style={[styles.costLabel, { color: colors.primary }]}>
-              est. cost
-            </Text>
-          </View>
-        )}
       </View>
 
-      {/* Secondary stats row */}
-      <View style={[styles.divider, { backgroundColor: colors.border }]} />
-      <View style={styles.secondaryRow}>
-        {forecast.avgDailyDistance !== null && (
-          <View style={styles.stat}>
-            <Text style={[styles.statVal, { color: colors.foreground }]}>
-              {forecast.avgDailyDistance.toFixed(1)}
+      <View style={styles.hero}>
+        <View style={styles.heroMain}>
+          <Stat
+            value={formatDaysUntil(forecast.daysUntilNextFillUp)}
+            label="Next fill-up"
+            tone={tone}
+            size="title2"
+          />
+        </View>
+        {forecast.estimatedCost !== null ? (
+          <View
+            style={[
+              styles.badge,
+              { backgroundColor: theme.colors.selected, borderRadius: theme.radius.md },
+            ]}
+          >
+            <Text style={[theme.type.title3, { color: theme.colors.primary }]}>
+              {forecast.estimatedCost.toFixed(2)}
             </Text>
-            <Text style={[styles.statLbl, { color: colors.mutedForeground }]}>
-              avg {distLbl}/day
-            </Text>
-          </View>
-        )}
-        {forecast.avgFillUpIntervalDays !== null && (
-          <View style={styles.stat}>
-            <Text style={[styles.statVal, { color: colors.foreground }]}>
-              {Math.round(forecast.avgFillUpIntervalDays)}
-            </Text>
-            <Text style={[styles.statLbl, { color: colors.mutedForeground }]}>
-              days/fill-up
-            </Text>
-          </View>
-        )}
-        {forecast.estimatedVolume !== null && (
-          <View style={styles.stat}>
-            <Text style={[styles.statVal, { color: colors.foreground }]}>
-              {forecast.estimatedVolume.toFixed(1)}
-            </Text>
-            <Text style={[styles.statLbl, { color: colors.mutedForeground }]}>
-              avg {volLbl}
+            <Text style={[theme.type.micro, { color: theme.colors.textSecondary }]}>
+              $ ESTIMATED
             </Text>
           </View>
-        )}
+        ) : null}
       </View>
-    </View>
+
+      <View style={styles.stats}>
+        {forecast.avgDailyDistance !== null ? (
+          <View style={styles.statCell}>
+            <Stat
+              value={number(forecast.avgDailyDistance, 1)}
+              unit={dist}
+              label="Per day"
+              size="callout"
+            />
+          </View>
+        ) : null}
+        {forecast.avgFillUpIntervalDays !== null ? (
+          <View style={styles.statCell}>
+            <Stat
+              value={number(forecast.avgFillUpIntervalDays)}
+              unit="days"
+              label="Between tanks"
+              size="callout"
+            />
+          </View>
+        ) : null}
+        {forecast.estimatedVolume !== null ? (
+          <View style={styles.statCell}>
+            <Stat
+              value={number(forecast.estimatedVolume, 1)}
+              unit={vol}
+              label="Usual fill"
+              size="callout"
+            />
+          </View>
+        ) : null}
+      </View>
+
+      <Text
+        style={[
+          theme.type.caption,
+          { color: theme.colors.textTertiary, marginTop: 12 },
+        ]}
+      >
+        {forecast.confidence === 2
+          ? "Projected from your full history of full tanks."
+          : "An early estimate — it will firm up as you log more full tanks."}
+      </Text>
+    </Card>
   );
 }
 
+export default memo(ForecastCardImpl);
+
 const styles = StyleSheet.create({
-  card: {
-    borderRadius: 16,
-    borderWidth: 1,
-    padding: 16,
-    gap: 12,
-  },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  title: {
-    fontSize: 15,
-    fontFamily: "Inter_600SemiBold",
-  },
-  emptyText: {
-    fontSize: 13,
-    fontFamily: "Inter_400Regular",
-    lineHeight: 20,
-  },
-  primaryRow: {
+  header: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
+  headerText: { flex: 1, gap: 2 },
+  hero: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    marginTop: 16,
+    gap: 12,
   },
-  primaryBlock: {
-    gap: 2,
-  },
-  bigLabel: {
-    fontSize: 24,
-    fontFamily: "Inter_700Bold",
-  },
-  subLabel: {
-    fontSize: 13,
-    fontFamily: "Inter_400Regular",
-  },
-  costBadge: {
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    alignItems: "center",
-    gap: 2,
-  },
-  costValue: {
-    fontSize: 20,
-    fontFamily: "Inter_700Bold",
-  },
-  costLabel: {
-    fontSize: 11,
-    fontFamily: "Inter_500Medium",
-    opacity: 0.8,
-  },
-  divider: {
-    height: 1,
-  },
-  secondaryRow: {
-    flexDirection: "row",
-    justifyContent: "space-around",
-  },
-  stat: {
-    alignItems: "center",
-    gap: 3,
-  },
-  statVal: {
-    fontSize: 15,
-    fontFamily: "Inter_600SemiBold",
-  },
-  statLbl: {
-    fontSize: 11,
-    fontFamily: "Inter_500Medium",
-  },
+  heroMain: { flex: 1 },
+  badge: { paddingHorizontal: 14, paddingVertical: 10, alignItems: "center", gap: 2 },
+  stats: { flexDirection: "row", marginTop: 16, gap: 12 },
+  statCell: { flex: 1 },
 });

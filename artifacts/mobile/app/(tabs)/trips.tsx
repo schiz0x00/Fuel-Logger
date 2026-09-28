@@ -3,7 +3,7 @@ import { useRouter } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Alert, FlatList, StyleSheet, View } from "react-native";
 
-import { Button, Card, EmptyState, Icon, SectionHeader, Touchable, Txt } from "@/components/ui";
+import { Button, Card, EmptyState, FAB, FAB_HEIGHT, Icon, SectionHeader, Touchable, Txt } from "@/components/ui";
 import { useFuel } from "@/context/FuelContext";
 import { useSettings } from "@/context/SettingsContext";
 import { useMoney } from "@/hooks/useMoney";
@@ -27,14 +27,16 @@ import {
 } from "@/utils/tripStats";
 
 /**
- * A trip is a named run of fill-ups. Its figures come from the same economy
- * mathematics as the vehicle-level numbers, restricted to the fill-ups that
- * carry the trip's id — so a trip can never disagree with the history it is
- * part of, even after a record is edited or backdated.
+ * A trip is a named run of fill-ups. Spend, volume and fill-up count come
+ * straight off the fill-ups carrying the trip's id; economy comes from the
+ * same tank-to-tank mathematics as the vehicle-level numbers, counted over
+ * the intervals that both start and end inside the trip. So the trip's figures
+ * are re-derived on every read, and cannot drift from the history they are
+ * part of when a record is edited, deleted or backdated — but the trip's
+ * economy deliberately does NOT match the vehicle-level figure for the same
+ * records, because the vehicle's includes the leg into the trip's first
+ * fill-up and the trip's does not.
  */
-
-/** Clearance so the FAB never sits on top of the last card. */
-const FAB_CLEARANCE = 96;
 
 type TripView = {
   trip: Trip;
@@ -199,7 +201,16 @@ const TripCard = React.memo(function TripCard({
             scaleOnPress={false}
             accessibilityRole="button"
             accessibilityLabel={`More actions for ${trip.name}`}
-            style={styles.menuButton}
+            style={[
+              styles.menuButton,
+              {
+                // Touchable hands the press area no hitSlop on Android, so the
+                // target itself has to clear Material's 48dp minimum; the iOS
+                // 44 alone is 4dp short of it.
+                minWidth: theme.platform.minTouch,
+                minHeight: theme.platform.minTouch,
+              },
+            ]}
           >
             <Icon name={icon("ellipsis", "more-horizontal")} size={18} color={theme.colors.textSecondary} />
           </Touchable>
@@ -471,7 +482,7 @@ export default function TripsScreen() {
         keyExtractor={keyExtractor}
         contentContainerStyle={[
           styles.list,
-          { paddingBottom: FAB_CLEARANCE + theme.space.lg },
+          { paddingBottom: FAB_HEIGHT + theme.space.lg },
           items.length === 0 ? styles.listEmpty : null,
         ]}
         showsVerticalScrollIndicator={false}
@@ -556,24 +567,7 @@ export default function TripsScreen() {
       />
 
       {activeVehicle !== null && items.length > 0 ? (
-        <View style={[styles.fabWrap, { bottom: theme.space.lg }]} pointerEvents="box-none">
-          <Touchable
-            onPress={openNewTrip}
-            haptic="medium"
-            scaleOnPress={false}
-            accessibilityRole="button"
-            accessibilityLabel="Start a new trip"
-            style={[
-              styles.fab,
-              {
-                backgroundColor: theme.colors.primary,
-                borderRadius: theme.radius.pill,
-              },
-            ]}
-          >
-            <Icon name="plus" size={24} color={theme.colors.onPrimary} />
-          </Touchable>
-        </View>
+        <FAB label="Start a new trip" onPress={openNewTrip} bottomOffset={theme.space.lg} />
       ) : null}
     </View>
   );
@@ -609,7 +603,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   statusDot: { width: 6, height: 6, borderRadius: 3 },
-  menuButton: { minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" },
+  menuButton: { alignItems: "center", justifyContent: "center" },
   cardFigures: { gap: 4 },
   figureRow: { flexDirection: "row", alignItems: "center" },
   figure: { flex: 1, alignItems: "center", gap: 2 },
@@ -619,16 +613,4 @@ const styles = StyleSheet.create({
   cardNotes: { paddingTop: 2 },
   cardActions: { flexDirection: "row", alignItems: "center", gap: 8 },
   spacer: { flex: 1 },
-  fabWrap: { position: "absolute", right: 20 },
-  fab: {
-    width: 56,
-    height: 56,
-    alignItems: "center",
-    justifyContent: "center",
-    elevation: 6,
-    shadowColor: "#000",
-    shadowOpacity: 0.22,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 5 },
-  },
 });

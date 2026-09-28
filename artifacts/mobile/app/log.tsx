@@ -106,6 +106,14 @@ function parseLocalizedNumber(raw: string): number | null {
 // amount on this screen follows the currency the user picked. There is no
 // module-scope money helper here to fall out of step with the setting.
 
+/**
+ * The only way a number reaches a numeric input in this file, seeded or
+ * written. `String(value)` would be wrong: it always emits a period, and
+ * parseLocalizedNumber reads that period as a group separator in every
+ * comma-decimal locale, so a seed of "47.312" comes back as 47312. `digits` has
+ * to be at least the precision the value was rounded to, or the seed does not
+ * survive the round trip and the form calls itself edited the moment it opens.
+ */
 function formatNumber(value: number, digits = 0): string {
   return value.toLocaleString(undefined, { maximumFractionDigits: digits });
 }
@@ -857,6 +865,23 @@ function CalendarSheet({
 
 // ─── Live economy preview ───────────────────────────────────────────────────
 
+/**
+ * Why the preview has nothing to show yet, and what to say about it. One
+ * boolean could not carry this: a user with a year of history who had simply
+ * not typed the volume yet was told, confidently, that the tank they were
+ * logging was the first one on record.
+ */
+const PREVIEW_WAITING_COPY = {
+  partial: "A partial fill has no economy reading of its own.",
+  odometer: "Enter the odometer and the volume to see the economy this fill-up will record.",
+  volume: "Enter the volume to see the economy this fill-up will record.",
+  "first-tank": "This is the first full tank on record. Economy starts from the next one.",
+  "no-interval":
+    "This reading is not above your last full tank, so there is no distance to measure yet.",
+} as const;
+
+type PreviewWaiting = keyof typeof PREVIEW_WAITING_COPY;
+
 function EconomyPreview({
   efficiency,
   distance,
@@ -865,7 +890,7 @@ function EconomyPreview({
   unitSystem,
   higher,
   isPartial,
-  waitingForOdometer,
+  waitingFor,
 }: {
   efficiency: number | null;
   distance: number;
@@ -875,7 +900,8 @@ function EconomyPreview({
   /** Whether a larger number is the better economy, in `unitSystem`. */
   higher: boolean;
   isPartial: boolean;
-  waitingForOdometer: boolean;
+  /** Which guard in the preview stopped it, or null once there is a number. */
+  waitingFor: PreviewWaiting | null;
 }) {
   const theme = useTheme();
   const icon = useIconName();
@@ -900,7 +926,7 @@ function EconomyPreview({
     );
   }
 
-  if (efficiency === null) {
+  if (waitingFor !== null) {
     return (
       <Card style={styles.previewCard}>
         <View style={styles.previewHeader}>
@@ -912,13 +938,15 @@ function EconomyPreview({
           </Overline>
         </View>
         <Txt variant="body" color="textSecondary">
-          {waitingForOdometer
-            ? "Enter the odometer and the volume to see the economy this fill-up will record."
-            : "This is the first full tank on record. Economy starts from the next one."}
+          {PREVIEW_WAITING_COPY[waitingFor]}
         </Txt>
       </Card>
     );
   }
+
+  // The preview memo pairs a null efficiency with a reason on every branch that
+  // returns one, so there is a number by this point.
+  if (efficiency === null) return null;
 
   const delta = average === null ? null : efficiency - average;
   // mpg goes up when you improve; L/100km goes down. Reading the sign without
@@ -1154,13 +1182,13 @@ function LogForm({ record }: { record: FillUp | null }) {
     seed === null ? "" : formatNumber(seed.odometer),
   );
   const [volumeInput, setVolumeInput] = useState(() =>
-    seed === null ? "" : String(seed.volume),
+    seed === null ? "" : formatNumber(seed.volume, 3),
   );
   const [priceInput, setPriceInput] = useState(() =>
-    seed === null ? "" : String(seed.pricePerUnit),
+    seed === null ? "" : formatNumber(seed.pricePerUnit, 4),
   );
   const [totalInput, setTotalInput] = useState(() =>
-    record !== null ? String(record.totalCost) : "",
+    record !== null ? formatNumber(record.totalCost, 2) : "",
   );
   const [stationInput, setStationInput] = useState(() => record?.station ?? "");
   const [notes, setNotes] = useState(() => record?.notes ?? "");
@@ -1340,18 +1368,28 @@ function LogForm({ record }: { record: FillUp | null }) {
 
   // What this fill-up will do to the economy record, as it is typed.
   const preview = useMemo(() => {
-    const empty = { efficiency: null, distance: 0, consumed: 0 };
-    if (isPartial) return empty;
-    if (odometer === null || volume === null || volume <= 0) return empty;
-    if (history.lastFullOdo === null) return empty;
+    // Each early return names the guard that fired, so the empty state can say
+    // which field is missing instead of asserting that this is the first tank
+    // on a vehicle that may have a year of history behind it.
+    const empty = (waitingFor: PreviewWaiting) => ({
+      efficiency: null,
+      distance: 0,
+      consumed: 0,
+      waitingFor,
+    });
+    if (isPartial) return empty("partial");
+    if (odometer === null) return empty("odometer");
+    if (volume === null || volume <= 0) return empty("volume");
+    if (history.lastFullOdo === null) return empty("first-tank");
     const distance = odometer - history.lastFullOdo;
-    if (distance <= 0) return empty;
+    if (distance <= 0) return empty("no-interval");
     const consumed = history.pendingPartials + volume;
-    if (consumed <= 0) return empty;
+    if (consumed <= 0) return empty("no-interval");
     return {
       efficiency: computeEfficiency(odometer, history.lastFullOdo, consumed, unitSystem),
       distance,
       consumed,
+      waitingFor: null,
     };
   }, [isPartial, odometer, volume, history.lastFullOdo, history.pendingPartials, unitSystem]);
 
@@ -1806,7 +1844,11 @@ function LogForm({ record }: { record: FillUp | null }) {
               suffix={moneyLabel(code)}
               value={totalInput}
               onChangeText={setTotalInput}
-              placeholder={calculatedTotal === null ? "Auto-calculated" : calculatedTotal.toFixed(2)}
+              placeholder={
+                calculatedTotal === null
+                  ? "Auto-calculated"
+                  : formatNumber(calculatedTotal, 2)
+              }
               numeric
               hint={totalHint}
               error={showTotalError ? totalError : null}
@@ -1820,7 +1862,7 @@ function LogForm({ record }: { record: FillUp | null }) {
                   <InlineAction
                     label={`Use ${format(calculatedTotal)}`}
                     onPress={() => {
-                      setTotalInput((calculatedTotal ?? 0).toFixed(2));
+                      setTotalInput(formatNumber(calculatedTotal ?? 0, 2));
                       setTotalOverrideConfirmed(false);
                     }}
                   />
@@ -1838,7 +1880,7 @@ function LogForm({ record }: { record: FillUp | null }) {
                 <InlineAction
                   label={`Use ${format(calculatedTotal)}`}
                   onPress={() => {
-                    setTotalInput(calculatedTotal.toFixed(2));
+                    setTotalInput(formatNumber(calculatedTotal, 2));
                     setTotalOverrideConfirmed(false);
                   }}
                 />
@@ -1865,7 +1907,7 @@ function LogForm({ record }: { record: FillUp | null }) {
           unitSystem={unitSystem}
           higher={higher}
           isPartial={isPartial}
-          waitingForOdometer={odometerError !== null}
+          waitingFor={preview.waitingFor}
         />
 
         <SectionHeader title="Where" />

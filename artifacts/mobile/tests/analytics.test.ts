@@ -22,6 +22,7 @@ import {
 } from "@/utils/analytics";
 import type { FillUp } from "@/types";
 import { getMaintenanceStatus } from "@/utils/maintenance";
+import { computeTripStats } from "@/utils/tripStats";
 import { evaluateReminders, monthKeyOf, parseIsoDate } from "@/utils/analytics";
 
 let passed = 0;
@@ -426,6 +427,59 @@ test("a 1 January fill-up buckets into January, whatever the timezone", () => {
   assert.equal(jan?.cost, 40);
   assert.equal(dec?.count, 1, "the 31st belongs to December");
   assert.equal(dec?.cost, 50);
+});
+
+test("a trip that starts mid-history reports economy over its own distance", () => {
+  const rows = deriveChain(
+    [f({ odometer: 0, date: "2026-01-01" }),
+     f({ odometer: 100, date: "2026-01-02", tripId: "t1" }),
+     f({ odometer: 150, date: "2026-01-03", tripId: "t1" })],
+    "imperial",
+  );
+  const trip = computeTripStats(rows.filter((d) => d.fillUp.tripId === "t1"), "imperial");
+  // The trip drove 100 -> 150 and burned the 10 gallons it took at 100.
+  // The 0 -> 100 leg belongs to the vehicle: counting it is what once made
+  // this card claim 7.5 mpg over the 50 miles its own distance column showed.
+  assert.equal(trip.totalDistance, 50);
+  assert.equal(trip.avgEfficiency, 5);
+});
+
+test("a trip covering the whole history matches the vehicle economy", () => {
+  const rows = deriveChain(
+    [f({ odometer: 0, date: "2026-01-01", tripId: "t1" }),
+     f({ odometer: 300, date: "2026-01-15", tripId: "t1" }),
+     f({ odometer: 900, date: "2026-02-01", tripId: "t1" })],
+    "imperial",
+  );
+  const trip = computeTripStats(rows, "imperial");
+  assert.equal(trip.avgEfficiency, computeStats(rows, "imperial").averageEfficiency);
+  assert.equal(trip.avgEfficiency, 45, "900 miles on 20 gallons, not a mean of ratios");
+});
+
+test("a trip that opens on a partial still measures from inside the trip", () => {
+  const rows = deriveChain(
+    [f({ odometer: 0, date: "2026-01-01" }),
+     f({ odometer: 100, date: "2026-01-02", volume: 4, isPartial: true, tripId: "t1" }),
+     f({ odometer: 150, date: "2026-01-03", tripId: "t1" }),
+     f({ odometer: 300, date: "2026-01-04", tripId: "t1" })],
+    "imperial",
+  );
+  const trip = computeTripStats(rows.filter((d) => d.fillUp.tripId === "t1"), "imperial");
+  // The first full tank in the trip measures 0 -> 150, half of it before the
+  // trip began; only the 150 -> 300 interval is the trip's.
+  assert.equal(trip.avgEfficiency, 15, "150 miles on 10 gallons");
+  assert.equal(trip.totalDistance, 200);
+});
+
+test("a trip with a single measurable interval has no economy to show", () => {
+  const rows = deriveChain(
+    [f({ odometer: 0, date: "2026-01-01" }),
+     f({ odometer: 300, date: "2026-01-15", tripId: "t1" })],
+    "imperial",
+  );
+  const trip = computeTripStats(rows.filter((d) => d.fillUp.tripId === "t1"), "imperial");
+  assert.equal(trip.fillUpCount, 1);
+  assert.equal(trip.avgEfficiency, null, "the only interval began before the trip");
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

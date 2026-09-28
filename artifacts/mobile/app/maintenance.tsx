@@ -411,7 +411,20 @@ function dueCopy(
   if (reminder.intervalMonths !== undefined && reminder.lastServiceDate) {
     const next = addMonths(reminder.lastServiceDate, reminder.intervalMonths);
     if (next !== null) {
-      const days = Math.round((next.getTime() - now) / MS_PER_DAY);
+      // Calendar days, not elapsed milliseconds. `next` is local midnight of
+      // the due date and `now` is the current instant, so subtracting them
+      // directly yields a fraction of a day: a service due today reads as -1
+      // and a service due tomorrow reads as 0. Both sides are anchored to
+      // local midnight first; `Math.round` absorbs the 23- and 25-hour days at
+      // a DST boundary.
+      const nowDate = new Date(now);
+      const startOfNext = new Date(next.getFullYear(), next.getMonth(), next.getDate());
+      const startOfToday = new Date(
+        nowDate.getFullYear(),
+        nowDate.getMonth(),
+        nowDate.getDate(),
+      );
+      const days = Math.round((startOfNext.getTime() - startOfToday.getTime()) / MS_PER_DAY);
       calendarLine =
         days < 0
           ? {
@@ -437,7 +450,7 @@ function dueCopy(
                   word: "Due soon",
                 }
               : {
-                  label: `Due ${formatDate(next.toISOString().slice(0, 10))}`,
+                  label: `Due ${formatDate(localIso(next))}`,
                   tone: "good",
                   word: "OK",
                 };
@@ -793,8 +806,23 @@ const DEFAULT_INTERVAL: Record<UnitSystem, number> = {
   metric: 8000,
 };
 
+/**
+ * YYYY-MM-DD for an instant, from LOCAL getters.
+ *
+ * `toISOString().slice(0, 10)` is the trap: it is UTC, so for the last hours
+ * of the day across the Americas it returns tomorrow, and a service logged
+ * "today" was stored dated tomorrow. This is the mirror image of the
+ * `parseIsoDate` trap, and the reason `parseIsoDate` reads YYYY-MM-DD back as
+ * local midnight.
+ */
+function localIso(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(
+    date.getDate(),
+  ).padStart(2, "0")}`;
+}
+
 function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+  return localIso(new Date());
 }
 
 export default function MaintenanceScreen() {

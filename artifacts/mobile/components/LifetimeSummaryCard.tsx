@@ -108,11 +108,17 @@ function LifetimeSummaryCardComponent({
   // MPG and the lowest L/100km. It is worked out here rather than taken from
   // `stats`, because `computeStats` takes a plain Math.max and would report
   // the worst tank in the history as the best one for every metric user.
+  //
+  // Flagged anomalies are excluded for the same reason the dashboard's
+  // `trustedAverageEfficiency` excludes them, and for the same reason
+  // FillUpCard refuses to compare one: a dropped odometer digit yields an
+  // economy figure that is computable and entirely wrong, and a "best" taken
+  // over all readings is exactly the record a typo would set.
   const best = useMemo(() => {
     let bestValue: number | null = null;
     let measured = 0;
     for (const d of chain) {
-      if (d.efficiency === null) continue;
+      if (d.efficiency === null || d.isAnomaly) continue;
       measured += 1;
       if (bestValue === null) {
         bestValue = d.efficiency;

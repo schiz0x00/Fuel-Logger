@@ -5,8 +5,14 @@ import type { UnitSystem } from "@/utils/units";
  * Per-trip rollups.
  *
  * A trip is a label the user puts on fill-ups, so its stats are the same
- * economy maths restricted to that subset. It goes through computeStats so a
- * trip can never disagree with the vehicle-level figure for the same records.
+ * economy maths restricted to that subset. It goes through computeStats so the
+ * arithmetic is not written twice.
+ *
+ * One thing is deliberately NOT "the same maths": the first fill-up in a trip
+ * carries an efficiency that deriveChain measured from the last full tank
+ * *before* the trip began. That leg is the vehicle's, and counting it would
+ * print a trip economy covering a longer window than the trip distance shown
+ * beside it.
  */
 
 export interface TripStats {
@@ -31,13 +37,32 @@ const EMPTY: TripStats = {
   days: null,
 };
 
+/**
+ * The trip's first full tank is the one entry whose measuring interval can
+ * have begun outside the trip: deriveChain anchored it to the last full tank
+ * in the *vehicle's* history, and a trip can begin at any fill-up. Dropping
+ * that entry from the rollup — and only that one — leaves every later
+ * interval, which starts at a full tank inside the trip, untouched.
+ *
+ * A trip that opens with a partial fill-up is handled by the same rule: the
+ * partial has no interval to drop, and the first full tank after it is the one
+ * whose interval reaches back before the trip.
+ */
+function intervalsStartingInsideTrip(chain: DerivedFillUp[]): DerivedFillUp[] {
+  const firstFull = chain.findIndex((d) => d.isFullTank);
+  if (firstFull === -1 || chain[firstFull].efficiency === null) return chain;
+  return chain.map((d, i) =>
+    i === firstFull ? { ...d, efficiency: null, distance: null, consumed: null } : d,
+  );
+}
+
 export function computeTripStats(
   chain: DerivedFillUp[],
   displayUnit: UnitSystem,
 ): TripStats {
   if (chain.length === 0) return EMPTY;
 
-  const stats = computeStats(chain, displayUnit);
+  const stats = computeStats(intervalsStartingInsideTrip(chain), displayUnit);
   const first = chain[0].timestamp;
   const last = chain[chain.length - 1].timestamp;
   const days = Math.max(0, Math.round((last - first) / 86_400_000));

@@ -1,4 +1,4 @@
-import React, { useCallback, useId, useState } from "react";
+import React, { useCallback, useEffect, useId, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import Svg, {
   Circle,
@@ -483,6 +483,18 @@ export function BarChart({
   const [width, setWidth] = useState(0);
   const [active, setActive] = useState<number | null>(null);
 
+  // This chart is not remounted when the caller re-buckets its data — narrowing
+  // a range is a re-render at the same tree position — so the tapped index
+  // outlives the bar it named. Clear it, or the old index silently points at a
+  // different bar in the new set.
+  useEffect(() => {
+    setActive(null);
+  }, [data]);
+
+  // Read through a bounds check rather than trusting `active`: even with the
+  // reset above, a stale index must never be indexed into directly.
+  const activeDatum = active !== null ? data[active] : undefined;
+
   if (data.length === 0) {
     return <ChartEmpty message={emptyMessage ?? "Nothing recorded in this period."} />;
   }
@@ -505,13 +517,13 @@ export function BarChart({
       accessibilityRole="image"
       accessibilityLabel={`Bar chart, ${data.length} bars, largest ${format(max)}.`}
     >
-      {active !== null ? (
+      {activeDatum ? (
         <View style={styles.tooltip} pointerEvents="none">
           <Text style={[theme.type.micro, { color: theme.colors.text }]}>
-            {data[active].label}
+            {activeDatum.label}
           </Text>
           <Text style={[theme.type.footnote, { color: color }]}>
-            {format(data[active].value)}
+            {format(activeDatum.value)}
           </Text>
         </View>
       ) : null}

@@ -268,7 +268,7 @@ function SheetBar({
         accessibilityRole="button"
         accessibilityLabel="Cancel"
         accessibilityHint="Closes this form without saving"
-        style={styles.barButton}
+        style={[styles.barButton, { minHeight: theme.platform.minTouch }]}
       >
         <Txt variant="callout" color="textSecondary">
           Cancel
@@ -290,7 +290,7 @@ function SheetBar({
         scaleOnPress={false}
         accessibilityRole="button"
         accessibilityLabel="Save"
-        style={styles.barButton}
+        style={[styles.barButton, { minHeight: theme.platform.minTouch }]}
       >
         <Txt variant="callout" style={{ color: theme.colors.primary }}>
           Save
@@ -314,7 +314,10 @@ function PresetChip({ label, selected, onPress }: { label: string; selected: boo
         styles.chip,
         {
           borderRadius: theme.radius.pill,
-          minHeight: theme.platform.minTouch - 8,
+          // The full token, not a token minus something: Touchable sets
+          // hitSlop to 0 on Android, so a chip that is 8pt short of 48dp has
+          // no backstop and simply is not a legal touch target there.
+          minHeight: theme.platform.minTouch,
           backgroundColor: selected ? theme.colors.selected : theme.colors.fill,
           borderColor: selected ? theme.colors.primary : theme.colors.border,
         },
@@ -768,7 +771,7 @@ const styles = StyleSheet.create({
   inlineActions: { marginTop: 2, flexDirection: "row" },
   inlineAction: { paddingVertical: 6 },
   sheetBar: { flexDirection: "row", alignItems: "center", gap: 8 },
-  barButton: { minWidth: 60, minHeight: 44, justifyContent: "center" },
+  barButton: { minWidth: 60, justifyContent: "center" },
   barTitle: { flex: 1, alignItems: "center" },
   footer: { marginTop: 8, gap: 8 },
 });

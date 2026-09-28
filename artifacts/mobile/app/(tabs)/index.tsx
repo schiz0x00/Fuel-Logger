@@ -122,6 +122,20 @@ const alertGlyph = Platform.select({
   default: "alert-triangle",
 });
 
+/**
+ * YYYY-MM-DD for *now*, from LOCAL getters — the mirror of parseIsoDate.
+ *
+ * `new Date().toISOString().slice(0, 10)` is UTC, so a user west of UTC who
+ * logs a service after 20:00 local gets a record dated tomorrow, while the
+ * confirmation dialog they just dismissed said "Record this service as done
+ * today". The same helper is spelled out in app/log.tsx and app/maintenance.tsx.
+ */
+function todayIso(): string {
+  const now = new Date();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${now.getFullYear()}-${month}-${day}`;
+}
 
 /**
  * The baseline every comparison on this screen is measured against, derived
@@ -301,7 +315,7 @@ function DashboardBody() {
   const handleLogService = useCallback(
     (reminder: MaintenanceReminder, odometer: number) => {
       completeMaintenance(reminder, {
-        date: new Date().toISOString().slice(0, 10),
+        date: todayIso(),
         odometer,
       });
     },

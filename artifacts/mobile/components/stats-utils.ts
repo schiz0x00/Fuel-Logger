@@ -1,4 +1,4 @@
-import type { DerivedFillUp } from "@/utils/analytics";
+import { type DerivedFillUp, parseIsoDate } from "@/utils/analytics";
 
 /**
  * Pure helpers behind the Stats screen.
@@ -155,17 +155,23 @@ const DATE_LONG = new Intl.DateTimeFormat(undefined, {
   day: "numeric",
 });
 
-/** "12 Mar" — an axis tick has room for this and nothing more. */
+/**
+ * "12 Mar" — an axis tick has room for this and nothing more.
+ *
+ * `iso` is a stored calendar date, so it is parsed as one, as local midnight.
+ * `new Date(iso)` would treat it as UTC midnight and the local-time formatters
+ * below would then report the previous day everywhere west of Greenwich.
+ */
 export function shortDate(iso: string): string {
-  const date = new Date(iso);
-  if (!Number.isFinite(date.getTime())) return "—";
+  const date = parseIsoDate(iso);
+  if (!date) return "—";
   return DATE_SHORT.format(date);
 }
 
 /** "12 Mar 2026" — a readout has room for the year, and it matters here. */
 export function longDate(iso: string): string {
-  const date = new Date(iso);
-  if (!Number.isFinite(date.getTime())) return "—";
+  const date = parseIsoDate(iso);
+  if (!date) return "—";
   return DATE_LONG.format(date);
 }
 

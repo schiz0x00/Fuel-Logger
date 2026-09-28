@@ -28,17 +28,22 @@ import { Platform } from "react-native";
 
 import { useFuel } from "@/context/FuelContext";
 import { useSettings } from "@/context/SettingsContext";
+import { moneyFormatter } from "@/hooks/useMoney";
 import { computeForecast } from "@/utils/forecast";
 
 /**
  * Fill-up reminders.
  *
- * Two things this fixes:
+ * Three things this fixes:
  *  - it used to tear down and re-request a notification on every fill-up
  *    added or deleted, because the effect depended on the whole fill-up array
  *  - a denied permission was silent, so the Settings toggle read "on" while
  *    nothing was ever scheduled. The state is now surfaced and the toggle
  *    reflects reality.
+ *  - the permission is read once per scheduling run rather than once per mount,
+ *    because the request happens in a *different* hook instance (the Settings
+ *    screen's `useNotificationPermission`). A copy fetched at launch stayed
+ *    stale forever, so reminders never armed until a cold restart.
  */
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
@@ -55,13 +60,28 @@ setNotificationHandler({
   }),
 });
 
+/**
+ * The one place an OS permission is turned into app vocabulary. Both hooks
+ * below go through it, so the mapping cannot drift between them.
+ *
+ * Never rejects: the caller treats an unreadable permission as "not granted",
+ * which is the safe direction — nothing is scheduled rather than something
+ * scheduled that can never be delivered.
+ */
+function readPermission(): Promise<PermissionState> {
+  if (Platform.OS === "web") return Promise.resolve("unknown");
+  return getPermissionsAsync()
+    .then((p) =>
+      p.granted ? "granted" : p.canAskAgain ? "unknown" : "denied",
+    )
+    .catch(() => "denied" as PermissionState);
+}
+
 export function useNotificationPermission() {
   const [state, setState] = useState<PermissionState>("unknown");
 
   const refresh = useCallback(async () => {
-    if (Platform.OS === "web") return;
-    const current = await getPermissionsAsync();
-    setState(current.granted ? "granted" : current.canAskAgain ? "unknown" : "denied");
+    setState(await readPermission());
   }, []);
 
   const request = useCallback(async (): Promise<boolean> => {
@@ -80,8 +100,13 @@ export function useNotificationPermission() {
 
 export function useReminders() {
   const { chain, stats } = useFuel();
-  const { unitSystem, remindersEnabled, reminderDaysBefore, activeVehicle } =
-    useSettings();
+  const {
+    unitSystem,
+    remindersEnabled,
+    reminderDaysBefore,
+    activeVehicle,
+    currency,
+  } = useSettings();
   const [permission, setPermission] = useState<PermissionState>("unknown");
   const scheduledRef = useRef<string | null>(null);
 
@@ -89,13 +114,6 @@ export function useReminders() {
   // re-render of the consuming screen.
   const lastFillUpId = chain[chain.length - 1]?.fillUp.id ?? null;
   const fillUpCount = chain.length;
-
-  useEffect(() => {
-    if (Platform.OS === "web") return;
-    getPermissionsAsync()
-      .then((p) => setPermission(p.granted ? "granted" : p.canAskAgain ? "unknown" : "denied"))
-      .catch(() => {});
-  }, []);
 
   useEffect(() => {
     if (Platform.OS === "web") return;
@@ -119,7 +137,15 @@ export function useReminders() {
       }
       if (cancelled) return;
       if (!remindersEnabled || !activeVehicle) return;
-      if (permission !== "granted") return;
+
+      // Re-read the permission every run instead of trusting a copy fetched
+      // on mount. The user grants it from Settings, in a different hook
+      // instance, so a cached value here never saw the grant and reminders
+      // stayed unscheduled until a cold restart remounted the layout.
+      const granted = await readPermission();
+      if (cancelled) return;
+      setPermission(granted);
+      if (granted !== "granted") return;
 
       const forecast = computeForecast(chain);
       if (forecast.nextFillUpDate === null) return;
@@ -129,10 +155,14 @@ export function useReminders() {
       );
       if (notifyAt.getTime() <= Date.now()) return;
 
+      // Notifications fire outside React, so this uses the plain formatter
+      // rather than useMoney — and it means a user on EUR or JPY is not told
+      // their next fill-up costs "About $54".
+      const money = moneyFormatter(currency);
       const cost =
         forecast.estimatedCost === null
           ? ""
-          : ` About $${forecast.estimatedCost.toFixed(0)}.`;
+          : ` About ${money.formatCompact(forecast.estimatedCost)}.`;
       const when =
         reminderDaysBefore <= 0
           ? "today"
@@ -162,10 +192,10 @@ export function useReminders() {
     return () => {
       cancelled = true;
     };
-    // Deps are the things a schedule actually depends on. `chain` is
-    // represented by lastFillUpId/fillUpCount rather than the array itself,
-    // because the array identity changes on any history edit and this used to
-    // tear down and re-request a notification for every unrelated re-render.
+    // Deps are the things a schedule actually depends on. `permission` is
+    // deliberately absent: it is read from the OS inside `run`, not watched as
+    // state, and depending on the copy we just set would re-arm the effect on
+    // its own write. `currency` is in because the body text carries an amount.
   }, [
     remindersEnabled,
     reminderDaysBefore,
@@ -173,7 +203,7 @@ export function useReminders() {
     fillUpCount,
     unitSystem,
     activeVehicle?.id,
-    permission,
+    currency,
     chain,
   ]);
 

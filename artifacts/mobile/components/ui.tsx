@@ -174,6 +174,11 @@ export interface TouchableProps extends Omit<PressableProps, "style"> {
   /** Scales down slightly on press. Off for full-width list rows. */
   scaleOnPress?: boolean;
   /**
+   * Grow the touch area past the rendered bounds. Defaults to the theme's
+   * `hitSlop`; a caller only passes this to narrow it.
+   */
+  hitSlop?: PressableProps["hitSlop"];
+  /**
    * Fill applied while held. Defaults to `colors.fill`, which is right for a
    * control sitting on a card. A control that brings its own brand fill passes
    * the pressed step of that fill — pressing a primary action must darken the
@@ -212,6 +217,7 @@ export function Touchable({
   scaleOnPress = true,
   pressedBackgroundColor,
   haptic = "light",
+  hitSlop,
   onPressIn,
   onPress,
   children,
@@ -229,6 +235,12 @@ export function Touchable({
   }));
 
   const pressedFill = pressedBackgroundColor ?? theme.colors.fill;
+
+  // `pressedBackgroundColor` is the one exception to the rule below, so it
+  // cannot go through `pressedFill`: an explicit opt-in has to be told apart
+  // from the default, because only the explicit one is allowed to repaint a
+  // background the caller set on `style`.
+  const hasExplicitPressedFill = pressedBackgroundColor !== undefined;
 
   // Press feedback has to reach the UI thread, or the scale-down animates a
   // frame late against a fast scroll. scheduleOnUI (which supersedes the
@@ -257,11 +269,11 @@ export function Touchable({
       onPress={onPress}
       onPressIn={handlePressIn}
       onPressOut={handlePressOut}
-      hitSlop={theme.platform.minTouch > 44 ? 0 : 8}
+      hitSlop={hitSlop ?? theme.hitSlop}
       style={({ pressed }: { pressed: boolean }) => [
         // Before `style` on purpose: a background the caller set explicitly
-        // outranks the default press fill, and the press shows as the dim
-        // below instead of repainting the control.
+        // outranks the default press fill, so by default a press shows as the
+        // dim and never as a repainted control.
         pressed
           ? {
               backgroundColor: pressedFill,
@@ -269,6 +281,13 @@ export function Touchable({
             }
           : null,
         style,
+        // ...except when the caller named a pressed fill. That is a request to
+        // repaint the resting background, and the resting background is
+        // painted by `style`, so this one has to come after it or the prop
+        // silently does nothing on every control that sets its own fill.
+        pressed && hasExplicitPressedFill
+          ? { backgroundColor: pressedBackgroundColor }
+          : null,
         animatedStyle,
         theme.platform.isAndroid
           ? { android_ripple: { color: theme.colors.fill } }

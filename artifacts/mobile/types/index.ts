@@ -125,6 +125,8 @@ export interface Trip {
 
 export interface PersistedSettings {
   unitSystem: UnitSystem;
+  /** ISO 4217 code. Fuel is bought in local currency nearly everywhere. */
+  currency: string;
   vehicles: Vehicle[];
   activeVehicleId: string | null;
   remindersEnabled: boolean;
@@ -134,7 +136,7 @@ export interface PersistedSettings {
   trips: Trip[];
   monthlyBudget: number | null;
   colorScheme: ColorSchemePreference;
-  /** Seeds the default unit system on first launch, then goes unused. */
+  /** Seeds the defaults on first launch, then goes unused. */
   hasCompletedOnboarding?: boolean;
   odometerReminderEnabled?: boolean;
 }

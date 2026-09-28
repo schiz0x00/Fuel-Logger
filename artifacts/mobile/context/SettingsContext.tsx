@@ -17,7 +17,7 @@ import type {
   Trip,
   Vehicle,
 } from "@/types";
-import type { UnitSystem } from "@/utils/units";
+import { guessUnitSystemFromLocale, type UnitSystem } from "@/utils/units";
 import { DEFAULT_SETTINGS, normalizeSettings } from "@/utils/dataValidation";
 import { getEmissionFactor } from "@/utils/co2";
 import { createId } from "@/utils/id";
@@ -44,6 +44,7 @@ interface SettingsContextValue extends PersistedSettings {
   archivedVehicles: Vehicle[];
   kgPerLitre: number;
   setUnitSystem: (u: UnitSystem) => void;
+  setCurrency: (code: string) => void;
   setMonthlyBudget: (v: number | null) => void;
   setColorScheme: (s: ColorSchemePreference) => void;
   setActiveVehicleId: (id: string | null) => void;
@@ -93,12 +94,11 @@ function applyColorScheme(scheme: ColorSchemePreference) {
   } catch (_) {}
 }
 
-/** Best guess at the user's unit system from the device locale. */
 function guessUnitSystem(): UnitSystem {
   try {
-    const region = Intl.DateTimeFormat().resolvedOptions().locale;
-    if (region === "US" || region === "LR" || region === "MM") return "imperial";
-    return "metric";
+    return guessUnitSystemFromLocale(
+      Intl.DateTimeFormat().resolvedOptions().locale,
+    );
   } catch (_) {
     return "metric";
   }
@@ -165,6 +165,10 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
 
   const setUnitSystem = useCallback(
     (unitSystem: UnitSystem) => update({ unitSystem }),
+    [update],
+  );
+  const setCurrency = useCallback(
+    (currency: string) => update({ currency }),
     [update],
   );
   const setMonthlyBudget = useCallback(
@@ -450,6 +454,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       archivedVehicles,
       kgPerLitre,
       setUnitSystem,
+      setCurrency,
       setMonthlyBudget,
       setColorScheme,
       setActiveVehicleId,
@@ -481,6 +486,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       archivedVehicles,
       kgPerLitre,
       setUnitSystem,
+      setCurrency,
       setMonthlyBudget,
       setColorScheme,
       setActiveVehicleId,

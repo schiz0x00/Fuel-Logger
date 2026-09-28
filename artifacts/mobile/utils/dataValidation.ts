@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { DEFAULT_CURRENCY, isSupportedCurrency } from "@/utils/currency";
+
 import {
   COLOR_SCHEMES,
   FUEL_GRADES,
@@ -142,6 +144,7 @@ const tripSchema = z.object({
 
 export const PersistedSettingsSchema = z.object({
   unitSystem: z.enum(UNIT_SYSTEMS).optional(),
+  currency: z.string().min(3).max(3).optional(),
   vehicles: z.array(vehicleSchema).optional(),
   activeVehicleId: z.string().nullish(),
   remindersEnabled: z.boolean().optional(),
@@ -157,6 +160,7 @@ export const PersistedSettingsSchema = z.object({
 
 export const DEFAULT_SETTINGS: PersistedSettings = {
   unitSystem: "imperial",
+  currency: DEFAULT_CURRENCY,
   vehicles: [],
   activeVehicleId: null,
   remindersEnabled: false,
@@ -186,6 +190,12 @@ export function normalizeSettings(raw: unknown): PersistedSettings {
   return {
     ...DEFAULT_SETTINGS,
     ...parsed,
+    // A currency we do not support would make every Intl call throw at render
+    // time, so an unrecognised code falls back rather than being stored.
+    currency:
+      parsed.currency && isSupportedCurrency(parsed.currency)
+        ? parsed.currency
+        : DEFAULT_SETTINGS.currency,
     vehicles,
     maintenanceReminders: (parsed.maintenanceReminders ??
       []) as MaintenanceReminder[],

@@ -296,7 +296,7 @@ export function Button({
   label: string;
   onPress: () => void;
   variant?: "primary" | "secondary" | "ghost" | "destructive";
-  icon?: React.ComponentProps<typeof Feather>["name"];
+  icon?: IconName;
   disabled?: boolean;
   loading?: boolean;
   fullWidth?: boolean;
@@ -349,7 +349,7 @@ export function Button({
         <ActivityIndicator color={foreground} />
       ) : (
         <>
-          {icon && <Feather name={icon} size={17} color={foreground} />}
+          {icon && <Glyph name={icon} size={17} color={foreground} />}
           <Text style={[theme.type.callout, { color: foreground }]}>{label}</Text>
         </>
       )}
@@ -366,7 +366,7 @@ export function FAB({
   hidden,
 }: {
   onPress: () => void;
-  icon?: React.ComponentProps<typeof Feather>["name"];
+  icon?: IconName;
   label: string;
   bottomOffset?: number;
   hidden?: boolean;
@@ -393,13 +393,79 @@ export function FAB({
         accessibilityLabel={label}
         style={[styles.fabInner, { borderRadius: theme.radius.pill }]}
       >
-        <Feather name={icon} size={26} color={theme.colors.onPrimary} />
+        <Glyph name={icon} size={26} color={theme.colors.onPrimary} />
       </Touchable>
     </Animated.View>
   );
 }
 
 // ─── Icon ───────────────────────────────────────────────────────────────────
+
+/**
+ * A glyph, named the way the platform that will draw it names it.
+ *
+ * Feather and SF Symbols are two different vocabularies that mostly do not
+ * overlap. A glyph that means the same thing in both is a bare string; one
+ * that does not is a pair, and `Icon` picks. This is the shape `TABS` in
+ * app/(tabs)/_layout.tsx already uses, and the point of it is that a
+ * cross-glyph-set mistake becomes a question the type system asks rather than
+ * a blank space the user sees on the one platform nobody tested on.
+ */
+export type IconName = string | { ios: string; android: string };
+
+type SFSymbolName = Extract<React.ComponentProps<typeof SymbolView>["name"], string>;
+type FeatherName = React.ComponentProps<typeof Feather>["name"];
+
+/**
+ * Feather names that iOS has never heard of.
+ *
+ * `SymbolView` resolves its name through `UIImage(systemName:)`, and an unknown
+ * system name renders as *nothing* — no error, no "?" glyph, no console
+ * warning, just a gap. The failure is invisible on the simulator you have and
+ * total on the device you shipped to, which is why the mapping belongs here,
+ * next to the branch that needs it, rather than in the one screen that happens
+ * to draw the offending glyph today.
+ *
+ * Typed as `Record<string, SFSymbolName>`, so a name that is not a real SF
+ * Symbol fails the build here rather than rendering nothing on a phone.
+ *
+ * Every key is a Feather name the app still hands over as a bare string — a
+ * `Button icon="check"`, an `EmptyState icon`, a `DecoIcon`. Names that reach
+ * `Icon` already resolved by the caller's own `sym()`/`icon()` helper are
+ * absent, because those are already the right name for the platform. New code
+ * should pass a pair and never need an entry here; `components/stats-Deco.tsx`
+ * keeps a duplicate of four of these for its own callers and can drop it once
+ * those callers pass a pair.
+ */
+const SF_SYMBOL_BY_FEATHER: Record<string, SFSymbolName> = {
+  "alert-triangle": "exclamationmark.triangle",
+  "bar-chart-2": "chart.bar",
+  check: "checkmark",
+  clipboard: "clipboard",
+  download: "square.and.arrow.down",
+  "edit-2": "square.and.pencil",
+  "edit-3": "square.and.pencil",
+  inbox: "tray",
+  "map-pin": "mappin.and.ellipse",
+  "refresh-cw": "arrow.triangle.2.circlepath",
+  search: "magnifyingglass",
+  settings: "gearshape",
+  "share-2": "square.and.arrow.up",
+  tool: "wrench.and.screwdriver",
+  "trash-2": "trash",
+  "trending-down": "arrow.down.right",
+  "trending-up": "arrow.up.right",
+  truck: "truck.box",
+};
+
+/** The glyph the current platform will actually draw. */
+function resolveIconName(name: IconName): string {
+  if (typeof name !== "string") {
+    return name[Platform.OS === "ios" ? "ios" : "android"];
+  }
+  if (Platform.OS !== "ios") return name;
+  return SF_SYMBOL_BY_FEATHER[name] ?? name;
+}
 
 /**
  * SF Symbols on iOS, Material-style Feather on Android and web.
@@ -412,17 +478,40 @@ export function Icon({
   color,
   weight,
 }: {
-  name: string;
+  name: IconName;
   size?: number;
   /** ColorValue because react-navigation hands tab bar icons one. */
   color: ColorValue | string;
   weight?: "regular" | "medium" | "semibold" | "bold";
 }) {
   const tint = typeof color === "string" ? color : String(color);
+  const glyph = resolveIconName(name);
   if (Platform.OS === "ios") {
-    return <SymbolView name={name as never} size={size} tintColor={tint} weight={weight} />;
+    // The two casts are the one place a glyph name leaves the type system:
+    // SF Symbols and Feather are disjoint string unions and the pair form is
+    // only checked structurally. Narrowing them to a bare `string` is what
+    // made this a real bug in the first place — `as never` was the compiler
+    // agreeing to look the other way.
+    return <SymbolView name={glyph as SFSymbolName} size={size} tintColor={tint} weight={weight} />;
   }
-  return <Feather name={name as never} size={size} color={tint} />;
+  return <Feather name={glyph as FeatherName} size={size} color={tint} />;
+}
+
+/**
+ * A glyph inside a control that already names itself.
+ *
+ * A Touchable with an `accessibilityLabel` is one accessibility element, but an
+ * icon is a child View underneath it and VoiceOver will still enumerate it on
+ * Android, so a row of buttons reads its label and then says "plus" three
+ * times. Hiding it here means the rule is applied once instead of at every
+ * call site.
+ */
+function Glyph({ name, size, color }: { name: IconName; size: number; color: string }) {
+  return (
+    <View accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <Icon name={name} size={size} color={color} />
+    </View>
+  );
 }
 
 // ─── Rows ───────────────────────────────────────────────────────────────────
@@ -513,12 +602,12 @@ export function Row({
 // ─── Empty / error states ───────────────────────────────────────────────────
 
 export function EmptyState({
-  icon = "inbox",
+  icon = { ios: "tray", android: "inbox" },
   title,
   message,
   action,
 }: {
-  icon?: string;
+  icon?: IconName;
   title: string;
   message?: string;
   action?: React.ReactNode;

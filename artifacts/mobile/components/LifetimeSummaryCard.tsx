@@ -134,18 +134,29 @@ function LifetimeSummaryCardComponent({
   const distanceText = `${whole.format(stats.totalDistance)} ${distLabel}`;
   const volumeText = `${whole.format(stats.totalVolume)} ${volLabel}`;
 
+  // The card is only reachable with at least one fill-up — `stats` is computed
+  // from this same chain, so an empty chain yields all zeros and `hasAnything`
+  // has already returned null. There is no "no fill-ups yet" state to describe.
   const spendMeasure: Measure = {
     value: spendText,
-    caption:
-      stats.fillUpCount === 0
-        ? "No fill-ups logged yet"
-        : `spent over ${stats.fillUpCount} fill-ups`,
+    caption: `spent over ${stats.fillUpCount} fill-ups`,
   };
 
-  const distanceMeasure: Measure = {
-    value: distanceText,
-    caption: `driven, on ${volumeText} of fuel`,
-  };
+  // Distance is the gap between the first odometer reading and the last, so it
+  // is zero after a single fill-up and rounds to zero for two that are closer
+  // together than a display unit. "0 mi driven" is a bare zero that reads as
+  // a fact about the car, so until there is a journey to report, the row shows
+  // the fuel that genuinely has been logged and says why distance is absent.
+  const distanceMeasure: Measure =
+    stats.totalDistance > 0
+      ? {
+          value: distanceText,
+          caption: `driven, on ${volumeText} of fuel`,
+        }
+      : {
+          value: volumeText,
+          caption: "of fuel so far — distance appears at your second fill-up",
+        };
 
   const bestMeasure: Measure = {
     value:

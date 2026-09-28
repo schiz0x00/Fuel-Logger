@@ -1,6 +1,5 @@
 import type { DerivedFillUp } from "@/utils/analytics";
 import { FUEL_TYPES, type FuelType } from "@/types";
-import { convertVolume } from "@/utils/units";
 
 /**
  * CO2 estimates.
@@ -65,9 +64,17 @@ export function getEmissionFactor(fuelType?: FuelType): number {
   return getFuelTypeOption(fuelType).kgPerLitre;
 }
 
-/** Volume in litres, whatever unit system the record was entered in. */
+/**
+ * Volume in litres, whatever unit system the record was entered in.
+ *
+ * `row.volume` is in the DISPLAY unit, not the record's stored unit —
+ * deriveChain converted it — so converting it again from
+ * `row.fillUp.unitSystem` treated an already-converted value as an unconverted
+ * one and multiplied every imperial record by 3.79 a second time. The litres
+ * are computed once, in deriveChain, where both units are known.
+ */
 export function volumeInLitres(row: DerivedFillUp): number {
-  return convertVolume(row.volume, row.fillUp.unitSystem, "metric");
+  return row.litres;
 }
 
 export function fillUpCo2Kg(row: DerivedFillUp, kgPerLitre = 2.31): number {

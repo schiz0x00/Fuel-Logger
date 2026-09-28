@@ -8,6 +8,7 @@ import {
   efficiencyLabel,
   priceLabel,
   volumeLabel,
+  type UnitSystem,
 } from "@/utils/units";
 
 /**
@@ -15,6 +16,11 @@ import {
  *
  * Economy is included from the DERIVED chain, not from the record, so a
  * spreadsheet never disagrees with what the app shows.
+ *
+ * Every value on a `DerivedFillUp` has already been converted to the display
+ * unit, so the column headers are labelled from that same unit. Labelling them
+ * from a record's STORED unit instead put kilometres under a "mi" header the
+ * moment the user logged in one system and displayed in the other.
  */
 
 function escapeCell(val: string | number | null | undefined): string {
@@ -38,10 +44,10 @@ function row(...cells: (string | number | null | undefined)[]): string {
   return cells.map(escapeCell).join(",");
 }
 
-export function buildCsv(rows: DerivedFillUp[]): string {
-  const first = rows[0];
-  const unit = first?.fillUp.unitSystem ?? "imperial";
-
+export function buildCsv(
+  rows: DerivedFillUp[],
+  displayUnit: UnitSystem,
+): string {
   const header = row(
     "Date",
     "Odometer",
@@ -67,15 +73,15 @@ export function buildCsv(rows: DerivedFillUp[]): string {
     row(
       d.fillUp.date,
       num(d.odometer, 1),
-      distanceLabel(unit),
+      distanceLabel(displayUnit),
       num(d.distance, 1),
       num(d.volume, 3),
-      volumeLabel(unit),
+      volumeLabel(displayUnit),
       num(d.pricePerUnit, 4),
-      priceLabel(unit),
+      priceLabel(displayUnit),
       num(d.fillUp.totalCost, 2),
       num(d.efficiency, 2),
-      d.efficiency === null ? "" : efficiencyLabel(unit),
+      d.efficiency === null ? "" : efficiencyLabel(displayUnit),
       d.isFullTank ? "yes" : "partial",
       d.isAnomaly ? "check reading" : "",
       d.fillUp.station ?? "",
@@ -137,10 +143,13 @@ async function writeAndShare(
   });
 }
 
-export async function shareCsv(rows: DerivedFillUp[]): Promise<void> {
+export async function shareCsv(
+  rows: DerivedFillUp[],
+  displayUnit: UnitSystem,
+): Promise<void> {
   if (rows.length === 0) throw new Error("There is nothing to export yet.");
   await writeAndShare(
-    buildCsv(rows),
+    buildCsv(rows, displayUnit),
     "fuel-history.csv",
     "text/csv",
     "Export Fill-Up History",

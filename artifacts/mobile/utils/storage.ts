@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { AppState, Platform } from "react-native";
 
 /**
  * Persistence.
@@ -95,22 +96,43 @@ export function errorMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
+export interface LoadResult<T> {
+  value: T;
+  /** False when the key has never held anything: a genuinely fresh install. */
+  found: boolean;
+}
+
+/**
+ * Read a versioned payload, transparently accepting older shapes, and report
+ * whether there was one to read. A caller that has to tell "first launch" from
+ * "launch" cannot get that from the parsed value — a normalizer fills in the
+ * defaults for every field, so the result is indistinguishable either way.
+ */
+export async function loadJSONWithStatus<T>(
+  key: string,
+  migrate: (raw: unknown) => T,
+  fallback: T,
+): Promise<LoadResult<T>> {
+  const text = await AsyncStorage.getItem(key);
+  if (text === null) return { value: fallback, found: false };
+
+  const parsed = JSON.parse(text) as unknown;
+  if (parsed !== null && typeof parsed === "object" && "data" in parsed) {
+    return { value: migrate((parsed as Envelope<T>).data), found: true };
+  }
+  // Pre-versioning payloads were stored bare. Accept them rather than
+  // throwing the user's history away on upgrade.
+  return { value: migrate(parsed), found: true };
+}
+
 /** Read a versioned payload, transparently accepting older shapes. */
 export async function loadJSON<T>(
   key: string,
   migrate: (raw: unknown) => T,
   fallback: T,
 ): Promise<T> {
-  const text = await AsyncStorage.getItem(key);
-  if (text === null) return fallback;
-
-  const parsed = JSON.parse(text) as unknown;
-  if (parsed !== null && typeof parsed === "object" && "data" in parsed) {
-    return migrate((parsed as Envelope<T>).data);
-  }
-  // Pre-versioning payloads were stored bare. Accept them rather than
-  // throwing the user's history away on upgrade.
-  return migrate(parsed);
+  const result = await loadJSONWithStatus(key, migrate, fallback);
+  return result.value;
 }
 
 interface QueueEntry {
@@ -178,6 +200,23 @@ export function flushWrites(): Promise<void> {
   }
   flush();
   return queue;
+}
+
+// The debounce window is a window in which an edit can be lost: log a fill-up
+// and swipe the app away inside 400ms and the write never happens, with nothing
+// on screen to say so. This subscribes at module scope rather than asking the
+// root layout to remember, because the guarantee belongs to the persistence
+// layer, not to whichever component happens to be mounted.
+//
+// "inactive" is included deliberately: on iOS that is what Control Centre and
+// the app switcher produce, and it is often the last event before the app is
+// killed. Flushing early is harmless — the queue is idempotent and there is
+// nothing to roll back.
+if (Platform.OS !== "web") {
+  AppState.addEventListener("change", (next) => {
+    if (next === "active") return;
+    void flushWrites();
+  });
 }
 
 export async function readAllKeys(): Promise<readonly string[]> {

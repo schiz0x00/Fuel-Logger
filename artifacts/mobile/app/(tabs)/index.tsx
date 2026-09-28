@@ -128,6 +128,42 @@ const alertGlyph = Platform.select({
 });
 
 
+/**
+ * The baseline every comparison on this screen is measured against, derived
+ * from the readings worth trusting and nothing else.
+ *
+ * `stats.averageEfficiency` is a distance-weighted mean over every entry that
+ * has a reading — including the ones `markAnomalies` flagged. A dropped
+ * odometer digit produces an economy figure that is computable, completely
+ * wrong, and heavy enough to drag the mean down with it. The Hero below
+ * refuses to rank an anomaly and FillUpCard refuses to compare one, so
+ * averaging those same readings in here would quietly undo both cautions and
+ * present the result as "your usual". Hence: the same aggregation, over the
+ * trustworthy subset, and null until that subset is a history rather than a
+ * coincidence.
+ *
+ * Fuel economy is derived, never stored, so this is a pure read of the chain —
+ * no record is trusted for a number `deriveChain` has not produced.
+ */
+function trustedAverageEfficiency(
+  chain: DerivedFillUp[],
+  unitSystem: UnitSystem,
+): number | null {
+  let measured = 0;
+  let distance = 0;
+  let fuel = 0;
+  for (const d of chain) {
+    if (d.efficiency === null || d.isAnomaly) continue;
+    if (d.distance === null || d.consumed === null) continue;
+    measured += 1;
+    distance += d.distance;
+    fuel += d.consumed;
+  }
+  if (measured < MIN_INTERVALS_FOR_AN_AVERAGE) return null;
+  if (distance <= 0 || fuel <= 0) return null;
+  return unitSystem === "imperial" ? distance / fuel : (fuel / distance) * 100;
+}
+
 /** Newest entry carrying an economy reading, plus whether the pipeline flagged it. */
 function latestMeasured(chain: DerivedFillUp[]) {
   for (let i = chain.length - 1; i >= 0; i -= 1) {
@@ -283,19 +319,15 @@ function DashboardBody() {
   const recent = useMemo(() => chain.slice(-3).reverse(), [chain]);
 
   /**
-   * The "usual", offered only once it is a real average. Measured outside the
-   * hero so the rule lives in one place and the row cards are handed a number
-   * they can trust rather than a raw reading.
+   * The "usual", offered only once it is a real average, and only over readings
+   * the pipeline is willing to stand behind. Measured outside the hero so the
+   * rule lives in one place and the row cards are handed the same number the
+   * hero ranks against rather than a raw reading.
    */
-  const usual = useMemo(() => {
-    let measured = 0;
-    for (const d of chain) {
-      if (d.efficiency === null) continue;
-      measured += 1;
-    }
-    if (measured < MIN_INTERVALS_FOR_AN_AVERAGE) return null;
-    return stats.averageEfficiency;
-  }, [chain, stats.averageEfficiency]);
+  const usual = useMemo(
+    () => trustedAverageEfficiency(chain, unitSystem),
+    [chain, unitSystem],
+  );
 
   /**
    * The newest entry that actually carries an economy reading, and whether

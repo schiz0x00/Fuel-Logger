@@ -1,11 +1,10 @@
-import { Feather } from "@expo/vector-icons";
 import Constants from "expo-constants";
 import React, { useCallback, useState } from "react";
 import { Platform, ScrollView, Share, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { Button, Txt } from "@/components/ui";
-import { flushWrites } from "@/utils/storage";
+import { Button, Icon, Txt } from "@/components/ui";
+import { errorMessage, flushWrites } from "@/utils/storage";
 import { useTheme } from "@/theme";
 
 export interface ErrorFallbackProps {
@@ -26,6 +25,7 @@ export function ErrorFallback({ error, resetError }: ErrorFallbackProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const [saved, setSaved] = useState(false);
+  const [shareError, setShareError] = useState<string | null>(null);
 
   const details = useCallback(() => {
     return [
@@ -39,14 +39,26 @@ export function ErrorFallback({ error, resetError }: ErrorFallbackProps) {
       .join("\n\n");
   }, [error]);
 
+  // This is the one place in the app where a floating promise is a crash
+  // inside the crash screen: an unhandled rejection on RN 0.86 is routed to
+  // the nearest error boundary, which is this component's own parent, so a
+  // share sheet with nothing to present would take away the screen the user
+  // needs in order to recover. `flushWrites` already swallows its own errors;
+  // `Share.share` does not.
   const handleCopy = useCallback(async () => {
-    // Persist anything still sitting in the write queue before anything else,
-    // so a crash cannot silently discard the edit the user just made.
-    await flushWrites();
-    // Share rather than Clipboard: it needs no extra dependency, and it lets
-    // the user paste the details into a bug report wherever they file it.
-    const result = await Share.share({ message: details() });
-    setSaved(result.action === Share.sharedAction);
+    setSaved(false);
+    setShareError(null);
+    try {
+      // Persist anything still sitting in the write queue before anything
+      // else, so a crash cannot silently discard the edit the user just made.
+      await flushWrites();
+      // Share rather than Clipboard: it needs no extra dependency, and it lets
+      // the user paste the details into a bug report wherever they file it.
+      const result = await Share.share({ message: details() });
+      setSaved(result.action === Share.sharedAction);
+    } catch (e) {
+      setShareError(errorMessage(e, "Could not share the details."));
+    }
   }, [details]);
 
   return (
@@ -69,7 +81,11 @@ export function ErrorFallback({ error, resetError }: ErrorFallbackProps) {
             { backgroundColor: theme.colors.bad, borderRadius: theme.radius.pill },
           ]}
         >
-          <Feather name="alert-triangle" size={20} color="#ffffff" />
+          <Icon
+            name={{ ios: "exclamationmark.triangle", android: "alert-triangle" }}
+            size={20}
+            color={theme.colors.background}
+          />
         </View>
 
         <Txt variant="title2" center>
@@ -111,6 +127,17 @@ export function ErrorFallback({ error, resetError }: ErrorFallbackProps) {
             onPress={handleCopy}
             accessibilityHint="Saves anything pending, then shares the error details"
           />
+          {shareError ? (
+            <Txt
+              variant="footnote"
+              color="bad"
+              center
+              accessibilityRole="alert"
+              accessibilityLiveRegion="polite"
+            >
+              {shareError}
+            </Txt>
+          ) : null}
         </View>
       </ScrollView>
     </View>

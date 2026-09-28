@@ -1293,8 +1293,10 @@ export default function SettingsScreen() {
   }, []);
 
   const runExportCsv = useCallback(() => {
-    shareCsv(chain).then(undefined, reportFailure("The export failed."));
-  }, [chain, reportFailure]);
+    // `chain` is already converted to the display unit, so the export is
+    // labelled in the display unit too.
+    shareCsv(chain, unitSystem).then(undefined, reportFailure("The export failed."));
+  }, [chain, unitSystem, reportFailure]);
 
   const runExportBackup = useCallback(() => {
     if (fullChain.length === 0) {

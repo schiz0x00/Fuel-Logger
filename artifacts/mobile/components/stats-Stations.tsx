@@ -2,7 +2,7 @@ import React, { memo } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
 import { Card, EmptyState } from "@/components/ui";
-import { DecoIcon } from "@/components/stats-Deco";
+import { DecoIcon, iconName } from "@/components/stats-Deco";
 import { money, number } from "@/components/stats-utils";
 import type { StationSummary } from "@/utils/analytics";
 import { volumeLabel, type UnitSystem } from "@/utils/units";
@@ -46,7 +46,7 @@ function StationsImpl({
           Where do I fill up?
         </Text>
         <EmptyState
-          icon="map-pin"
+          icon={iconName("map-pin")}
           title="No station names yet"
           message={`Add the station when you log a fill-up and this compares what each one charges you per ${vol}.`}
         />

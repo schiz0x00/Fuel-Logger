@@ -1,4 +1,4 @@
-import { type DerivedFillUp, computeStats } from "@/utils/analytics";
+import { type DerivedFillUp, computeStats, parseIsoDate } from "@/utils/analytics";
 import type { UnitSystem } from "@/utils/units";
 
 /**
@@ -59,8 +59,15 @@ export function formatTripDateRange(
   endDate: string | null,
 ): string {
   if (!startDate) return "No fill-ups yet";
-  const fmt = (d: string) =>
-    new Date(d).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  // Parsed as a local calendar date: new Date("2026-01-01") is UTC midnight,
+  // which in America/New_York is 31 December and prints the wrong day.
+  const fmt = (d: string) => {
+    const local = parseIsoDate(d);
+    return (local ?? new Date(d)).toLocaleDateString(undefined, {
+      month: "short",
+      day: "numeric",
+    });
+  };
   if (!endDate || startDate === endDate) return fmt(startDate);
   return `${fmt(startDate)} – ${fmt(endDate)}`;
 }

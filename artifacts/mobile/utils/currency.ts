@@ -6,9 +6,9 @@
  * where the symbol happens to be similar. Fuel is bought in local currency
  * almost everywhere, so this is table stakes rather than a nice-to-have.
  *
- * Formatters are built lazily and cached per (currency, fraction digits)
- * because constructing an Intl.NumberFormat is expensive and these are
- * called per row in the history list.
+ * Formatters are built lazily and cached per (currency, fraction digits) —
+ * plus one `:compact` variant — because constructing an Intl.NumberFormat is
+ * expensive and these are called per row in the history list.
  */
 
 export interface CurrencyOption {
@@ -85,6 +85,35 @@ function formatter(code: string, digits: number): Intl.NumberFormat {
   return made;
 }
 
+/**
+ * The compact-notation variant, cached under the same Map so it costs the same
+ * as every other money path once it has been built. Its shape is fixed at one
+ * fraction digit rather than a digit count, so it takes a `:compact` key
+ * instead of overloading the numeric one.
+ *
+ * Returns null when the runtime cannot build it at all — an unknown code, or
+ * an engine without `notation` — and the caller falls back, exactly as it did
+ * when this was constructed inline and threw on every call.
+ */
+function compactFormatter(code: string): Intl.NumberFormat | null {
+  const key = `${code}:compact`;
+  const hit = cache.get(key);
+  if (hit) return hit;
+  let made: Intl.NumberFormat;
+  try {
+    made = new Intl.NumberFormat(undefined, {
+      style: "currency",
+      currency: code,
+      notation: "compact",
+      maximumFractionDigits: 1,
+    });
+  } catch {
+    return null;
+  }
+  cache.set(key, made);
+  return made;
+}
+
 function safeNumber(value: number): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
@@ -112,16 +141,9 @@ export function formatMoneyCompact(
   if (n === null) return "—";
   const abs = Math.abs(n);
   if (abs >= 10_000) {
-    try {
-      return new Intl.NumberFormat(undefined, {
-        style: "currency",
-        currency: code,
-        notation: "compact",
-        maximumFractionDigits: 1,
-      }).format(n);
-    } catch {
-      return formatter(code, 0).format(n);
-    }
+    const compact = compactFormatter(code);
+    if (compact) return compact.format(n);
+    return formatter(code, 0).format(n);
   }
   return formatter(code, currencyFractionDigits(code)).format(n);
 }
@@ -138,24 +160,4 @@ export function formatUnitPrice(
 
 export function moneyLabel(code: string = DEFAULT_CURRENCY): string {
   return currencySymbol(code);
-}
-
-/** Best-effort default for a fresh install, from the device locale. */
-export function guessCurrencyFromLocale(tag: string | undefined | null): string {
-  if (!tag) return DEFAULT_CURRENCY;
-  try {
-    const region = tag.split(/[-_]/).pop()?.toUpperCase() ?? "";
-    const byRegion: Record<string, string> = {
-      US: "USD", GB: "GBP", IE: "EUR", DE: "EUR", FR: "EUR", ES: "EUR",
-      IT: "EUR", PT: "EUR", NL: "EUR", BE: "EUR", AT: "EUR", FI: "EUR",
-      GR: "EUR", LU: "EUR", SK: "EUR", SI: "EUR", EE: "EUR", LV: "EUR",
-      LT: "EUR", CY: "EUR", MT: "EUR", HR: "EUR",
-      JP: "JPY", CN: "CNY", CA: "CAD", AU: "AUD", NZ: "NZD", CH: "CHF",
-      SE: "SEK", NO: "NOK", DK: "DKK", PL: "PLN", CZ: "CZK", IN: "INR",
-      BR: "BRL", MX: "MXN", ZA: "ZAR", KR: "KRW", SG: "SGD", TR: "TRY",
-    };
-    return byRegion[region] ?? DEFAULT_CURRENCY;
-  } catch {
-    return DEFAULT_CURRENCY;
-  }
 }

@@ -63,9 +63,41 @@ export interface DerivedFillUp {
   timestamp: number;
 }
 
+const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})/;
+
+/**
+ * Parses a stored YYYY-MM-DD as LOCAL midnight.
+ *
+ * `new Date("2026-01-01")` is specified as UTC midnight, so in
+ * America/New_York it is 31 December 2025 at 19:00 local. Every consumer that
+ * then reads a local getter — a month bucket, a formatted label, a day of
+ * month — shows the previous day, for every user west of UTC. Fill-ups are
+ * calendar dates the user typed, not instants, so they have to be built in
+ * local time.
+ */
+export function parseIsoDate(iso: string): Date | null {
+  const m = ISO_DATE.exec(iso);
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day)) {
+    return null;
+  }
+  const d = new Date(year, month - 1, day);
+  return Number.isFinite(d.getTime()) ? d : null;
+}
+
+/** YYYY-MM for a stored calendar date, in the reader's own timezone. */
+export function monthKeyOf(iso: string): string | null {
+  const d = parseIsoDate(iso);
+  if (!d) return null;
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+
 function timeOf(date: string): number {
-  const t = new Date(date).getTime();
-  return Number.isFinite(t) ? t : 0;
+  const d = parseIsoDate(date);
+  return d ? d.getTime() : 0;
 }
 
 /**
@@ -418,9 +450,11 @@ export function bucketByMonth(
   }
 
   for (const d of derived) {
-    const date = new Date(d.timestamp);
-    if (!Number.isFinite(date.getTime())) continue;
-    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+    // Keyed from the stored calendar date, not from the timestamp: deriving the
+    // month from a UTC instant and reading it back with a local getter is what
+    // put a 1 January fill-up into December for anyone west of UTC.
+    const key = monthKeyOf(d.fillUp.date);
+    if (key === null) continue;
     const bucket = buckets.get(key);
     if (!bucket) continue;
     bucket.cost += Number.isFinite(d.fillUp.totalCost) ? d.fillUp.totalCost : 0;

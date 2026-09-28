@@ -2,7 +2,6 @@ import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
 import React, { useRef, useState } from "react";
 import {
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -10,6 +9,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { KeyboardAwareScrollViewCompat } from "@/components/KeyboardAwareScrollViewCompat";
 import { Button, Txt, Touchable } from "@/components/ui";
 import { useSettings } from "@/context/SettingsContext";
 import type { UnitSystem } from "@/utils/units";
@@ -60,13 +60,17 @@ export default function OnboardingScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: theme.colors.background }]}>
-      <ScrollView
+      {/* The footer is outside the scroll view, so the keyboard has to be told
+          how much room it needs to leave: one button's height, its top padding
+          and the gap under it. Without this the "vehicle" step — which opens
+          with `autoFocus` — covers Start tracking, the only way off the step. */}
+      <KeyboardAwareScrollViewCompat
+        bottomOffset={theme.platform.minTouch + theme.space.xxl}
         contentContainerStyle={[
           styles.content,
           { paddingTop: insets.top + theme.space.xxl, paddingBottom: insets.bottom + theme.space.xl },
         ]}
         showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
       >
         {step === "welcome" ? (
           <View style={styles.block}>
@@ -216,7 +220,7 @@ export default function OnboardingScreen() {
             </Txt>
           </View>
         ) : null}
-      </ScrollView>
+      </KeyboardAwareScrollViewCompat>
 
       <View
         style={[

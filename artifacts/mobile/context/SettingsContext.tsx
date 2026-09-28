@@ -18,12 +18,12 @@ import type {
   Vehicle,
 } from "@/types";
 import type { UnitSystem } from "@/utils/units";
-import { normalizeSettings } from "@/utils/dataValidation";
+import { DEFAULT_SETTINGS, normalizeSettings } from "@/utils/dataValidation";
 import { getEmissionFactor } from "@/utils/co2";
 import { createId } from "@/utils/id";
 import {
   errorMessage,
-  loadJSON,
+  loadJSONWithStatus,
   queueWrite,
   reportReadError,
   StorageKeys,
@@ -31,20 +31,11 @@ import {
 
 export type { Vehicle, MaintenanceReminder, MaintenanceRecord, Trip, PersistedSettings, FuelType };
 
-const DEFAULT: PersistedSettings = {
-  unitSystem: "imperial",
-  vehicles: [],
-  activeVehicleId: null,
-  remindersEnabled: false,
-  reminderDaysBefore: 2,
-  maintenanceReminders: [],
-  maintenanceRecords: [],
-  trips: [],
-  monthlyBudget: null,
-  colorScheme: "system",
-  hasCompletedOnboarding: false,
-  odometerReminderEnabled: false,
-};
+// There is exactly one set of defaults in the app, and it lives in
+// utils/dataValidation.ts beside the schema that validates against it
+// (DEFAULT_SETTINGS). A second copy used to be declared here; it had to be kept
+// in step by hand, and the fresh-install check in the load effect was written
+// against it — which is how that check ended up unreachable.
 
 interface SettingsContextValue extends PersistedSettings {
   activeVehicle: Vehicle | null;
@@ -114,7 +105,7 @@ function guessUnitSystem(): UnitSystem {
 }
 
 export function SettingsProvider({ children }: { children: React.ReactNode }) {
-  const [state, setState] = useState<PersistedSettings>(DEFAULT);
+  const [state, setState] = useState<PersistedSettings>(DEFAULT_SETTINGS);
   const [loading, setLoading] = useState(true);
   // Bumped by reload() to re-run the load effect, which is the only way back
   // from a payload AsyncStorage could not hand back.
@@ -128,17 +119,22 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     // The rejection handler is not defensive: chaining only .then would skip
     // the completion step below, and `loading` would stay true for the life of
     // the app with an unhandled rejection on top.
-    loadJSON(StorageKeys.settings, normalizeSettings, DEFAULT)
+    loadJSONWithStatus(StorageKeys.settings, normalizeSettings, DEFAULT_SETTINGS)
       .then(
-        (loaded) => {
+        (result) => {
           if (cancelled) return;
           // Seed the unit system from the device locale on a genuinely fresh
           // install. It used to be hardcoded to imperial, so every metric user
           // started life with the wrong units.
-          const next: PersistedSettings =
-            loaded.hasCompletedOnboarding === undefined
-              ? { ...loaded, unitSystem: guessUnitSystem() }
-              : loaded;
+          //
+          // "Fresh" has to come from the storage read itself. The previous
+          // check — `hasCompletedOnboarding === undefined` — could never be
+          // true: normalizeSettings spreads DEFAULT_SETTINGS, which sets the
+          // field, so a first launch and a hundredth one were identical and
+          // the locale guess never ran.
+          const next: PersistedSettings = result.found
+            ? result.value
+            : { ...result.value, unitSystem: guessUnitSystem() };
           setState(next);
           applyColorScheme(next.colorScheme);
           reportReadError(StorageKeys.settings, null);
@@ -421,7 +417,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const replaceAll = useCallback(async (settings: PersistedSettings) => {
-    const next = { ...DEFAULT, ...settings };
+    const next = { ...DEFAULT_SETTINGS, ...settings };
     queueWrite(StorageKeys.settings, next);
     setState(next);
     applyColorScheme(next.colorScheme);

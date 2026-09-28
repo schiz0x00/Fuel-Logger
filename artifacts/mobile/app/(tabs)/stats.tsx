@@ -10,6 +10,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Anomalies } from "@/components/stats-Anomalies";
+import { iconName } from "@/components/stats-Deco";
 import { Card, EmptyState, Stat, Touchable } from "@/components/ui";
 import ForecastCard from "@/components/ForecastCard";
 import { CostBars } from "@/components/stats-CostBars";
@@ -41,10 +42,10 @@ import {
 } from "@/utils/analytics";
 import { computeForecast } from "@/utils/forecast";
 import { useSettings } from "@/context/SettingsContext";
-import { totalCo2Kg } from "@/utils/co2";
 import {
   distanceLabel,
   efficiencyLabel,
+  galToL,
   isHigherBetter,
   volumeLabel,
 } from "@/utils/units";
@@ -142,9 +143,18 @@ export default function StatsScreen() {
     [rangeChain, unitSystem, kgPerLitre, now],
   );
 
+  // Emissions are a function of litres burned, and `rangeStats.totalVolume` is
+  // already in the display unit system — so it is converted to litres here,
+  // exactly once, and never read as litres directly. Converting it a second
+  // time from each record's *stored* system is the same figure off by 3.79x
+  // for anyone who logged gallons and then switched the app to metric, which
+  // is a plausible-looking wrong number rather than an obvious one.
   const co2Kg = useMemo(
-    () => totalCo2Kg(rangeChain, kgPerLitre),
-    [rangeChain, kgPerLitre],
+    () =>
+      (unitSystem === "metric"
+        ? rangeStats.totalVolume
+        : galToL(rangeStats.totalVolume)) * kgPerLitre,
+    [rangeStats.totalVolume, unitSystem, kgPerLitre],
   );
 
   const stations = useMemo(
@@ -253,20 +263,27 @@ export default function StatsScreen() {
   );
 
   /**
-   * The money charged to each tank-to-tank interval.
+   * The money charged to each tank-to-tank interval, accumulated over the WHOLE
+   * chain and then indexed at the range's offset.
    *
    * `distance` on a full tank is the odometer span since the previous full
    * tank, so it covers the fuel bought by that tank *and* by every partial in
    * between — which is exactly the set `consumed` sums. Charging only the full
    * tank's own cost against that distance understates every tank the user
-   * topped up before, so the numerator walks the same records the denominator
-   * does. Partials carry no distance, so they get no interval and the series
-   * shows a gap there, as it already did.
+   * topped up before.
+   *
+   * The accumulation deliberately starts outside the range. `rangeChain` is a
+   * slice of a chain derived over the whole vehicle, so the first in-range full
+   * tank's distance is measured from a full tank that fell outside it; seeding
+   * `pending` at the slice boundary would drop the cost of the top-ups between
+   * those two tanks while keeping their distance in the denominator. Partials
+   * carry no distance, so they get no interval and the series shows a gap there,
+   * as it already did.
    */
-  const intervalCost = useMemo(() => {
+  const chainIntervalCost = useMemo(() => {
     const costs: (number | null)[] = [];
     let pending = 0;
-    for (const d of rangeChain) {
+    for (const d of chain) {
       pending += Number.isFinite(d.fillUp.totalCost) ? d.fillUp.totalCost : 0;
       if (d.isFullTank) {
         costs.push(pending);
@@ -276,7 +293,14 @@ export default function StatsScreen() {
       }
     }
     return costs;
-  }, [rangeChain]);
+  }, [chain]);
+
+  // `sliceRange` is an order-preserving filter, so what it returns is always a
+  // suffix of `chain` and the number dropped is exactly where it starts.
+  const intervalCost = useMemo(
+    () => chainIntervalCost.slice(chain.length - rangeChain.length),
+    [chainIntervalCost, chain, rangeChain],
+  );
 
   const distanceCostPoints = useMemo<SeriesPoint[]>(
     () =>
@@ -423,7 +447,7 @@ export default function StatsScreen() {
       >
         <View style={[styles.fullBleed, { paddingTop: topPad }]}>
           <EmptyState
-            icon="bar-chart-2"
+            icon={iconName("bar-chart-2")}
             title={activeVehicle ? "Nothing to chart yet" : "No vehicle selected"}
             message={
               activeVehicle

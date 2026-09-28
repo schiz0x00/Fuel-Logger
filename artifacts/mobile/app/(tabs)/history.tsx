@@ -159,6 +159,18 @@ const SORT_OPTIONS: { key: SortKey; label: string }[] = [
   { key: "costLow", label: "Lowest cost" },
 ];
 
+/**
+ * True for the four sorts that RANK rather than order by date.
+ *
+ * Month grouping is an adjacency property: it only means anything when rows of
+ * the same month sit next to each other. The ranked sorts interleave months
+ * freely, so a month group would be a one-row section repeating the same
+ * heading down the screen. A ranked list is one section, titled by the sort.
+ */
+function isRankedSort(sort: SortKey): boolean {
+  return sort !== "newest" && sort !== "oldest";
+}
+
 const FILL_OPTIONS: { key: FillFilter; label: string }[] = [
   { key: "all", label: "All" },
   { key: "full", label: "Full" },
@@ -196,11 +208,10 @@ interface HistoryRow {
 
 interface HistorySection {
   key: string;
+  /** The grouping identity: a `YYYY-MM` month, or "all" for a ranked list. */
   monthKey: string;
   title: string;
   count: number;
-  firstIndex: number;
-  lastIndex: number;
   data: HistoryRow[];
 }
 
@@ -354,6 +365,9 @@ export default function HistoryScreen() {
     const volUnit = volumeFullLabel(unitSystem);
     const effUnit = efficiencyLabel(unitSystem);
     const out: HistoryRow[] = [];
+    // The chain arrives oldest-first, so "the first full tank of this vehicle"
+    // is decided by position, not by whether the row happens to have a reading.
+    let seenFullTank = false;
 
     for (const derived of chain) {
       const fillUp = derived.fillUp;
@@ -369,13 +383,19 @@ export default function HistoryScreen() {
       const volumeLabel = `${nfVolume.format(derived.volume)} ${volUnit}`;
       const costLabel = `$${nfMoney.format(cost)}`;
 
-      // A partial never ends an interval, and the first full tank has nothing
-      // to measure against. Both are null, and both mean "no reading" — never 0.
+      // A partial never ends an interval, the first full tank has nothing to
+      // measure against, and a full tank whose interval came out too short (or
+      // ran backwards, which a mixed-unit history can do) is refused by the
+      // chain. All three are null, and all three mean "no reading" — never 0.
       const efficiency = derived.efficiency;
       const efficiencyLabel =
         efficiency === null ? EM_DASH : `${nfEfficiency.format(efficiency)} ${effUnit}`;
       const isPartial = !derived.isFullTank;
-      const isFirstFullTank = !isPartial && efficiency === null;
+      // A claim about the vehicle's history, so it is read off the chain
+      // position. Inferring it from `efficiency === null` would also catch every
+      // unmeasurable interval and label it "First full tank", which is false.
+      const isFirstFullTank = !isPartial && !seenFullTank;
+      if (!isPartial) seenFullTank = true;
 
       // No reading stays null on the row; the comparators sink it to the bottom
       // of both economy sorts. Nothing distinguishes "partial" from "first full
@@ -478,30 +498,47 @@ export default function HistoryScreen() {
       matched.sort((a, b) => a.cost - b.cost);
     }
 
+    // A ranked list has no month structure to show, so it is one honest
+    // section rather than a column of one-row "months". Its title is the sort
+    // the user chose, which is what they are actually looking at.
+    if (isRankedSort(sort)) {
+      const title = SORT_OPTIONS.find((o) => o.key === sort)?.label ?? "Fill-ups";
+      return {
+        sections:
+          matched.length === 0
+            ? []
+            : [
+                {
+                  key: "ranked",
+                  monthKey: "all",
+                  title,
+                  count: matched.length,
+                  data: matched,
+                },
+              ],
+        visibleCount: matched.length,
+      };
+    }
+
     const out: HistorySection[] = [];
-    let index = 0;
     let current: HistorySection | null = null;
 
     for (const row of matched) {
       if (current === null || current.monthKey !== row.monthKey) {
-        const start = index;
         const section: HistorySection = {
-          key: `${row.monthKey}-${start}`,
+          // Months are the grouping identity and each one opens exactly one
+          // section, so the month key is a unique section key on its own.
+          key: row.monthKey,
           monthKey: row.monthKey,
           title: monthTitleFor(row.monthKey),
           count: 0,
-          firstIndex: start,
-          lastIndex: start,
           data: [],
         };
         out.push(section);
         current = section;
       }
-      const active = current;
-      active.data.push(row);
-      active.count += 1;
-      active.lastIndex = index;
-      index += 1;
+      current.data.push(row);
+      current.count += 1;
     }
 
     return { sections: out, visibleCount: matched.length };
@@ -530,13 +567,26 @@ export default function HistoryScreen() {
     [sections],
   );
 
+  /**
+   * A "fuel-history" file is a ledger, not a ranking. Whatever the list is
+   * currently sorted by, the export goes out oldest-first so the rows can be
+   * read down the page, and so the file is identical run to run.
+   */
+  const exportRows = useMemo(
+    () =>
+      [...visibleDerived].sort(
+        (a, b) => a.timestamp - b.timestamp || a.odometer - b.odometer,
+      ),
+    [visibleDerived],
+  );
+
   const handleExport = useCallback(() => {
-    if (visibleDerived.length === 0) return;
+    if (exportRows.length === 0) return;
     setExporting(true);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     // No try/catch, no finally: Hermes V1 cannot lower either, and the whole
     // bundle fails to build if you try.
-    const failure = shareCsv(visibleDerived).then(
+    const failure = shareCsv(exportRows, unitSystem).then(
       () => null,
       (error: unknown) => (error instanceof Error ? error : new Error("Export failed.")),
     );
@@ -548,7 +598,7 @@ export default function HistoryScreen() {
       }
       showAlert("Export failed", error.message);
     });
-  }, [visibleDerived]);
+  }, [exportRows, unitSystem]);
 
   const openLog = useCallback(() => {
     router.push("/log");
@@ -632,12 +682,15 @@ export default function HistoryScreen() {
         fabBottom + FAB_HEIGHT + theme.space.lg
       : insets.bottom + tabBarHeight + theme.space.lg;
 
+  // `SectionList` hands `renderItem` the index RELATIVE to the section, not an
+  // index into the flattened list, so the group's own bounds have to come from
+  // `section.data` — the same expression the list uses for its own separator.
   const renderItem = useCallback(
     ({ item, index, section }: { item: HistoryRow; index: number; section: HistorySection }) => (
       <HistoryRowView
         row={item}
-        isFirst={index === section.firstIndex}
-        isLast={index === section.lastIndex}
+        isFirst={index === 0}
+        isLast={index === section.data.length - 1}
         onAction={handleRowAction}
       />
     ),
@@ -804,7 +857,7 @@ export default function HistoryScreen() {
             styles.content,
             { paddingBottom: listBottomPadding },
           ]}
-          stickySectionHeadersEnabled={theme.isIOS}
+          stickySectionHeadersEnabled={theme.isIOS && !isRankedSort(sort)}
           initialNumToRender={14}
           maxToRenderPerBatch={12}
           updateCellsBatchingPeriod={40}
@@ -878,7 +931,9 @@ function economyConsequence(row: HistoryRow): string {
     return "Its fuel was charged to the next full tank, so that tank's economy figure will change — the same distance will be attributed to less fuel.";
   }
   if (row.isFirstFullTank) {
-    return "It anchors the very first economy interval, so only that first reading disappears; every other figure is unaffected.";
+    // Removing the first full tank promotes the next one to be the vehicle's
+    // first reading, so that reading is lost too. It is not merely this row.
+    return "It is the first full tank on record, so it has no economy figure of its own. The next full tank becomes the vehicle's first reading and loses the figure it had; every reading after that is unaffected.";
   }
   return "Because fuel economy is measured between fill-ups, the next full tank will be measured across a longer interval, so its reading will be recalculated rather than simply removed.";
 }

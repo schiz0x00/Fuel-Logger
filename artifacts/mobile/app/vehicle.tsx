@@ -83,6 +83,7 @@ function Field({
   hint,
   required,
   autoFocus,
+  inputRef,
   nextRef,
   keyboardType = "default",
   maxLength,
@@ -96,6 +97,8 @@ function Field({
   hint?: string;
   required?: boolean;
   autoFocus?: boolean;
+  /** Bound to this input so the PREVIOUS field's "next" key can focus it. */
+  inputRef?: React.RefObject<TextInputType | null>;
   nextRef?: React.RefObject<TextInputType | null>;
   keyboardType?: "default" | "numeric" | "decimal-pad" | "number-pad";
   maxLength?: number;
@@ -116,6 +119,7 @@ function Field({
         ) : null}
       </View>
       <TextInput
+        ref={inputRef}
         value={value}
         onChangeText={onChange}
         onBlur={onBlur}
@@ -443,7 +447,16 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
 
   const handleSave = () => {
     setSubmitted(true);
-    if (name.trim() === "" || tankSizeError !== null) {
+    // Read the tank value directly rather than through `tankSizeError`: that
+    // memo is gated on `tankSizeTouched || submitted`, and this handler runs
+    // before the `submitted` update has re-rendered, so a field that was typed
+    // into and never blurred validated as empty and was silently dropped.
+    const rawTankForSave = tankSize.trim();
+    const parsedForSave = rawTankForSave === "" ? null : Number(rawTankForSave);
+    const tankInvalid =
+      parsedForSave !== null &&
+      !(Number.isFinite(parsedForSave) && parsedForSave > 0);
+    if (name.trim() === "" || tankInvalid) {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       return;
     }
@@ -599,6 +612,7 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
             value={make}
             onChange={setMake}
             placeholder="e.g. Toyota"
+            inputRef={makeRef}
             nextRef={modelRef}
           />
           <Field
@@ -606,6 +620,7 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
             value={model}
             onChange={setModel}
             placeholder="e.g. Camry"
+            inputRef={modelRef}
             nextRef={yearRef}
           />
           <Field
@@ -615,6 +630,7 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
             placeholder="e.g. 2021"
             keyboardType="number-pad"
             maxLength={4}
+            inputRef={yearRef}
             nextRef={tankRef}
           />
         </FormGroup>
@@ -700,6 +716,7 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
             keyboardType="decimal-pad"
             error={tankSizeError}
             hint="Leave empty if you are not sure"
+            inputRef={tankRef}
             onBlur={() => setTankSizeTouched(true)}
           />
           <View

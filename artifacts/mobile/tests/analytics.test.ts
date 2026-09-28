@@ -21,6 +21,8 @@ import {
   type DerivedFillUp,
 } from "@/utils/analytics";
 import type { FillUp } from "@/types";
+import { getMaintenanceStatus } from "@/utils/maintenance";
+import { evaluateReminders } from "@/utils/analytics";
 
 let passed = 0;
 let failed = 0;
@@ -342,6 +344,58 @@ test("a 5000-record history derives without blowing up", () => {
   assert.equal(s.fillUpCount, 5000);
   assert.ok(ms < 400, `derive+stats took ${ms.toFixed(0)}ms`);
   console.log(`       (5000 records derived + aggregated in ${ms.toFixed(1)}ms)`);
+});
+
+console.log("\nCO2 — emission factors are per litre, and litres are not a display unit");
+test("a gallon is converted to litres exactly once, not twice", () => {
+  // 10 US gallons == 37.8541 L. At 2.31 kg/L that is 87.44 kg.
+  // The bug this pins down: deriving litres from the DISPLAY volume using the
+  // record's own unitSystem converted an already-converted value a second
+  // time, multiplying every imperial record by 3.785.
+  const d = deriveChain(
+    [f({ odometer: 0, unitSystem: "imperial", volume: 10, date: "2026-01-01" })],
+    "imperial",
+  );
+  assert.ok(Math.abs(d[0].litres - 37.8541) < 1e-3, "got " + d[0].litres);
+  const s2 = computeStats(d, "imperial", 2.31, Date.parse("2026-01-02"));
+  assert.ok(Math.abs(s2.co2Kg - 37.8541 * 2.31) < 0.2, "got " + s2.co2Kg);
+  assert.ok(s2.co2Kg < 100, "a double conversion would report ~330kg for one tank");
+});
+
+test("a metric record reports the same CO2 for the same litres", () => {
+  const d = deriveChain(
+    [f({ odometer: 0, unitSystem: "metric", volume: 37.8541, date: "2026-01-01" })],
+    "metric",
+  );
+  assert.ok(Math.abs(d[0].litres - 37.8541) < 1e-3);
+});
+
+console.log("\nMaintenance due-status");
+test("the due-status rule has exactly one implementation", () => {
+  // utils/maintenance.ts used to carry a second, hand-written copy of this
+  // rule, and the two had drifted: the dashboard card said "ok" while the
+  // service screen reported a distance for the same reminder and reading.
+  const reminder = {
+    id: "r1",
+    vehicleId: "v1",
+    name: "Oil",
+    intervalDistance: 5000,
+    unitSystem: "imperial" as const,
+    lastServiceOdometer: 10000,
+  };
+  // Due at 15000. At 12000 it is ok; at 15500 it is overdue.
+  for (const [odo, expected] of [[12000, "ok"], [14400, "due_soon"], [15500, "overdue"]] as const) {
+    const viaAdapter = getMaintenanceStatus(reminder, odo, "imperial");
+    const viaAnalytics = evaluateReminders([reminder], odo, "imperial")[0];
+    assert.equal(viaAdapter.status, viaAnalytics.status, "status disagreed at " + odo);
+    assert.equal(viaAdapter.remaining, viaAnalytics.remaining, "remaining disagreed at " + odo);
+    assert.equal(viaAdapter.status, expected, "at " + odo);
+  }
+  // A reading further ahead than the whole interval means the odometer was
+  // reset or the units changed. Reporting that as "overdue" is a lie.
+  const afterReset = getMaintenanceStatus(reminder, 200, "imperial");
+  assert.equal(afterReset.status, "unknown");
+  assert.equal(afterReset.remaining, null);
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

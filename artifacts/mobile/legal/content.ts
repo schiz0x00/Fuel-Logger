@@ -77,8 +77,8 @@ const PRIVACY: LegalDoc = {
     {
       kind: "ul",
       items: [
-        "Export writes a CSV or JSON file to a location you choose, and hands it to the system share sheet. From there it goes wherever you send it.",
-        "Import reads a file you chose and nothing else.",
+        "Export writes a CSV or JSON file in the app's own storage and hands it to the system share sheet, so you choose where it goes. From there it goes wherever you send it.",
+        "Import reads nothing at all. You open the .json file yourself, in any text editor, and paste its contents into the app. The text is parsed and shown to you for review before anything is written.",
         "Deleting the app removes all of the above. There is nothing on a server to delete, and nothing to recover afterwards.",
       ],
     },
@@ -96,12 +96,11 @@ const PRIVACY: LegalDoc = {
           "To remind you when a fill-up is due, based on your own refuelling history",
           "Only when you turn reminders on",
         ],
-        [
-          "Files (Android)",
-          "To write a backup file and to read a backup you choose",
-          "Only when you use Export or Import",
-        ],
       ],
+    },
+    {
+      kind: "p",
+      text: "Notifications is the only permission this app requests. It asks for no access to your files: an exported file is written to the app's own storage and read back only by the apps you hand it to through the share sheet, and a backup is imported by you pasting its text into the app.",
     },
     {
       kind: "p",

@@ -1,5 +1,5 @@
-import React, { useCallback, useMemo, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import React, { useCallback, useId, useState } from "react";
+import { StyleSheet, Text, View } from "react-native";
 import Svg, {
   Circle,
   Defs,
@@ -12,7 +12,8 @@ import Svg, {
   Text as SvgText,
 } from "react-native-svg";
 
-import { EmptyState } from "@/components/ui";
+import { EmptyState, Touchable } from "@/components/ui";
+import { iconName } from "@/components/stats-Deco";
 import { useTheme } from "@/theme";
 
 /**
@@ -79,7 +80,11 @@ export function ChartFrame({
 export function ChartEmpty({ message }: { message: string }) {
   return (
     <View style={styles.emptyChart}>
-      <EmptyState icon="bar-chart-2" title="Not enough data yet" message={message} />
+      <EmptyState
+        icon={iconName("bar-chart-2")}
+        title="Not enough data yet"
+        message={message}
+      />
     </View>
   );
 }
@@ -155,6 +160,19 @@ export function LineChart({
   const theme = useTheme();
   const [width, setWidth] = useState(0);
   const [active, setActive] = useState<number | null>(null);
+
+  /**
+   * The area fill's gradient id, unique per chart instance.
+   *
+   * A hard-coded id is invalid the moment a screen renders two LineCharts, and
+   * the failure is invisible on native — each <Svg> carries its own <Defs> —
+   * but not on web, where `fill="url(#area)"` resolves against the document:
+   * every chart in the page would take the first gradient's stops, so a blue
+   * price line would be shaded with the amber economy gradient. `useId` is
+   * unique per instance and stable across renders; the characters it wraps the
+   * value in are stripped so the id stays a legal fragment reference.
+   */
+  const areaId = `area-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
 
   const plotW = Math.max(0, width - PAD_LEFT - PAD_RIGHT);
 
@@ -235,7 +253,7 @@ export function LineChart({
       {width > 0 ? (
         <Svg width={width} height={height}>
           <Defs>
-            <LinearGradient id="area" x1="0" y1="0" x2="0" y2="1">
+            <LinearGradient id={areaId} x1="0" y1="0" x2="0" y2="1">
               <Stop offset="0" stopColor={color} stopOpacity="0.22" />
               <Stop offset="1" stopColor={color} stopOpacity="0" />
             </LinearGradient>
@@ -280,7 +298,7 @@ export function LineChart({
               <Path
                 key={`a${si}`}
                 d={`M ${segment.map((p) => `${p.x} ${p.y}`).join(" L ")} L ${segment[segment.length - 1].x} ${PAD_TOP + plotH} L ${segment[0].x} ${PAD_TOP + plotH} Z`}
-                fill="url(#area)"
+                fill={`url(#${areaId})`}
               />
             ) : null,
           )}
@@ -589,25 +607,26 @@ function SegmentButton({
 }) {
   const theme = useTheme();
   return (
-    <Pressable
+    <Touchable
       onPress={onPress}
+      // A segment is a choice between peers, not an action — the same
+      // distinction the Stats range control draws.
+      haptic="selection"
+      scaleOnPress={false}
       accessibilityRole="tab"
       accessibilityState={{ selected }}
       accessibilityLabel={label}
       style={{
-        paddingHorizontal: 12,
-        paddingVertical: 6,
-        minHeight: 32,
+        paddingHorizontal: theme.space.sm,
+        minHeight: theme.platform.minTouch,
         borderRadius: theme.radius.sm - 2,
         backgroundColor: selected ? theme.colors.surface : "transparent",
         alignItems: "center",
         justifyContent: "center",
-        ...(theme.platform.isAndroid
-          ? { android_ripple: { color: theme.colors.fill } }
-          : {}),
       }}
     >
       <Text
+        numberOfLines={1}
         style={[
           theme.type.footnote,
           { color: selected ? theme.colors.text : theme.colors.textSecondary },
@@ -615,7 +634,7 @@ function SegmentButton({
       >
         {label}
       </Text>
-    </Pressable>
+    </Touchable>
   );
 }
 

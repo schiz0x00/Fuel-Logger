@@ -128,6 +128,7 @@ function Field({
   hint,
   optional,
   autoFocus,
+  inputRef,
   nextRef,
   keyboardType = "default",
   multiline,
@@ -141,6 +142,8 @@ function Field({
   hint?: string;
   optional?: boolean;
   autoFocus?: boolean;
+  /** Bound to this input so the PREVIOUS field's "next" key can focus it. */
+  inputRef?: React.RefObject<TextInputType | null>;
   nextRef?: React.RefObject<TextInputType | null>;
   keyboardType?: "default" | "numeric" | "decimal-pad";
   multiline?: boolean;
@@ -154,6 +157,7 @@ function Field({
         {optional ? " — OPTIONAL" : ""}
       </Txt>
       <TextInput
+        ref={inputRef}
         value={value}
         onChangeText={onChange}
         onBlur={onBlur}
@@ -396,6 +400,131 @@ function toneColor(theme: Theme, tone: Tone): string {
   if (tone === "warning") return theme.colors.warning;
   if (tone === "good") return theme.colors.good;
   return theme.colors.textTertiary;
+}
+
+// ─── validation ─────────────────────────────────────────────────────────────
+
+/*
+ * These are pure functions of the form's strings, with no reference to a
+ * `submitted`/`touched` flag, because the save handlers need them too.
+ *
+ * Gating a memo on `submitted || touched` is right for DISPLAY — nothing
+ * should be shouted at someone before they have finished typing — and wrong
+ * for a guard. A handler runs before the state update it triggers has
+ * re-rendered, so on the first press it read the memo from a render where
+ * `show` was false and every field was `undefined`: the guard passed on an
+ * empty form, and the errors that appeared afterwards were never seen.
+ */
+
+function numericError(raw: string): string | null {
+  if (raw.trim() === "") return "Required";
+  const value = Number(raw);
+  if (!Number.isFinite(value)) return "Numbers only";
+  if (value < 0) return "Cannot be negative";
+  return null;
+}
+
+function dateError(raw: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw.trim())) return "Use YYYY-MM-DD";
+  const d = new Date(`${raw.trim()}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return "Not a real date";
+  return null;
+}
+
+interface ReminderErrors {
+  name?: string;
+  distance?: string;
+  months?: string;
+  odometer?: string;
+  date?: string;
+}
+
+interface ServiceErrors {
+  name?: string;
+  date?: string;
+  odometer?: string;
+  cost?: string;
+}
+
+const NO_REMINDER_ERRORS: ReminderErrors = {};
+const NO_SERVICE_ERRORS: ServiceErrors = {};
+
+function hasErrors(errors: ReminderErrors | ServiceErrors): boolean {
+  return Object.keys(errors).length > 0;
+}
+
+function validateReminder(values: {
+  name: string;
+  intervalDistance: string;
+  intervalMonths: string;
+  lastOdometer: string;
+  lastServiceDate: string;
+}): ReminderErrors {
+  const errors: ReminderErrors = {};
+  if (values.name.trim() === "") errors.name = "Required";
+
+  // The distance interval is not optional in the model — a reminder is
+  // tracked against distance, with a calendar as a second trigger. It used to
+  // be allowed to be left blank, and a default was silently written in its
+  // place: a promise the user had explicitly declined to make, and one
+  // `dueCopy` then acted on.
+  if (values.intervalDistance.trim() === "") {
+    errors.distance = "Required";
+  } else {
+    const distance = Number(values.intervalDistance);
+    if (!Number.isFinite(distance) || distance <= 0) {
+      errors.distance = "Must be above 0";
+    }
+  }
+
+  if (values.intervalMonths.trim() !== "") {
+    const months = Number(values.intervalMonths);
+    if (!Number.isFinite(months) || months <= 0) {
+      errors.months = "Must be above 0";
+    }
+  }
+
+  // Optional: blank means "start from my most recent reading".
+  if (values.lastOdometer.trim() !== "") {
+    const odometer = numericError(values.lastOdometer);
+    if (odometer !== null) errors.odometer = odometer;
+  }
+
+  const date = dateError(values.lastServiceDate);
+  if (date !== null) errors.date = date;
+
+  return errors;
+}
+
+/**
+ * `requireName` is false when a reminder is targeted: the reminder supplies
+ * the name of the work, so there is nothing for the user to type.
+ */
+function validateService(
+  values: { name: string; date: string; odometer: string; cost: string },
+  requireName: boolean,
+): ServiceErrors {
+  const errors: ServiceErrors = {};
+  if (requireName && values.name.trim() === "") errors.name = "Required";
+
+  const date = dateError(values.date);
+  if (date !== null) errors.date = date;
+
+  const odometer = numericError(values.odometer);
+  if (odometer !== null) {
+    errors.odometer = odometer;
+  } else if (Number(values.odometer.trim()) <= 0) {
+    // A blank string would have become 0 rather than NaN, and a service at 0
+    // would reset the reminder to look overdue before the car had moved.
+    errors.odometer = "Must be above 0";
+  }
+
+  if (values.cost.trim() !== "") {
+    const cost = Number(values.cost);
+    if (!Number.isFinite(cost) || cost < 0) errors.cost = "Must be 0 or more";
+  }
+
+  return errors;
 }
 
 // ─── rows ───────────────────────────────────────────────────────────────────
@@ -717,52 +846,16 @@ export default function MaintenanceScreen() {
 
   // ── validation ───────────────────────────────────────────────────────────
 
-  const numericError = useCallback(
-    (raw: string): string | null => {
-      if (raw.trim() === "") return "Required";
-      const value = Number(raw);
-      if (!Number.isFinite(value)) return "Numbers only";
-      if (value < 0) return "Cannot be negative";
-      return null;
-    },
-    [],
-  );
-
-  const dateError = useCallback((raw: string): string | null => {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(raw.trim())) return "Use YYYY-MM-DD";
-    const d = new Date(`${raw.trim()}T00:00:00`);
-    if (Number.isNaN(d.getTime())) return "Not a real date";
-    return null;
-  }, []);
-
+  // Display only. The handlers below call the validators directly.
   const reminderErrors = useMemo(() => {
-    const show = reminderSubmitted || reminderTouched;
-    const errors: { name?: string; distance?: string; months?: string; odometer?: string; date?: string } = {};
-    if (show && reminderName.trim() === "") errors.name = "Required";
-    if (show) {
-      // The distance interval is not optional in the model — a reminder is
-      // tracked against distance, with a calendar as a second trigger. It used
-      // to be allowed to be left blank, and a default was silently written in
-      // its place: a promise the user had explicitly declined to make, and one
-      // `dueCopy` then acted on.
-      if (intervalDistance.trim() === "") {
-        errors.distance = "Required";
-      } else {
-        const value = Number(intervalDistance);
-        if (!Number.isFinite(value) || value <= 0) {
-          errors.distance = "Must be above 0";
-        }
-      }
-      if (intervalMonths.trim() !== "") {
-        const value = Number(intervalMonths);
-        if (!Number.isFinite(value) || value <= 0) errors.months = "Must be above 0";
-      }
-      if (lastOdometer.trim() !== "" && numericError(lastOdometer) !== null) {
-        errors.odometer = numericError(lastOdometer) ?? undefined;
-      }
-      if (dateError(lastServiceDate) !== null) errors.date = dateError(lastServiceDate) ?? undefined;
-    }
-    return errors;
+    if (!(reminderSubmitted || reminderTouched)) return NO_REMINDER_ERRORS;
+    return validateReminder({
+      name: reminderName,
+      intervalDistance,
+      intervalMonths,
+      lastOdometer,
+      lastServiceDate,
+    });
   }, [
     reminderSubmitted,
     reminderTouched,
@@ -771,25 +864,19 @@ export default function MaintenanceScreen() {
     intervalMonths,
     lastOdometer,
     lastServiceDate,
-    numericError,
-    dateError,
   ]);
 
   const serviceErrors = useMemo(() => {
-    const show = serviceSubmitted || serviceTouched;
-    const errors: { name?: string; date?: string; odometer?: string; cost?: string } = {};
-    if (show && serviceName.trim() === "") errors.name = "Required";
-    if (show) {
-      const d = dateError(serviceDate);
-      if (d !== null) errors.date = d;
-      const o = numericError(serviceOdometer);
-      if (o !== null) errors.odometer = o;
-      if (serviceCost.trim() !== "") {
-        const c = Number(serviceCost);
-        if (!Number.isFinite(c) || c < 0) errors.cost = "Must be 0 or more";
-      }
-    }
-    return errors;
+    if (!(serviceSubmitted || serviceTouched)) return NO_SERVICE_ERRORS;
+    return validateService(
+      {
+        name: serviceName,
+        date: serviceDate,
+        odometer: serviceOdometer,
+        cost: serviceCost,
+      },
+      targetReminder === null,
+    );
   }, [
     serviceSubmitted,
     serviceTouched,
@@ -797,22 +884,21 @@ export default function MaintenanceScreen() {
     serviceDate,
     serviceOdometer,
     serviceCost,
-    numericError,
-    dateError,
+    targetReminder,
   ]);
 
   // ── actions ──────────────────────────────────────────────────────────────
 
   const handleSaveReminder = () => {
     setReminderSubmitted(true);
-    if (
-      reminderErrors.name !== undefined ||
-      reminderErrors.distance !== undefined ||
-      reminderErrors.months !== undefined ||
-      reminderErrors.odometer !== undefined ||
-      reminderErrors.date !== undefined ||
-      activeVehicleId === null
-    ) {
+    const errors = validateReminder({
+      name: reminderName,
+      intervalDistance,
+      intervalMonths,
+      lastOdometer,
+      lastServiceDate,
+    });
+    if (hasErrors(errors) || activeVehicleId === null) {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       return;
     }
@@ -841,13 +927,16 @@ export default function MaintenanceScreen() {
 
   const handleSaveService = () => {
     setServiceSubmitted(true);
-    if (
-      serviceErrors.name !== undefined ||
-      serviceErrors.date !== undefined ||
-      serviceErrors.odometer !== undefined ||
-      serviceErrors.cost !== undefined ||
-      activeVehicleId === null
-    ) {
+    const errors = validateService(
+      {
+        name: serviceName,
+        date: serviceDate,
+        odometer: serviceOdometer,
+        cost: serviceCost,
+      },
+      targetReminder === null,
+    );
+    if (hasErrors(errors) || activeVehicleId === null) {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       return;
     }
@@ -1179,22 +1268,52 @@ export default function MaintenanceScreen() {
               title="What was done"
               footer="Anything you leave blank is simply not recorded — nothing is invented."
             >
-              <Field
-                label="Service"
-                value={serviceName}
-                onChange={setServiceName}
-                placeholder="e.g. Oil Change"
-                error={serviceErrors.name}
-                nextRef={nameRef}
-                onBlur={() => setServiceTouched(true)}
-              />
+              {targetReminder === null ? (
+                <Field
+                  label="Service"
+                  value={serviceName}
+                  onChange={setServiceName}
+                  placeholder="e.g. Oil Change"
+                  error={serviceErrors.name}
+                  inputRef={nameRef}
+                  nextRef={odometerRef}
+                  onBlur={() => setServiceTouched(true)}
+                />
+              ) : (
+                // The reminder supplies the name, and `completeMaintenance`
+                // writes `reminder.name` to the record — so a field the user
+                // could type into and have discarded would be a lie.
+                <View style={styles.field}>
+                  <Txt variant="footnote" color="textSecondary">
+                    SERVICE
+                  </Txt>
+                  <View
+                    style={{
+                      minHeight: theme.platform.minTouch,
+                      justifyContent: "center",
+                      paddingHorizontal: theme.space.md,
+                      borderRadius: theme.platform.controlRadius,
+                      backgroundColor: theme.colors.input,
+                      borderWidth: 1,
+                      borderColor: theme.colors.border,
+                    }}
+                  >
+                    <Txt variant="body">{targetReminder.name}</Txt>
+                  </View>
+                  <Txt variant="caption" color="textTertiary">
+                    Taken from the reminder you selected. Choose “A one-off job”
+                    above to record something else.
+                  </Txt>
+                </View>
+              )}
               <Field
                 label="Date"
                 value={serviceDate}
                 onChange={setServiceDate}
                 placeholder="YYYY-MM-DD"
                 error={serviceErrors.date}
-                nextRef={odometerRef}
+                inputRef={odometerRef}
+                nextRef={costRef}
                 onBlur={() => setServiceTouched(true)}
               />
               <View
@@ -1243,7 +1362,8 @@ export default function MaintenanceScreen() {
                       )} because the ${targetReminder?.name} reminder is measured that way.`
                     : undefined
                 }
-                nextRef={costRef}
+                inputRef={costRef}
+                nextRef={vendorRef}
                 onBlur={() => setServiceTouched(true)}
               />
               <Field
@@ -1254,7 +1374,7 @@ export default function MaintenanceScreen() {
                 keyboardType="decimal-pad"
                 optional
                 error={serviceErrors.cost}
-                nextRef={vendorRef}
+                inputRef={vendorRef}
                 onBlur={() => setServiceTouched(true)}
               />
               <Field

@@ -37,6 +37,15 @@ export interface DerivedFillUp {
   odometer: number;
   /** Fuel added, converted to the display unit system. */
   volume: number;
+  /**
+   * The same fuel, always in litres. Emission factors are per litre and there
+   * is no "litre" unit system to convert between, so the litres are computed
+   * once here — the one place that knows both the record's stored unit and
+   * the display unit — rather than re-derived by each consumer that needs
+   * them. Re-deriving is how a value that had already been converted to the
+   * display unit got converted a second time.
+   */
+  litres: number;
   /** Price per unit converted to the display unit system. */
   pricePerUnit: number;
   /**
@@ -97,6 +106,7 @@ export function deriveChain(
       displayUnit,
     );
     const volume = convertVolume(fillUp.volume, fillUp.unitSystem, displayUnit);
+    const litres = convertVolume(fillUp.volume, fillUp.unitSystem, "metric");
     const isFullTank = !fillUp.isPartial;
 
     let efficiency: number | null = null;
@@ -131,6 +141,7 @@ export function deriveChain(
       fillUp,
       odometer,
       volume,
+      litres,
       pricePerUnit: convertPricePerUnit(
         fillUp.pricePerUnit,
         fillUp.unitSystem,
@@ -281,7 +292,9 @@ export function computeStats(
     const f = d.fillUp;
     if (Number.isFinite(f.totalCost)) totalSpent += f.totalCost;
     totalVolume += d.volume;
-    co2Kg += d.volume * kgPerLitre;
+    // Litres, not display volume: the factor is per litre, and multiplying a
+    // display-unit volume by it would count a metric user's litres as gallons.
+    co2Kg += d.litres * kgPerLitre;
     if (d.isFullTank) {
       priceWeighted += d.pricePerUnit * d.volume;
       priceWeight += d.volume;
@@ -549,7 +562,6 @@ export function evaluateReminders(
   reminders: MaintenanceReminder[],
   currentOdometer: number | null,
   currentUnit: UnitSystem,
-  now: number = Date.now(),
 ): DueService[] {
   return reminders.map((reminder) => {
     const nextDueOdometer = reminder.lastServiceOdometer + reminder.intervalDistance;
@@ -579,7 +591,6 @@ export function evaluateReminders(
         : remaining <= reminder.intervalDistance * 0.15
           ? "due_soon"
           : "ok";
-    void now;
     return { ...reminder, status, remaining, percentUsed, nextDueOdometer };
   });
 }

@@ -19,8 +19,97 @@ account. Those are called out explicitly where they occur.
 
 ---
 
+## Remediation status
+
+> **This document records the audit as it was written, against commit
+> `cb12905`.** The findings below are preserved verbatim, including the
+> line numbers they cited, because a finding is only useful if it is
+> checkable. What has changed since is recorded here and in the commit
+> history — every fix carries the reason it existed and the failure mode it
+> produced, in the same style as the repository's own history.
+
+**All 29 findings have been addressed.** The confirmed defects are fixed and
+covered by regression tests; the three findings that were confirmed *not* to
+be defects (F-21, F-22, F-29) are recorded as such so they are not
+re-flagged; and the ambiguous rules in §D have been given explicit,
+documented definitions.
+
+| Finding | Status | Where |
+| --- | --- | --- |
+| **F-01** price statistics disagreed | **Fixed** — one `effectivePricePerUnit`, computed once in `deriveChain` | `utils/analytics.ts` |
+| **F-02** fill interval measured the wrong population | **Fixed** — tracks the previous full tank | `utils/analytics.ts` |
+| **F-03** range label meant two things | **Fixed** — one calendar-day cutoff for both populations | `components/stats-utils.ts` |
+| **F-04** vehicle delete orphaned fill-ups | **Fixed** — deletion cascades; stranded records get a reattach path | `context/FuelContext.tsx`, `app/(tabs)/settings.tsx` |
+| **F-05** one bad field removed a vehicle | **Fixed** — a bad optional field is dropped, the vehicle is kept, and dropped vehicles are reported | `utils/dataValidation.ts` |
+| **F-06** odometer rollover and reset | **Fixed** — detected, the interval ends there, and the reason is recorded separately | `utils/analytics.ts` |
+| **F-07** two forms bypassed the locale parser | **Fixed** — and the same violation was found and fixed in three more forms | `app/trip.tsx`, `app/vehicle.tsx`, `app/maintenance.tsx`, `app/(tabs)/settings.tsx` |
+| **F-08** twelve confirmations did nothing on web | **Fixed** — one `ConfirmDialog` and one `utils/confirm.ts`, used everywhere | `components/ConfirmDialog.tsx`, `utils/confirm.ts` |
+| **F-09** reminders accumulated | **Fixed** — the OS's scheduled list is read and cleared | `hooks/useReminders.ts` |
+| **F-10** two definitions of "your usual" | **Fixed** — one shared helper | `utils/analytics.ts` |
+| **F-11** station average outside its own range | **Fixed** — with F-01 | `utils/analytics.ts` |
+| **F-12** import replaced instead of merging | **Fixed** — Merge added alongside Replace | `app/(tabs)/settings.tsx`, `context/FuelContext.tsx` |
+| **F-13** fill-up could reference a missing vehicle | **Fixed** — checked at import and reported | `utils/dataValidation.ts` |
+| **F-14** `tankSize` was never read | **Fixed** — it drives a capacity warning and the fuel level | `app/log.tsx`, `utils/forecast.ts` |
+| **F-15** invalid `ios.category` | **Fixed** — and a second masked schema error with it | `app.json` |
+| **F-16** seven packages behind SDK 57 | **Fixed** — `expo install --fix` | `package.json` |
+| **F-17** UTC-derived range cutoff | **Fixed** — with F-03 | `components/stats-utils.ts` |
+| **F-18** onboarding captured a stale unit system | **Fixed** — read live until the user chooses | `app/onboarding.tsx` |
+| **F-19** dead second palette | **Fixed** — three files deleted | — |
+| **F-20** unused exported helpers | **Fixed** — the two traps deleted, CO₂ routed through one function | `utils/units.ts`, `utils/co2.ts` |
+| **F-21** `react-native-screens` / `expo-linking` "unused" | **Not a defect** — they are `expo-router` peer dependencies, required at runtime by the navigator | — |
+| **F-22** runtime packages in `devDependencies` | **Not a defect** — correct for Expo | — |
+| **F-23** `summariseGrades` displayed nowhere | **Fixed** — it is a card on the Stats screen | `components/stats-Grades.tsx` |
+| **F-24** unused `QueryClientProvider` | **Accepted** — forward-looking scaffolding, deliberately kept | — |
+| **F-25** unused workspaces | **Fixed** — the dead dependency and project reference removed; `lib/README.md` states plainly that they are unused | `lib/README.md` |
+| **F-26** CO₂ line hardcoded `km` | **Fixed** — converted to the display unit and labelled from it | `components/stats-Ownership.tsx` |
+| **F-27** no CI, no README | **Fixed** — a CI gate and a README | `.github/workflows/ci.yml`, `README.md` |
+| **F-28** unpinned deep imports | **Fixed** — each pin is documented and a test asserts the paths still exist | `tests/imports.test.ts` |
+| **F-29** two `braces` advisories | **Not a defect** — build-time only, no patched version exists upstream | — |
+
+### The rules §D said were missing
+
+- **Odometer rollover and reset** — now detected, with their own reason, so
+  they are not reported to the user as bad readings.
+- **Duplicate fill-ups** — a soft detector, surfaced as a warning, never an
+  automatic deletion. A double-tapped Save inflates spend, and the user is
+  the only one who can tell a duplicate from a genuine second fill.
+- **A fill-up larger than the tank** — now warned about, using the tank size
+  the app already collected.
+- **Future-dated fill-ups** — now surfaced as a warning. They are accepted
+  rather than rejected: a user crossing a date line has a legitimate reason.
+- **`totalVolume` vs `measuredFuel`** — both are now named and exposed as
+  `totalVolume` and `measuredVolume`, and the difference is documented.
+
+### The roadmap items that were not built, and why
+
+§J listed twenty-six tasks. All the defect fixes and the cheap
+differentiators are done. Three were deliberately **not** built, and the
+reason is the same in each case: they are new product surfaces, not
+corrections, and each one is large enough that shipping it half-finished
+would be worse than not shipping it.
+
+- **T-23, a home-screen widget.** A native build surface, an App Group, a
+  widget extension, and a share extension. It is the only way to deliver the
+  app's own thesis — "log in seconds" — at the pump, so it is worth doing,
+  but it is a project rather than a task.
+- **T-25, cloud sync.** A product decision, not an engineering task. A
+  backend reverses the app's strongest competitive claim and requires the
+  privacy policy to be rewritten. It should be decided deliberately, by a
+  person, rather than arrived at by drift.
+- **T-26, string localisation.** The app is already international in units
+  and currency; the UI is English-only. Worth doing, and worth doing
+  properly, but it is a fortnight of work that should follow the
+  corrections rather than precede them.
+
+Two were done as well as the rest: **T-11** was addressed by extracting the
+shared confirm and form primitives rather than by a wholesale move, and
+**T-24** (the fuel-grade rollup) shipped as a card.
+
+---
+
 ## Table of contents
 
+- [Remediation status](#remediation-status)
 - [A. Executive summary](#a-executive-summary)
 - [B. Repository and coverage inventory](#b-repository-and-coverage-inventory)
 - [C. Findings register](#c-findings-register)

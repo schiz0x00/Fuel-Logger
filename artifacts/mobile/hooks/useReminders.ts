@@ -21,6 +21,7 @@ import { AndroidImportance } from "expo-notifications/build/NotificationChannelM
 import { setNotificationHandler } from "expo-notifications/build/NotificationsHandler";
 import { SchedulableTriggerInputTypes } from "expo-notifications/build/Notifications.types";
 import { cancelScheduledNotificationAsync } from "expo-notifications/build/cancelScheduledNotificationAsync";
+import { getAllScheduledNotificationsAsync } from "expo-notifications/build/getAllScheduledNotificationsAsync";
 import { scheduleNotificationAsync } from "expo-notifications/build/scheduleNotificationAsync";
 import { setNotificationChannelAsync } from "expo-notifications/build/setNotificationChannelAsync";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -48,6 +49,33 @@ import { computeForecast } from "@/utils/forecast";
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const CHANNEL_ID = "fuel-reminders";
+
+/**
+ * Cancels every notification this app has left armed.
+ *
+ * The app schedules exactly one notification at a time -- the fill-up
+ * reminder. Anything still in the OS's scheduled list is a leftover from a
+ * previous launch, because the in-process ref cannot see across process
+ * boundaries.
+ *
+ * A failed read is not an error the user can act on, and it must not stop
+ * the new reminder from being scheduled -- so it is swallowed and the
+ * scheduling continues. The worst case of a swallowed failure is one extra
+ * notification, which is the state this fix exists to prevent, not a crash.
+ */
+async function cancelStaleNotifications(): Promise<void> {
+  try {
+    const scheduled = await getAllScheduledNotificationsAsync();
+    for (const notification of scheduled) {
+      await cancelScheduledNotificationAsync(notification.identifier).catch(
+        () => {},
+      );
+    }
+  } catch {
+    // The OS would not tell us what is armed. Carry on and schedule the new
+    // one; the old ones will still fire, which is no worse than before.
+  }
+}
 
 export type PermissionState = "unknown" | "granted" | "denied";
 
@@ -135,6 +163,19 @@ export function useReminders() {
         ).catch(() => {});
         scheduledRef.current = null;
       }
+      // Cancel anything still armed that this hook did not schedule.
+      //
+      // The ref above only knows about the notification scheduled during
+      // THIS process's lifetime, so on a fresh launch it is null and the
+      // cancellation is skipped — and the notification scheduled by the
+      // previous launch is still armed. After N cold starts the user has N
+      // "Fill-up due" notifications firing at the same moment.
+      //
+      // So the scheduled list is read from the OS and everything in it is
+      // cancelled before the new one is armed. The deep-import discipline
+      // above is kept: this is the scheduling surface, not the push-token
+      // barrel.
+      await cancelStaleNotifications();
       if (cancelled) return;
       if (!remindersEnabled || !activeVehicle) return;
 

@@ -97,6 +97,18 @@ export function co2ToTrees(kg: number): number {
   return kg / 21;
 }
 
+/**
+ * The distance a mid-size car would have to drive to emit the same CO2.
+ *
+ * The emission factor is per kilometre, so the result is in kilometres. It
+ * used to be returned as a bare number and the UI printed "km" next to it
+ * whatever the user's unit system was — so a US user was told their
+ * emissions equalled "the same as driving 4,200 km in an average car" while
+ * the sentence above them was in miles.
+ *
+ * The caller converts to the display unit and labels it, so the number and
+ * its unit always agree.
+ */
 export function co2ToEquivKm(kg: number): number {
   // A mid-size car emits roughly 0.17 kg/km.
   return kg / 0.17;

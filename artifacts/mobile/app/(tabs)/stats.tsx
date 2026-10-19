@@ -44,6 +44,7 @@ import { computeForecast } from "@/utils/forecast";
 import { useSettings } from "@/context/SettingsContext";
 import { useMoney } from "@/hooks/useMoney";
 import {
+  convertVolume,
   distanceLabel,
   efficiencyLabel,
   galToL,
@@ -169,6 +170,22 @@ export default function StatsScreen() {
     [rangeChain],
   );
 
+  /**
+   * The vehicle's tank capacity, in display units.
+   *
+   * `tankSize` is stored with its own unit tag, exactly like an odometer
+   * reading, so it has to be converted rather than read. Until now it was
+   * captured, validated, stored, exported and never read at all.
+   */
+  const tankCapacity = useMemo(() => {
+    if (activeVehicle?.tankSize === undefined) return null;
+    return convertVolume(
+      activeVehicle.tankSize,
+      activeVehicle.tankSizeUnit ?? unitSystem,
+      unitSystem,
+    );
+  }, [activeVehicle, unitSystem]);
+
   const rangeRecords = useMemo(() => {
     const days = rangeOption(range).days;
     const owned = maintenanceRecords.filter(
@@ -190,8 +207,8 @@ export default function StatsScreen() {
   );
 
   const forecast = useMemo(
-    () => computeForecast(rangeChain, now),
-    [rangeChain, now],
+    () => computeForecast(rangeChain, now, tankCapacity),
+    [rangeChain, now, tankCapacity],
   );
 
   const anomalies = useMemo(
@@ -748,7 +765,11 @@ export default function StatsScreen() {
           co2Kg={co2Kg}
         />
 
-        <ForecastCard forecast={forecast} unitSystem={unitSystem} />
+        <ForecastCard
+          forecast={forecast}
+          unitSystem={unitSystem}
+          tankCapacity={tankCapacity}
+        />
       </ScrollView>
     </View>
   );

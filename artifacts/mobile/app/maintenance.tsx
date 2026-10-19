@@ -30,6 +30,7 @@ import { useMoney } from "@/hooks/useMoney";
 import { useTheme, type Theme } from "@/theme";
 import { todayIso } from "@/utils/analytics";
 import { moneyLabel } from "@/utils/currency";
+import { formatNumber, parseLocalizedNumber } from "@/utils/localeNumber";
 import { getMaintenanceStatus } from "@/utils/maintenance";
 import {
   convertDistance,
@@ -498,8 +499,11 @@ function toneColor(theme: Theme, tone: Tone): string {
 
 function numericError(raw: string): string | null {
   if (raw.trim() === "") return "Required";
-  const value = Number(raw);
-  if (!Number.isFinite(value)) return "Numbers only";
+  // The locale's own parser, not Number(). A user typing "1.234,5" in a
+  // comma-decimal locale got NaN from Number() and was told to type numbers
+  // only, for a perfectly good number.
+  const value = parseLocalizedNumber(raw);
+  if (value === null) return "Numbers only";
   if (value < 0) return "Cannot be negative";
   return null;
 }
@@ -551,15 +555,15 @@ function validateReminder(values: {
   if (values.intervalDistance.trim() === "") {
     errors.distance = "Required";
   } else {
-    const distance = Number(values.intervalDistance);
-    if (!Number.isFinite(distance) || distance <= 0) {
+    const distance = parseLocalizedNumber(values.intervalDistance);
+    if (distance === null || distance <= 0) {
       errors.distance = "Must be above 0";
     }
   }
 
   if (values.intervalMonths.trim() !== "") {
-    const months = Number(values.intervalMonths);
-    if (!Number.isFinite(months) || months <= 0) {
+    const months = parseLocalizedNumber(values.intervalMonths);
+    if (months === null || months <= 0) {
       errors.months = "Must be above 0";
     }
   }
@@ -593,15 +597,15 @@ function validateService(
   const odometer = numericError(values.odometer);
   if (odometer !== null) {
     errors.odometer = odometer;
-  } else if (Number(values.odometer.trim()) <= 0) {
+  } else if ((parseLocalizedNumber(values.odometer.trim()) ?? 0) <= 0) {
     // A blank string would have become 0 rather than NaN, and a service at 0
     // would reset the reminder to look overdue before the car had moved.
     errors.odometer = "Must be above 0";
   }
 
   if (values.cost.trim() !== "") {
-    const cost = Number(values.cost);
-    if (!Number.isFinite(cost) || cost < 0) errors.cost = "Must be 0 or more";
+    const cost = parseLocalizedNumber(values.cost);
+    if (cost === null || cost < 0) errors.cost = "Must be 0 or more";
   }
 
   return errors;
@@ -903,11 +907,16 @@ export default function MaintenanceScreen() {
 
   const [reminderName, setReminderName] = useState("");
   const [intervalDistance, setIntervalDistance] = useState(
-    String(DEFAULT_INTERVAL[unitSystem]),
+    // formatNumber, not String(). String() always emits a period, and the
+    // locale parser reads that period as a group separator in every
+    // comma-decimal locale — so a default of 5000 was seeded as "5000" and
+    // came back as 5000 in the right locale but 5.000 as 5 thousands in the
+    // wrong one.
+    formatNumber(DEFAULT_INTERVAL[unitSystem]),
   );
   const [intervalMonths, setIntervalMonths] = useState("");
   const [lastOdometer, setLastOdometer] = useState(
-    latestOdometer !== null ? String(Math.round(latestOdometer)) : "",
+    latestOdometer !== null ? formatNumber(Math.round(latestOdometer)) : "",
   );
   const [lastServiceDate, setLastServiceDate] = useState(todayIso());
   const [reminderSubmitted, setReminderSubmitted] = useState(false);
@@ -918,7 +927,7 @@ export default function MaintenanceScreen() {
   const [serviceName, setServiceName] = useState(paramReminder?.name ?? "");
   const [serviceDate, setServiceDate] = useState(todayIso());
   const [serviceOdometer, setServiceOdometer] = useState(
-    latestOdometer !== null ? String(Math.round(latestOdometer)) : "",
+    latestOdometer !== null ? formatNumber(Math.round(latestOdometer)) : "",
   );
   const [serviceCost, setServiceCost] = useState("");
   const [serviceVendor, setServiceVendor] = useState("");
@@ -1009,14 +1018,16 @@ export default function MaintenanceScreen() {
     addMaintenanceReminder({
       vehicleId: activeVehicleId,
       name: reminderName.trim(),
-      intervalDistance: Number(intervalDistance),
+      intervalDistance: parseLocalizedNumber(intervalDistance) ?? 0,
       unitSystem,
       lastServiceOdometer:
-        trimmedOdo === "" ? fallbackOdo : Number(trimmedOdo),
+        trimmedOdo === ""
+          ? fallbackOdo
+          : (parseLocalizedNumber(trimmedOdo) ?? fallbackOdo),
       lastServiceDate: lastServiceDate.trim(),
       ...(trimmedMonths === ""
         ? {}
-        : { intervalMonths: Number(trimmedMonths) }),
+        : { intervalMonths: parseLocalizedNumber(trimmedMonths) ?? 0 }),
     });
 
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -1045,7 +1056,7 @@ export default function MaintenanceScreen() {
     // typed in. `completeMaintenance` stores the record — and resets the
     // reminder's interval — in the REMINDER's unit, so a metric app logging
     // against an imperial reminder has to convert on write, not on read.
-    const enteredOdometer = Number(serviceOdometer.trim());
+    const enteredOdometer = parseLocalizedNumber(serviceOdometer.trim()) ?? 0;
     const odometer =
       targetReminder === null
         ? enteredOdometer
@@ -1053,7 +1064,9 @@ export default function MaintenanceScreen() {
     const details = {
       date: serviceDate.trim(),
       odometer,
-      ...(trimmedCost === "" ? {} : { cost: Number(trimmedCost) }),
+      ...(trimmedCost === ""
+        ? {}
+        : { cost: parseLocalizedNumber(trimmedCost) ?? 0 }),
       ...(trimmedVendor === "" ? {} : { vendor: trimmedVendor }),
       ...(serviceNotes.trim() === "" ? {} : { notes: serviceNotes.trim() }),
     };
@@ -1267,7 +1280,7 @@ export default function MaintenanceScreen() {
                 onChange={setLastOdometer}
                 placeholder={
                   latestOdometer !== null
-                    ? String(Math.round(latestOdometer))
+                    ? formatNumber(Math.round(latestOdometer))
                     : "0"
                 }
                 keyboardType="numeric"
@@ -1448,7 +1461,7 @@ export default function MaintenanceScreen() {
                 onChange={setServiceOdometer}
                 placeholder={
                   latestOdometer !== null
-                    ? String(Math.round(latestOdometer))
+                    ? formatNumber(Math.round(latestOdometer))
                     : "0"
                 }
                 keyboardType="numeric"

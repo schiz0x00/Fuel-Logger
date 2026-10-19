@@ -9,7 +9,6 @@ import React, {
 } from "react";
 import {
   ActivityIndicator,
-  Alert,
   Modal,
   Platform,
   Pressable,
@@ -43,6 +42,7 @@ import { useSettings } from "@/context/SettingsContext";
 import { useMoney } from "@/hooks/useMoney";
 import { useTheme } from "@/theme";
 import { parseIsoDate, type DerivedFillUp } from "@/utils/analytics";
+import { confirmDestructive, showAlert } from "@/utils/confirm";
 import { shareCsv } from "@/utils/exportCsv";
 import { loadJSON, queueWrite } from "@/utils/storage";
 import {
@@ -258,41 +258,6 @@ const SEARCH_HEIGHT = 52;
  */
 function iconName(sf: string, feather: string): string {
   return IS_IOS ? sf : feather;
-}
-
-/**
- * Destructive confirmation. `Alert` is a no-op on web, so the browser's own
- * dialog is used there — otherwise Delete would silently do nothing in the
- * build the reviewer is most likely to click around in.
- */
-function confirmDestructive(
-  title: string,
-  message: string,
-  confirmLabel: string,
-  onConfirm: () => void,
-): void {
-  if (IS_WEB) {
-    const host = globalThis as { confirm?: (text: string) => boolean };
-    const ask = host.confirm;
-    if (typeof ask === "function" && ask(`${title}\n\n${message}`)) {
-      onConfirm();
-    }
-    return;
-  }
-  Alert.alert(title, message, [
-    { text: "Cancel", style: "cancel" },
-    { text: confirmLabel, style: "destructive", onPress: onConfirm },
-  ]);
-}
-
-/** Informational alert. `Alert` is a no-op on web, so the browser dialog is used there. */
-function showAlert(title: string, message: string): void {
-  if (IS_WEB) {
-    const host = globalThis as { alert?: (text: string) => void };
-    host.alert?.(`${title}\n\n${message}`);
-    return;
-  }
-  Alert.alert(title, message, [{ text: "OK" }]);
 }
 
 // ─── Screen ─────────────────────────────────────────────────────────────────

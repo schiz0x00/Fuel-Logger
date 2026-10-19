@@ -28,6 +28,7 @@ import { useTheme, type Theme } from "@/theme";
 import { FUEL_TYPE_OPTIONS } from "@/utils/co2";
 import { DEFAULT_FUEL_TYPE, type FuelType } from "@/types";
 import { volumeFullLabel, type UnitSystem } from "@/utils/units";
+import { formatNumber, parseLocalizedNumber } from "@/utils/localeNumber";
 
 /**
  * The vehicle form, for both adding and editing.
@@ -410,7 +411,11 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
     vehicle?.fuelType ?? DEFAULT_FUEL_TYPE,
   );
   const [tankSize, setTankSize] = useState(
-    vehicle?.tankSize !== undefined ? String(vehicle.tankSize) : "",
+    // formatNumber, not String(). String() always emits a period, and the
+    // locale parser reads that period as a group separator in every
+    // comma-decimal locale — so a tank size of 12.5 was seeded as "12.5" and
+    // came back as 125.
+    vehicle?.tankSize !== undefined ? formatNumber(vehicle.tankSize, 2) : "",
   );
   const [tankSizeUnit, setTankSizeUnit] = useState<UnitSystem>(
     vehicle?.tankSizeUnit ?? unitSystem,
@@ -435,8 +440,11 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
   const tankSizeError = useMemo(() => {
     const raw = tankSize.trim();
     if (raw === "" || !(tankSizeTouched || submitted)) return null;
-    const value = Number(raw);
-    if (!Number.isFinite(value)) return "Numbers only";
+    // The locale's own parser, not Number(). A user typing "12,5" in a
+    // comma-decimal locale got NaN from Number(), and was told to type
+    // numbers only.
+    const value = parseLocalizedNumber(raw);
+    if (value === null) return "Numbers only";
     if (value <= 0) return "Must be above 0";
     return null;
   }, [tankSize, tankSizeTouched, submitted]);
@@ -452,17 +460,18 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
     // before the `submitted` update has re-rendered, so a field that was typed
     // into and never blurred validated as empty and was silently dropped.
     const rawTankForSave = tankSize.trim();
-    const parsedForSave = rawTankForSave === "" ? null : Number(rawTankForSave);
+    const parsedForSave =
+      rawTankForSave === "" ? null : parseLocalizedNumber(rawTankForSave);
     const tankInvalid =
       parsedForSave !== null &&
-      !(Number.isFinite(parsedForSave) && parsedForSave > 0);
+      !(parsedForSave > 0);
     if (name.trim() === "" || tankInvalid) {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       return;
     }
 
     const rawTank = tankSize.trim();
-    const parsedTank = rawTank === "" ? NaN : Number(rawTank);
+    const parsedTank = rawTank === "" ? NaN : (parseLocalizedNumber(rawTank) ?? NaN);
     const tankData =
       Number.isFinite(parsedTank) && parsedTank > 0
         ? { tankSize: parsedTank, tankSizeUnit }

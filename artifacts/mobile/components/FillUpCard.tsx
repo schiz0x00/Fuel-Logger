@@ -1,5 +1,6 @@
 import React, { memo, useCallback, useRef } from "react";
-import { Alert, Platform, StyleSheet, View } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
+import { confirmDestructive } from "@/utils/confirm";
 import ReanimatedSwipeable, {
   type SwipeableMethods,
 } from "react-native-gesture-handler/ReanimatedSwipeable";
@@ -227,17 +228,13 @@ function FillUpCardComponent({
 
   const confirmDelete = useCallback(() => {
     swipeRef.current?.close();
-    Alert.alert(
+    // confirmDestructive, not Alert.alert: Alert is a no-op on web, so
+    // "Delete" on a fill-up did nothing at all in the browser build.
+    confirmDestructive(
       "Delete fill-up",
       `Remove the ${dateText} entry of ${volumeText} for ${totalText}? Fuel economy is derived from the gaps between fill-ups, so removing this one changes the figures around it.`,
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Delete",
-          style: "destructive",
-          onPress: () => onDelete(fillUp.id),
-        },
-      ],
+      "Delete",
+      () => onDelete(fillUp.id),
     );
   }, [dateText, fillUp.id, onDelete, totalText, volumeText]);
 

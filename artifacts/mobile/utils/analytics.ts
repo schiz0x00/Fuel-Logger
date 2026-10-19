@@ -654,6 +654,99 @@ export interface MonthlyBucket {
   count: number;
 }
 
+export interface StationPricePoint {
+  /** The stored calendar date of the fill-up. */
+  date: string;
+  /** The price per unit actually paid, in display units. */
+  price: number;
+  /** The volume bought, in display units. */
+  volume: number;
+  /** The money paid, in the user's currency. */
+  cost: number;
+}
+
+/**
+ * The price history of one station, oldest first.
+ *
+ * A station's AVERAGE tells the user what that station costs. A station's
+ * HISTORY tells them whether it is getting more expensive, and whether the
+ * gap between two stations is widening -- which is the thing a user is
+ * actually trying to work out when they ask "where should I fill up?".
+ *
+ * The data was already collected: the station name is on every fill-up, and
+ * the price paid is on every fill-up. This only groups them.
+ */
+export function stationPriceHistory(
+  derived: DerivedFillUp[],
+  station: string,
+): StationPricePoint[] {
+  const target = station.trim().toLowerCase();
+  const points: StationPricePoint[] = [];
+  for (const d of derived) {
+    const name = d.fillUp.station?.trim();
+    if (!name || name.toLowerCase() !== target) continue;
+    points.push({
+      date: d.fillUp.date,
+      price: d.effectivePricePerUnit,
+      volume: d.volume,
+      cost: Number.isFinite(d.fillUp.totalCost) ? d.fillUp.totalCost : 0,
+    });
+  }
+  return points.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+}
+
+/**
+ * How much a station's price has moved, and how much of that is trend rather
+ * than noise.
+ *
+ * The split is by half the range: if the first half of the history and the
+ * second half differ by more than the typical variation, the price moved. A
+ * station that is just noisy reads as "steady", which is the honest answer.
+ */
+export interface StationPriceTrend {
+  /** The average price over the first half of the history. */
+  earlier: number;
+  /** The average price over the second half. */
+  later: number;
+  /** later - earlier. Positive means it got more expensive. */
+  change: number;
+  /** Whether the change is larger than the noise in the history. */
+  isTrend: boolean;
+}
+
+export function stationPriceTrend(
+  points: StationPricePoint[],
+): StationPriceTrend | null {
+  if (points.length < 4) return null;
+  const midpoint = Math.floor(points.length / 2);
+  const earlier = points.slice(0, midpoint);
+  const later = points.slice(midpoint);
+  if (earlier.length === 0 || later.length === 0) return null;
+
+  const mean = (list: StationPricePoint[]): number =>
+    list.reduce((sum, p) => sum + p.price, 0) / list.length;
+  const earlierMean = mean(earlier);
+  const laterMean = mean(later);
+
+  // The noise is how much the individual prices differ from their own
+  // average. If the change is no bigger than that, it is variation, not a
+  // trend, and saying "the price is rising" would be inventing a story.
+  const spread = (list: StationPricePoint[], avg: number): number => {
+    if (list.length === 0) return 0;
+    const total = list.reduce((sum, p) => sum + Math.abs(p.price - avg), 0);
+    return total / list.length;
+  };
+  const noise = (spread(earlier, earlierMean) + spread(later, laterMean)) / 2;
+  const change = laterMean - earlierMean;
+
+  return {
+    earlier: round(earlierMean, 3),
+    later: round(laterMean, 3),
+    change: round(change, 3),
+    isTrend: Math.abs(change) > noise,
+  };
+}
+
 /** Monthly totals, oldest first, with empty months filled in so a chart never lies about a gap. */
 export function bucketByMonth(
   derived: DerivedFillUp[],

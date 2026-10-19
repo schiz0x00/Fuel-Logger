@@ -18,6 +18,7 @@ import { Ownership } from "@/components/stats-Ownership";
 import { RangeControl } from "@/components/stats-RangeControl";
 import { SeriesChart } from "@/components/stats-SeriesChart";
 import { Stations } from "@/components/stats-Stations";
+import { Grades } from "@/components/stats-Grades";
 import {
   type RangeKey,
   type SeriesPoint,
@@ -38,6 +39,9 @@ import {
   computeStats,
   computeOwnership,
   type DerivedFillUp,
+  stationPriceHistory,
+  stationPriceTrend,
+  summariseGrades,
   summariseStations,
 } from "@/utils/analytics";
 import { computeForecast } from "@/utils/forecast";
@@ -188,6 +192,31 @@ export default function StatsScreen() {
       unitSystem,
     );
   }, [activeVehicle, unitSystem]);
+
+  /**
+   * The price trend of each station in the range.
+   *
+   * A station's average says what it costs; its trend says whether that is
+   * getting worse. Both are worth knowing when the question is "where should
+   * I fill up?", and the data is already collected.
+   */
+  const stationTrends = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof stationPriceTrend>>();
+    for (const station of stations) {
+      map.set(station.station, stationPriceTrend(stationPriceHistory(rangeChain, station.station)));
+    }
+    return map;
+  }, [stations, rangeChain]);
+
+  const trendFor = useCallback(
+    (station: string) => stationTrends.get(station) ?? null,
+    [stationTrends],
+  );
+
+  // The fuel-grade rollup. It was implemented and tested from the start
+  // and displayed nowhere -- the grade was captured on every fill-up,
+  // grouped, priced, and then thrown away.
+  const grades = useMemo(() => summariseGrades(rangeChain), [rangeChain]);
 
   const rangeRecords = useMemo(() => {
     const days = rangeOption(range).days;
@@ -754,10 +783,13 @@ export default function StatsScreen() {
           formatValue={formatUnit}
         />
 
+        <Grades grades={grades} unitSystem={unitSystem} />
+
         <Stations
           stations={stations}
           unitSystem={unitSystem}
           totalVolume={rangeStats.totalVolume}
+          trendFor={trendFor}
         />
 
         <Ownership

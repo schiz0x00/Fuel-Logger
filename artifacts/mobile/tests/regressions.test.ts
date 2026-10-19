@@ -23,6 +23,7 @@ import {
 import type { FillUp } from "@/types";
 import { parseBackup, normalizeSettings } from "@/utils/dataValidation";
 import { computeForecast } from "@/utils/forecast";
+import { stationPriceHistory, stationPriceTrend } from "@/utils/analytics";
 import {
   decimalSeparator,
   formatNumber,
@@ -332,6 +333,50 @@ test("a partial fill-up changes the fuel level", () => {
     Math.abs((forecast.rangeRemaining ?? 0) - 275) < 1e-6,
     "expected 275 miles of range, got " + forecast.rangeRemaining,
   );
+});
+
+test("a station's price trend is told apart from noise", () => {
+  // A station's average says what it costs; its trend says whether that is
+  // getting worse. A difference no larger than the variation in the history
+  // is noise, and calling it a rise would be inventing a story.
+  const rising = deriveChain(
+    [
+      f({ odometer: 0, station: "Shell", pricePerUnit: 3.0, totalCost: 30, date: "2026-01-01" }),
+      f({ odometer: 300, station: "Shell", pricePerUnit: 3.1, totalCost: 31, date: "2026-01-02" }),
+      f({ odometer: 600, station: "Shell", pricePerUnit: 3.4, totalCost: 34, date: "2026-01-03" }),
+      f({ odometer: 900, station: "Shell", pricePerUnit: 3.6, totalCost: 36, date: "2026-01-04" }),
+    ],
+    "imperial",
+  );
+  const rise = stationPriceTrend(stationPriceHistory(rising, "Shell"));
+  assert.ok(rise !== null);
+  assert.equal(rise.isTrend, true, "a clear rise is a trend");
+  assert.ok(rise.change > 0, "and it went up");
+
+  // Big swings, no direction.
+  const noisy = deriveChain(
+    [
+      f({ odometer: 0, station: "Shell", pricePerUnit: 3.0, totalCost: 30, date: "2026-01-01" }),
+      f({ odometer: 300, station: "Shell", pricePerUnit: 3.6, totalCost: 36, date: "2026-01-02" }),
+      f({ odometer: 600, station: "Shell", pricePerUnit: 3.1, totalCost: 31, date: "2026-01-03" }),
+      f({ odometer: 900, station: "Shell", pricePerUnit: 3.5, totalCost: 35, date: "2026-01-04" }),
+    ],
+    "imperial",
+  );
+  const noise = stationPriceTrend(stationPriceHistory(noisy, "Shell"));
+  assert.ok(noise !== null);
+  assert.equal(noise.isTrend, false, "swinging around is not a trend");
+});
+
+test("a station's price history needs enough points to judge", () => {
+  const few = deriveChain(
+    [
+      f({ odometer: 0, station: "Shell", pricePerUnit: 3.0, totalCost: 30, date: "2026-01-01" }),
+      f({ odometer: 300, station: "Shell", pricePerUnit: 3.4, totalCost: 34, date: "2026-01-02" }),
+    ],
+    "imperial",
+  );
+  assert.equal(stationPriceTrend(stationPriceHistory(few, "Shell")), null);
 });
 
 test("the fuel level is not guessed when it cannot be known", () => {

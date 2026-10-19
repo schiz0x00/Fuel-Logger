@@ -5,7 +5,7 @@ import { Card, EmptyState } from "@/components/ui";
 import { DecoIcon, iconName } from "@/components/stats-Deco";
 import { number } from "@/components/stats-utils";
 import { useMoney } from "@/hooks/useMoney";
-import type { StationSummary } from "@/utils/analytics";
+import type { StationPriceTrend, StationSummary } from "@/utils/analytics";
 import { volumeLabel, type UnitSystem } from "@/utils/units";
 import { useTheme } from "@/theme";
 
@@ -25,11 +25,21 @@ function StationsImpl({
   stations,
   unitSystem,
   totalVolume,
+  trendFor,
 }: {
   stations: StationSummary[];
   unitSystem: UnitSystem;
   /** Volume in range, used to turn a per-unit gap into money. */
   totalVolume: number;
+  /**
+   * The price trend of a station, or null when it has no history to judge.
+   *
+   * A station's average says what it costs. Its trend says whether that is
+   * getting worse -- which is the question a user is really asking when
+   * they compare two stations, because a station that is climbing will pass
+   * the other one in a few months.
+   */
+  trendFor: (station: string) => StationPriceTrend | null;
 }) {
   const theme = useTheme();
   const { formatCompact, formatUnit } = useMoney();
@@ -83,6 +93,18 @@ function StationsImpl({
         {ranked.slice(0, 5).map((station, i) => {
           const isCheapest = i === 0;
           const isDearest = i === ranked.length - 1 && ranked.length > 1;
+          const trend = trendFor(station.station);
+          // Only a TREND is reported. A difference that is no larger than the
+          // variation in the history is noise, and calling it a rise would be
+          // inventing a story about the user's money.
+          const trendText =
+            trend === null
+              ? null
+              : !trend.isTrend
+                ? "price steady"
+                : trend.change > 0
+                  ? `${formatUnit(trend.change)} pricier than before`
+                  : `${formatUnit(Math.abs(trend.change))} cheaper than before`;
           return (
             <View
               key={station.station}
@@ -156,6 +178,23 @@ function StationsImpl({
                     {`${formatUnit(station.lowestPrice)}–${formatUnit(
                       station.highestPrice,
                     )} range`}
+                  </Text>
+                ) : null}
+                {trendText !== null ? (
+                  <Text
+                    style={[
+                      theme.type.micro,
+                      {
+                        color:
+                          trend === null || !trend.isTrend
+                            ? theme.colors.textTertiary
+                            : trend.change > 0
+                              ? theme.colors.warning
+                              : theme.colors.good,
+                      },
+                    ]}
+                  >
+                    {trendText}
                   </Text>
                 ) : null}
               </View>

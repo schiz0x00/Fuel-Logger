@@ -22,9 +22,12 @@ import { useTheme } from "@/theme";
 function ForecastCardImpl({
   forecast,
   unitSystem,
+  tankCapacity,
 }: {
   forecast: ForecastResult;
   unitSystem: UnitSystem;
+  /** The vehicle's tank capacity in display units, or null if unknown. */
+  tankCapacity: number | null;
 }) {
   const theme = useTheme();
   const money = useMoney();
@@ -135,6 +138,37 @@ function ForecastCardImpl({
         ) : null}
       </View>
 
+      {forecast.fuelLevel !== null && tankCapacity !== null ? (
+        <View
+          style={[
+            styles.tankRow,
+            {
+              backgroundColor: theme.colors.fill,
+              borderRadius: theme.radius.md,
+            },
+          ]}
+        >
+          <View style={styles.tankText}>
+            <Text style={[theme.type.subhead, { color: theme.colors.text }]}>
+              {`About ${Math.round(forecast.fuelLevel * 100)}% of the tank left`}
+            </Text>
+            <Text
+              style={[
+                theme.type.caption,
+                { color: theme.colors.textSecondary },
+              ]}
+            >
+              {forecast.rangeRemaining !== null
+                ? `That is roughly ${number(forecast.rangeRemaining)} ${dist} of range, from a ${number(
+                    tankCapacity,
+                    1,
+                  )} ${vol} tank.`
+                : `A full tank is ${number(tankCapacity, 1)} ${vol}.`}
+            </Text>
+          </View>
+        </View>
+      ) : null}
+
       <Text
         style={[
           theme.type.caption,
@@ -165,4 +199,6 @@ const styles = StyleSheet.create({
   badge: { paddingHorizontal: 14, paddingVertical: 10, alignItems: "center", gap: 2 },
   stats: { flexDirection: "row", marginTop: 16, gap: 12 },
   statCell: { flex: 1 },
+  tankRow: { marginTop: 16, padding: 12, gap: 2 },
+  tankText: { gap: 2 },
 });

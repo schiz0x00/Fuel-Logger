@@ -1,4 +1,4 @@
-import React, { memo } from "react";
+import React, { memo, useMemo } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
 import { Card, Stat } from "@/components/ui";
@@ -7,7 +7,7 @@ import { number } from "@/components/stats-utils";
 import { useMoney } from "@/hooks/useMoney";
 import { co2ToEquivKm, co2ToTrees, formatCo2 } from "@/utils/co2";
 import type { OwnershipCost } from "@/utils/analytics";
-import { distanceLabel, type UnitSystem } from "@/utils/units";
+import { distanceLabel, kmToMiles, type UnitSystem } from "@/utils/units";
 import { useTheme } from "@/theme";
 
 /**
@@ -40,6 +40,19 @@ function OwnershipImpl({
   const { format, formatUnit } = useMoney();
   const dist = distanceLabel(unitSystem);
   const per = `per ${dist}`;
+
+  // The emission factor is per kilometre, so the equivalent distance comes
+  // back in kilometres and is converted to the display unit. It used to be
+  // printed with a hardcoded "km", so a US user was told their emissions
+  // equalled "the same as driving 4,200 km in an average car" while the
+  // sentence above them was in miles.
+  const equivDistance = useMemo(
+    () =>
+      unitSystem === "metric"
+        ? co2ToEquivKm(co2Kg)
+        : kmToMiles(co2ToEquivKm(co2Kg)),
+    [co2Kg, unitSystem],
+  );
 
   if (ownership.totalPerDistance === null) {
     return (
@@ -195,8 +208,8 @@ function OwnershipImpl({
               co2ToTrees(co2Kg),
               0,
             )} trees' worth for a year, or the same as driving ${number(
-              co2ToEquivKm(co2Kg),
-            )} km in an average car.`
+              equivDistance,
+            )} ${dist} in an average car.`
           : "No emissions estimated yet — log a fill-up to see the equivalent in trees and driving distance."}
       </Text>
     </Card>

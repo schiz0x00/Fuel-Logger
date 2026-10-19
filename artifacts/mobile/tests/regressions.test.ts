@@ -22,6 +22,7 @@ import {
 } from "@/utils/analytics";
 import type { FillUp } from "@/types";
 import { parseBackup, normalizeSettings } from "@/utils/dataValidation";
+import { computeForecast } from "@/utils/forecast";
 import {
   decimalSeparator,
   formatNumber,
@@ -295,6 +296,56 @@ test("the locale parser reads the locale's own separator", () => {
   const separator = decimalSeparator();
   const typed = separator === "," ? "120,50" : "120.50";
   assert.equal(parseLocalizedNumber(typed), 120.5);
+});
+
+console.log("\nF-14 — the tank size is used, not just stored");
+
+test("the fuel level is known once there is a full tank and a measured interval", () => {
+  // A 12-gallon tank, 300 miles on 12 gallons, so 25 miles per gallon.
+  // Just filled: a full tank, and 300 miles of range.
+  const chain = deriveChain(
+    [f({ odometer: 0, volume: 12, date: "2026-01-01" }),
+     f({ odometer: 300, volume: 12, date: "2026-01-15" })],
+    "imperial",
+  );
+  const forecast = computeForecast(chain, Date.parse("2026-01-20"), 12);
+  assert.equal(forecast.fuelLevel, 1, "the tank was just filled");
+  assert.equal(forecast.rangeRemaining, 300, "300 miles of range");
+});
+
+test("a partial fill-up changes the fuel level", () => {
+  // 150 miles since the full tank, at 25 mpg, is 6 gallons burned. A 5
+  // gallon top-up leaves 12 - 6 + 5 = 11 gallons, which is 11/12 of the tank.
+  const chain = deriveChain(
+    [f({ odometer: 0, volume: 12, date: "2026-01-01" }),
+     f({ odometer: 300, volume: 12, date: "2026-01-15" }),
+     f({ odometer: 450, volume: 5, isPartial: true, date: "2026-01-20" })],
+    "imperial",
+  );
+  const forecast = computeForecast(chain, Date.parse("2026-01-21"), 12);
+  assert.ok(forecast.fuelLevel !== null);
+  assert.ok(
+    Math.abs((forecast.fuelLevel ?? 0) - 11 / 12) < 1e-9,
+    "expected 11/12 of the tank, got " + forecast.fuelLevel,
+  );
+  assert.ok(
+    Math.abs((forecast.rangeRemaining ?? 0) - 275) < 1e-6,
+    "expected 275 miles of range, got " + forecast.rangeRemaining,
+  );
+});
+
+test("the fuel level is not guessed when it cannot be known", () => {
+  // No tank size: there is no capacity to be a fraction of.
+  const chain = deriveChain(
+    [f({ odometer: 0, volume: 12, date: "2026-01-01" }),
+     f({ odometer: 300, volume: 12, date: "2026-01-15" })],
+    "imperial",
+  );
+  assert.equal(computeForecast(chain, Date.now(), null).fuelLevel, null);
+
+  // A tank size but no measured interval: nothing says what was burned.
+  const single = deriveChain([f({ odometer: 0, volume: 12, date: "2026-01-01" })], "imperial");
+  assert.equal(computeForecast(single, Date.now(), 12).fuelLevel, null);
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

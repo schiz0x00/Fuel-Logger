@@ -1345,6 +1345,35 @@ function LogForm({ record }: { record: FillUp | null }) {
     return null;
   }, [volumeInput, volume, volLabel]);
 
+  /**
+   * The vehicle's tank capacity, in the DISPLAY unit system.
+   *
+   * `tankSize` is stored with its own unit tag, exactly like an odometer
+   * reading, so it has to be converted rather than read. Until now it was
+   * captured, validated, stored, exported and never read at all — a form
+   * field the user filled in for nothing.
+   */
+  const tankCapacity = useMemo(() => {
+    if (activeVehicle?.tankSize === undefined) return null;
+    return convertVolume(
+      activeVehicle.tankSize,
+      activeVehicle.tankSizeUnit ?? unitSystem,
+      unitSystem,
+    );
+  }, [activeVehicle, unitSystem]);
+
+  /**
+ * A fill-up larger than the tank is a data-entry mistake, not a journey.
+   *
+   * It used to be undetectable: the app had the tank size and never used
+   * it. A typo in the volume field — 150 gallons into a 15-gallon tank —
+   * then poisoned the fuel economy of every tank after it.
+   */
+  const overTankCapacity = useMemo(() => {
+    if (tankCapacity === null || volume === null || volume <= 0) return false;
+    return volume > tankCapacity * 1.01;
+  }, [tankCapacity, volume]);
+
   const priceError = useMemo(() => {
     if (priceInput.trim() === "") return `Enter the price per ${volLabel}.`;
     if (price === null) return "That is not a number.";
@@ -1741,7 +1770,13 @@ function LogForm({ record }: { record: FillUp | null }) {
               }}
               placeholder={unitSystem === "imperial" ? "12.5" : "47.3"}
               numeric
-              hint={volumeError !== null ? undefined : `Fuel added, in ${volLabel}`}
+              hint={
+                volumeError !== null
+                  ? undefined
+                  : overTankCapacity
+                    ? `More than the ${formatNumber(tankCapacity ?? 0, 1)} ${volLabel} tank`
+                    : `Fuel added, in ${volLabel}`
+              }
               error={showVolumeError ? volumeError : null}
               onBlur={() => setTouched((t) => ({ ...t, volume: true }))}
               returnKeyType="next"
@@ -1749,6 +1784,14 @@ function LogForm({ record }: { record: FillUp | null }) {
               inputRef={volumeRef}
             />
           </FieldRow>
+
+          {overTankCapacity ? (
+            <FieldRow divided>
+              <Note tone="warning" icon={icon("exclamationmark.triangle", "alert-triangle")}>
+                {`That is more than the ${formatNumber(tankCapacity ?? 0, 1)} ${volLabel} tank of ${activeVehicle.name}. Check the volume \u2014 a number this large will distort the fuel economy of the tanks after it.`}
+              </Note>
+            </FieldRow>
+          ) : null}
 
           <FieldRow divided>
             <Field

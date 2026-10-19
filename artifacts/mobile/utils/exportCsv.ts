@@ -3,116 +3,18 @@ import { Platform } from "react-native";
 import { buildBackup, type BackupFile } from "@/utils/dataValidation";
 import type { DerivedFillUp } from "@/utils/analytics";
 import type { PersistedSettings } from "@/types";
-import { DEFAULT_CURRENCY, isSupportedCurrency } from "@/utils/currency";
-import {
-  distanceLabel,
-  efficiencyLabel,
-  priceLabel,
-  volumeLabel,
-  type UnitSystem,
-} from "@/utils/units";
+import { buildCsv } from "@/utils/csv";
+import type { UnitSystem } from "@/utils/units";
 
 /**
  * Export.
  *
- * Economy is included from the DERIVED chain, not from the record, so a
- * spreadsheet never disagrees with what the app shows.
- *
- * Every value on a `DerivedFillUp` has already been converted to the display
- * unit, so the column headers are labelled from that same unit. Labelling them
- * from a record's STORED unit instead put kilometres under a "mi" header the
- * moment the user logged in one system and displayed in the other.
- *
- * Costs travel as bare numbers — a spreadsheet has to be able to sum them —
- * so the file states the currency in its own column. Without it a € export
- * and a $ export were byte-identical, and the only thing telling them apart
- * was a number nobody could place.
+ * The CSV itself is built in utils/csv.ts, which is pure and has no React
+ * Native dependency. This module owns the part that needs a device: writing
+ * the file and handing it to the share sheet.
  */
 
-function escapeCell(val: string | number | null | undefined): string {
-  if (val === null || val === undefined) return "";
-  const s = String(val);
-  let out = s;
-  if (s.includes(",") || s.includes('"') || s.includes("\n")) {
-    out = `"${s.replace(/"/g, '""')}"`;
-  }
-  // Formula injection: a cell beginning with = + - @ is executed by Excel and
-  // Sheets. A user-supplied station name must never become a live formula.
-  if (/^[=+\-@\t\r]/.test(s)) out = `'${out}`;
-  return out;
-}
-
-function num(n: number | null | undefined, digits: number): string {
-  return typeof n === "number" && Number.isFinite(n) ? n.toFixed(digits) : "";
-}
-
-function row(...cells: (string | number | null | undefined)[]): string {
-  return cells.map(escapeCell).join(",");
-}
-
-/**
- * `currency` is required, not defaulted. A default made a forgotten argument
- * silent: one call site omitted it and every exported file said `USD` whatever
- * the user had picked. A compile error is the cheap way to say that.
- */
-export function buildCsv(
-  rows: DerivedFillUp[],
-  displayUnit: UnitSystem,
-  currency: string,
-): string {
-  // An unrecognised code would put a blank in the only column saying what the
-  // money is in, which is worse than naming a real currency.
-  const money = isSupportedCurrency(currency) ? currency : DEFAULT_CURRENCY;
-
-  const header = row(
-    "Date",
-    "Odometer",
-    "Distance Unit",
-    "Distance Since Full Tank",
-    "Volume",
-    "Volume Unit",
-    "Price Per Unit",
-    "Price Unit",
-    "Currency",
-    "Total Cost",
-    "Efficiency",
-    "Efficiency Unit",
-    "Full Tank",
-    "Flagged",
-    "Station",
-    "Fuel Grade",
-    "Trip",
-    "Notes",
-    "Vehicle ID",
-  );
-
-  const body = rows.map((d) =>
-    row(
-      d.fillUp.date,
-      num(d.odometer, 1),
-      distanceLabel(displayUnit),
-      num(d.distance, 1),
-      num(d.volume, 3),
-      volumeLabel(displayUnit),
-      num(d.pricePerUnit, 4),
-      priceLabel(displayUnit),
-      money,
-      num(d.fillUp.totalCost, 2),
-      num(d.efficiency, 2),
-      d.efficiency === null ? "" : efficiencyLabel(displayUnit),
-      d.isFullTank ? "yes" : "partial",
-      d.isAnomaly ? "check reading" : "",
-      d.fillUp.station ?? "",
-      d.fillUp.fuelGrade ?? "",
-      d.fillUp.tripId ?? "",
-      d.fillUp.notes,
-      d.fillUp.vehicleId,
-    ),
-  );
-
-  // Prepend a BOM so Excel opens UTF-8 station names correctly.
-  return "﻿" + [header, ...body].join("\r\n");
-}
+export { buildCsv };
 
 async function writeAndShare(
   contents: string,

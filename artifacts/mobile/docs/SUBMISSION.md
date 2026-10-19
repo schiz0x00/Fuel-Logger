@@ -95,6 +95,11 @@ These are not guessable from the source and should be checked on hardware:
 5. **Import** with a deliberately corrupt backup, to confirm the rejection
    report is shown rather than a silent partial write.
 6. **First run** on a clean install: onboarding → add vehicle → log a fill-up.
+7. **A failed read.** The Dashboard, History and Stats read the history from
+   device storage. If that read fails, the screen must say so and offer a
+   retry rather than showing an empty history that is indistinguishable from
+   a user who has not logged anything. Check it on a device by filling the
+   device storage and then restoring it.
 
 ## 7. Things deliberately not done
 

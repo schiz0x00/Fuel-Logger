@@ -131,6 +131,28 @@ The findings that were defects have been fixed. The roadmap items that were
 new features are deliberately not all built — see the roadmap's own
 "Deferred" section for what was left out and why.
 
+### What was deliberately not built
+
+Six roadmap items were left out, and the reason is not the same for all of
+them, so the audit records it separately for each:
+
+- **A product position, decided on purpose:** a home-screen widget (T-23),
+  cloud sync (T-25), and string localisation (T-26). Cloud sync in
+  particular reverses the app's strongest competitive claim and needs the
+  privacy policy rewritten, so it should be decided by a person rather
+  than arrived at by drift.
+- **A scope decision worth confirming:** **CSV import (T-18)** — the app
+  exports a 21-column CSV and can only import its own JSON, so there is no
+  way in for a user migrating from another app. The validation and column
+  contracts already exist; only the reader is missing. **This is the first
+  thing to build next.** Also the **form extraction (T-11)**, which is half
+  done: `Field` is still implemented four times.
+- **A file picker for import.** Paste-only today, and the import sheet says
+  so. `expo-file-system` is already a dependency.
+
+None of these are correctness defects. They are the cost of having fixed
+the defects first.
+
 ## Things that look wrong but are not
 
 - **Runtime packages in `devDependencies`.** Correct for Expo: Metro bundles

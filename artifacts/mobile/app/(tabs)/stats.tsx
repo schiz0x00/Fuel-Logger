@@ -19,6 +19,7 @@ import { RangeControl } from "@/components/stats-RangeControl";
 import { SeriesChart } from "@/components/stats-SeriesChart";
 import { Stations } from "@/components/stats-Stations";
 import { Grades } from "@/components/stats-Grades";
+import { DataQuality } from "@/components/stats-DataQuality";
 import {
   type RangeKey,
   type SeriesPoint,
@@ -39,6 +40,8 @@ import {
   computeStats,
   computeOwnership,
   type DerivedFillUp,
+  findDuplicateFillUps,
+  isFutureDated,
   stationPriceHistory,
   stationPriceTrend,
   summariseGrades,
@@ -246,6 +249,21 @@ export default function StatsScreen() {
   const anomalies = useMemo(
     () => rangeChain.filter((d) => d.isAnomaly),
     [rangeChain],
+  );
+
+  // Fill-ups that look like the same entry recorded twice, and ones dated
+  // in the future. Neither is deleted automatically -- the user decides.
+  const duplicates = useMemo(
+    () => findDuplicateFillUps(rangeChain),
+    [rangeChain],
+  );
+
+  const futureDated = useMemo(
+    () =>
+      rangeChain
+        .filter((d) => isFutureDated(d.fillUp.date, now))
+        .map((d) => d.fillUp.date),
+    [rangeChain, now],
   );
 
   const anomalyIndices = useMemo(() => {
@@ -690,6 +708,12 @@ export default function StatsScreen() {
         <Anomalies
           anomalies={anomalies}
           unitSystem={unitSystem}
+          onReview={openHistory}
+        />
+
+        <DataQuality
+          duplicates={duplicates}
+          futureDated={futureDated}
           onReview={openHistory}
         />
 

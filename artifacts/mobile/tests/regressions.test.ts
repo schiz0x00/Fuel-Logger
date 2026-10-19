@@ -23,7 +23,7 @@ import {
 import type { FillUp } from "@/types";
 import { parseBackup, normalizeSettings } from "@/utils/dataValidation";
 import { computeForecast } from "@/utils/forecast";
-import { stationPriceHistory, stationPriceTrend } from "@/utils/analytics";
+import { findDuplicateFillUps, isFutureDated, stationPriceHistory, stationPriceTrend } from "@/utils/analytics";
 import {
   decimalSeparator,
   formatNumber,
@@ -409,6 +409,48 @@ test("the fuel level is not guessed when it cannot be known", () => {
   // A tank size but no measured interval: nothing says what was burned.
   const single = deriveChain([f({ odometer: 0, volume: 12, date: "2026-01-01" })], "imperial");
   assert.equal(computeForecast(single, Date.now(), 12).fuelLevel, null);
+});
+
+console.log("\nData quality — the rules the app had no rule for");
+
+test("a fill-up recorded twice is found, and not deleted", () => {
+  // A double-tapped Save, or a backup imported twice, leaves two identical
+  // records. They do not break the tank-to-tank accounting -- a zero-mile
+  // interval is ignored -- but they both count toward spend.
+  const chain = deriveChain(
+    [
+      f({ odometer: 1000, date: "2026-01-01" }),
+      f({ odometer: 1000, date: "2026-01-01" }),
+      f({ odometer: 1300, date: "2026-01-15" }),
+    ],
+    "imperial",
+  );
+  const duplicates = findDuplicateFillUps(chain);
+  assert.equal(duplicates.length, 1, "exactly the repeated entry");
+  assert.equal(duplicates[0].date, "2026-01-01");
+  // The records are still in the chain: the user decides, not the app.
+  assert.equal(chain.length, 3, "nothing was removed");
+});
+
+test("two different fill-ups on one day are not duplicates", () => {
+  // The same odometer reading is what makes it a duplicate. Two fills at
+  // different readings are two visits.
+  const chain = deriveChain(
+    [
+      f({ odometer: 1000, date: "2026-01-01" }),
+      f({ odometer: 1100, date: "2026-01-01" }),
+      f({ odometer: 1300, date: "2026-01-15" }),
+    ],
+    "imperial",
+  );
+  assert.equal(findDuplicateFillUps(chain).length, 0);
+});
+
+test("a fill-up dated in the future is noticed", () => {
+  const now = Date.parse("2026-01-10T12:00:00");
+  assert.equal(isFutureDated("2026-02-01", now), true);
+  assert.equal(isFutureDated("2026-01-10", now), false, "today is not the future");
+  assert.equal(isFutureDated("2026-01-01", now), false);
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

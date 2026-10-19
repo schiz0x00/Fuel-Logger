@@ -653,6 +653,78 @@ export interface MonthlyBucket {
   count: number;
 }
 
+export interface DuplicateFillUp {
+  /** The id of the record that appears to be a duplicate. */
+  id: string;
+  /** The id of the record it duplicates. */
+  ofId: string;
+  /** The date both records share. */
+  date: string;
+}
+
+/**
+ * Fill-ups that look like the same entry recorded twice.
+ *
+ * There is no automatic deletion, because there is no way to be sure: a user
+ * who genuinely filled twice on the same day, at the same odometer, for the
+ * same volume, has done something rare but not impossible. So this is a
+ * WARNING, surfaced to the user, and the records keep counting toward spend
+ * until the user acts.
+ *
+ * The match is deliberately strict -- same vehicle, same date, same odometer,
+ * same volume -- because a looser rule would flag a legitimate pair of
+ * top-ups. The odometer is what makes it a duplicate rather than two
+ * visits: two fills at the same odometer reading are the same visit.
+ */
+export function findDuplicateFillUps(
+  derived: DerivedFillUp[],
+): DuplicateFillUp[] {
+  const seen = new Map<string, DerivedFillUp>();
+  const duplicates: DuplicateFillUp[] = [];
+  for (const d of derived) {
+    const key = [
+      d.fillUp.vehicleId,
+      d.fillUp.date,
+      d.odometer.toFixed(3),
+      d.volume.toFixed(3),
+    ].join("|");
+    const previous = seen.get(key);
+    if (previous === undefined) {
+      seen.set(key, d);
+      continue;
+    }
+    duplicates.push({
+      id: d.fillUp.id,
+      ofId: previous.fillUp.id,
+      date: d.fillUp.date,
+    });
+  }
+  return duplicates;
+}
+
+/**
+ * Whether a fill-up is dated in the future.
+ *
+ * The calendar disables future days in the picker, but an IMPORTED backup can
+ * carry a future date and it is accepted. A future record has no odometer
+ * reading behind it, so it cannot be measured against, and it skews the
+ * fill interval and the forecast.
+ *
+ * This is a warning rather than a rejection: a user travelling east across
+ * a date line, or who plans a fill-up ahead of time, has a legitimate reason
+ * for a date that is "tomorrow" in the app's timezone.
+ */
+export function isFutureDated(
+  date: string,
+  now: number = Date.now(),
+): boolean {
+  const parsed = parseIsoDate(date);
+  if (!parsed) return false;
+  // The whole day counts as "today", so a record dated today is never
+  // "in the future" however late the user logs it.
+  return parsed.getTime() > now + 86_400_000 - 1;
+}
+
 export interface StationPricePoint {
   /** The stored calendar date of the fill-up. */
   date: string;

@@ -432,7 +432,6 @@ export function trustedAverageFillDistance(
   let previousOdometer: number | null = null;
   for (const d of chain) {
     if (!d.isFullTank || d.isAnomaly) continue;
-    if (d.distance === null) continue;
     if (previousOdometer !== null) {
       const gap = d.odometer - previousOdometer;
       if (gap > 1) gaps.push(gap);

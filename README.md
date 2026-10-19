@@ -133,8 +133,9 @@ new features are deliberately not all built — see the roadmap's own
 
 ### What was deliberately not built
 
-Six roadmap items were left out, and the reason is not the same for all of
-them, so the audit records it separately for each:
+Five roadmap items were left out, plus one UX gap that was never on the
+roadmap, and the reason is not the same for all of them, so the audit
+records it separately for each:
 
 - **A product position, decided on purpose:** a home-screen widget (T-23),
   cloud sync (T-25), and string localisation (T-26). Cloud sync in

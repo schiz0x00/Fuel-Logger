@@ -819,7 +819,8 @@ const PREVIEW_WAITING_COPY = {
   partial: "A partial fill has no economy reading of its own.",
   odometer: "Enter the odometer and the volume to see the economy this fill-up will record.",
   volume: "Enter the volume to see the economy this fill-up will record.",
-  "first-tank": "This is the first full tank on record. Economy starts from the next one.",
+  "first-tank":
+    "This is the first full tank on record. Log your next fill-up — the distance between the two is where your fuel economy comes from.",
   "no-interval":
     "This reading is not above your last full tank, so there is no distance to measure yet.",
 } as const;
@@ -1957,8 +1958,8 @@ function LogForm({ record }: { record: FillUp | null }) {
             </View>
             <Txt variant="caption" color="textTertiary" style={styles.explainer}>
               {isPartial
-                ? "A top-up that does not empty the tank. Its fuel is added to the next full tank, so it records no economy of its own."
-                : "A full tank ends a measurement interval — this is what produces an economy reading."}
+                ? "Use this when you topped up without emptying the tank. The fuel is carried into your next full tank, so it records no economy of its own."
+                : "Use this when you filled the tank to the top. A full tank ends a measurement interval — this is what produces an economy reading."}
             </Txt>
           </FieldRow>
         </FieldGroup>

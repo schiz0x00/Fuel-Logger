@@ -115,6 +115,12 @@ function StationsImpl({
                   station.avgPricePerUnit,
                 )} per ${unitWord} across ${station.count} fill-ups. ${
                   isCheapest ? "Cheapest." : isDearest ? "Most expensive." : ""
+                }${
+                  station.count > 1
+                    ? ` Price range ${formatUnit(
+                        station.lowestPrice,
+                      )} to ${formatUnit(station.highestPrice)}.`
+                    : ""
                 }`}
               >
                 <Text
@@ -140,6 +146,18 @@ function StationsImpl({
                       ? "▲ highest"
                       : `${number(station.totalVolume, 1)} ${vol} bought`}
                 </Text>
+                {station.count > 1 ? (
+                  <Text
+                    style={[
+                      theme.type.micro,
+                      { color: theme.colors.textTertiary },
+                    ]}
+                  >
+                    {`${formatUnit(station.lowestPrice)}–${formatUnit(
+                      station.highestPrice,
+                    )} range`}
+                  </Text>
+                ) : null}
               </View>
             </View>
           );

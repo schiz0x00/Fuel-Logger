@@ -504,29 +504,33 @@ export interface StationSummary {
   totalVolume: number;
   totalCost: number;
   avgPricePerUnit: number;
+  /** The cheapest unit price paid at this station. */
   lowestPrice: number;
+  /** The dearest unit price paid at this station. */
   highestPrice: number;
-  /** Lower is better: the user's cheapest unit price here. */
-  bestPrice: number;
 }
 
 export function summariseStations(
   derived: DerivedFillUp[],
   limit = 8,
 ): StationSummary[] {
-  const map = new Map<string, { vols: number[]; costs: number[] }>();
+  const map = new Map<string, { vols: number[]; costs: number[]; prices: number[] }>();
 
   for (const d of derived) {
     const name = d.fillUp.station?.trim();
     if (!name) continue;
-    const entry = map.get(name) ?? { vols: [], costs: [] };
+    const entry = map.get(name) ?? { vols: [], costs: [], prices: [] };
     entry.vols.push(d.volume);
     entry.costs.push(Number.isFinite(d.fillUp.totalCost) ? d.fillUp.totalCost : 0);
+    // The unit price is the record's own price per unit, converted to the
+    // display system — not the average, which is what this list is ranked by.
+    // It is the price the user actually paid on that day.
+    entry.prices.push(d.pricePerUnit);
     map.set(name, entry);
   }
 
   const out: StationSummary[] = [];
-  for (const [station, { vols, costs }] of map) {
+  for (const [station, { vols, costs, prices }] of map) {
     const totalVolume = vols.reduce((a, b) => a + b, 0);
     const totalCost = costs.reduce((a, b) => a + b, 0);
     if (totalVolume <= 0) continue;
@@ -536,9 +540,8 @@ export function summariseStations(
       totalVolume: round(totalVolume, 2),
       totalCost: round(totalCost, 2),
       avgPricePerUnit: round(totalCost / totalVolume, 3),
-      lowestPrice: 0,
-      highestPrice: 0,
-      bestPrice: round(totalCost / totalVolume, 3),
+      lowestPrice: round(Math.min(...prices), 3),
+      highestPrice: round(Math.max(...prices), 3),
     });
   }
 

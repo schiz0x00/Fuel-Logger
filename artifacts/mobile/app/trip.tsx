@@ -1,5 +1,10 @@
 import * as Haptics from "expo-haptics";
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
+// PINNED TO expo-router 57.0.28. Not re-exported from the package root,
+// and expo-router's package.json has no "exports" field, so deep paths are
+// not gated by semver: an upgrade can move or remove this file without a
+// major version bump. The test in tests/imports.test.ts asserts that it
+// still exists, so a restructure breaks the build rather than the app.
 import { usePreventRemove } from "expo-router/build/react-navigation/core/usePreventRemove";
 import React, { useMemo, useRef, useState } from "react";
 import { Platform, StyleSheet, TextInput, View } from "react-native";

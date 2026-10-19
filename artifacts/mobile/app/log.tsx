@@ -4,6 +4,12 @@ import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-rout
 // Stack itself uses, and it is the only way to intercept the iOS
 // swipe-to-dismiss on a form sheet. Without it a half-typed fill-up is lost
 // to a gesture.
+//
+// PINNED TO expo-router 57.0.28. expo-router's package.json has no
+// "exports" field, so deep paths are not gated by semver: an upgrade can
+// move or remove this file without a major version bump. The test in
+// tests/imports.test.ts asserts that it still exists, so a restructure
+// breaks the build rather than the app.
 import { usePreventRemove } from "expo-router/build/react-navigation/core/usePreventRemove";
 import React, { useMemo, useRef, useState } from "react";
 import {

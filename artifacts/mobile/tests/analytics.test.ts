@@ -22,8 +22,9 @@ import {
 } from "@/utils/analytics";
 import type { FillUp } from "@/types";
 import { getMaintenanceStatus } from "@/utils/maintenance";
-import { normalizeSettings } from "@/utils/dataValidation";
+import { normalizeFillUps, normalizeSettings } from "@/utils/dataValidation";
 import { computeTripStats } from "@/utils/tripStats";
+import { buildCsv } from "@/utils/csv";
 import { evaluateReminders, monthKeyOf, parseIsoDate } from "@/utils/analytics";
 
 let passed = 0;
@@ -251,23 +252,30 @@ test("partials are counted and excluded from the price average", () => {
 });
 
 test("an implausible reading is flagged but not discarded", () => {
-  const rows: DerivedFillUp[] = [];
+  // A steady 30 mpg history, then one fill-up that burns 40 gallons over 300
+  // miles — 7.5 mpg, which is what a dropped odometer digit looks like.
+  const steady: FillUp[] = [];
   let o = 0;
   for (let i = 0; i < 8; i++) {
-    rows.push(...deriveChain([f({ odometer: o, date: `2026-0${i + 1}-01` }), f({ odometer: o + 300, date: `2026-0${i + 1}-15` })], "imperial"));
+    // Distinct days: the chain sorts by date, and two records on the same day
+    // order by odometer, which would pair the wrong two records.
+    steady.push(f({ odometer: o, date: `2026-01-${String(i * 2 + 1).padStart(2, "0")}` }));
+    steady.push(f({ odometer: o + 300, volume: 10, date: `2026-01-${String(i * 2 + 2).padStart(2, "0")}` }));
     o += 300;
   }
-  const spike = deriveChain(
-    [...Array.from({ length: 6 }, (_, i) => f({ odometer: i * 300, date: `2026-0${i + 1}-01` })),
-     ...Array.from({ length: 6 }, (_, i) => f({ odometer: 2000 + i * 300, date: `2026-0${i + 6}-01` })),
-     f({ odometer: 3700, volume: 10, date: "2026-12-01" }),
-     f({ odometer: 4100, volume: 10, date: "2026-12-15" })],
+  // The bad reading is a full tank 300 miles later that took 40 gallons
+  // instead of 10 — 7.5 mpg over a 300-mile tank.
+  const chain = deriveChain(
+    [...steady, f({ odometer: o + 300, volume: 40, date: "2026-02-01" }), f({ odometer: o + 600, volume: 10, date: "2026-02-15" })],
     "imperial",
   );
-  assert.ok(rows.length > 0);
-  const flagged = spike.filter((r) => r.isAnomaly);
-  assert.ok(spike.length > 0);
-  assert.ok(flagged.length === 0 || flagged.every((r) => r.efficiency !== null));
+  const readings = chain.filter((r) => r.efficiency !== null);
+  const flagged = readings.filter((r) => r.isAnomaly);
+  assert.equal(flagged.length, 1, "exactly the one bad reading is flagged");
+  assert.ok(Math.abs((flagged[0].efficiency ?? 0) - 300 / 40) < 1e-9, "it is the 40-gallon reading");
+  assert.equal(flagged[0].volume, 40, "it is the tank that burned 40 gallons");
+  // Flagged, not discarded: it still counts toward spend.
+  assert.ok(chain.some((r) => r.fillUp.volume === 40), "the record is still in the chain");
 });
 
 console.log("\nseries and summaries");
@@ -523,6 +531,87 @@ test("garbage settings degrade to defaults, not to a crash", () => {
   assert.deepEqual(parsed.trips, []);
   assert.deepEqual(normalizeSettings(null).vehicles, []);
   assert.deepEqual(normalizeSettings("string").vehicles, []);
+});
+
+console.log("\nImport — a date that does not exist is not silently moved to one that does");
+
+test("a calendar date that does not exist is rejected, not rolled over", () => {
+  // "2026-13-45" and "2026-02-30" both satisfy the YYYY-MM-DD shape, and
+  // `new Date(y, m-1, d)` rolls them over silently — 13 January became 14
+  // February of the next year. A backup with a typo in it would restore with
+  // the fill-up on a different day, in a different month bucket.
+  const rejected = normalizeFillUps([
+    { id: "f1", vehicleId: "v1", unitSystem: "imperial", date: "2026-13-45", odometer: 1, volume: 1, pricePerUnit: 1, totalCost: 1 },
+    { id: "f2", vehicleId: "v1", unitSystem: "imperial", date: "2026-02-30", odometer: 1, volume: 1, pricePerUnit: 1, totalCost: 1 },
+    { id: "f3", vehicleId: "v1", unitSystem: "imperial", date: "2026-00-10", odometer: 1, volume: 1, pricePerUnit: 1, totalCost: 1 },
+  ]);
+  assert.equal(rejected.length, 0, "no impossible date may be stored");
+});
+
+test("a real date, including a leap day, is accepted", () => {
+  const kept = normalizeFillUps([
+    { id: "f1", vehicleId: "v1", unitSystem: "imperial", date: "2024-02-29", odometer: 1, volume: 1, pricePerUnit: 1, totalCost: 1 },
+    { id: "f2", vehicleId: "v1", unitSystem: "imperial", date: "2026-12-31", odometer: 1, volume: 1, pricePerUnit: 1, totalCost: 1 },
+  ]);
+  assert.equal(kept.length, 2);
+  assert.equal(kept[0].date, "2024-02-29");
+});
+
+console.log("\nCSV export — a station name is never a live formula, and never a broken cell");
+
+test("a station name that looks like a formula is neutralised", () => {
+  // Excel and Sheets execute a cell that begins with = + - @. The station
+  // name is user input, so it must not reach the spreadsheet as a formula.
+  const csv = buildCsv(
+    [
+      {
+        fillUp: { id: "f1", vehicleId: "v1", unitSystem: "imperial", date: "2026-01-01", odometer: 100, volume: 10, pricePerUnit: 3, totalCost: 30, notes: "", station: "=cmd|calc" },
+        odometer: 100, volume: 10, litres: 37.85, pricePerUnit: 3, efficiency: null, distance: null, consumed: null, isFullTank: true, isAnomaly: false, timestamp: 0,
+      },
+    ],
+    "imperial",
+    "USD",
+  );
+  assert.ok(!/^=cmd/m.test(csv), "the cell must not start with a formula");
+  assert.ok(csv.includes("'=cmd|calc"), "the apostrophe guard must be present");
+});
+
+test("a station name with a comma stays one cell", () => {
+  // The guard was appended to the ALREADY-QUOTED cell, so the apostrophe
+  // landed inside the quotes and the name was split into two fields.
+  const csv = buildCsv(
+    [
+      {
+        fillUp: { id: "f1", vehicleId: "v1", unitSystem: "imperial", date: "2026-01-01", odometer: 100, volume: 10, pricePerUnit: 3, totalCost: 30, notes: "", station: "=SUM(A1,B2)" },
+        odometer: 100, volume: 10, litres: 37.85, pricePerUnit: 3, efficiency: null, distance: null, consumed: null, isFullTank: true, isAnomaly: false, timestamp: 0,
+      },
+    ],
+    "imperial",
+    "USD",
+  );
+  const stationCell = csv.split("\r\n")[1].split(",").slice(-1)[0];
+  assert.ok(stationCell !== "=SUM(A1,B2)", "the cell must not be a bare formula");
+  assert.ok(csv.includes("'=SUM(A1,B2)"), "the whole name must stay in one cell");
+});
+
+test("a station named like a number is still text, and a negative total is still a number", () => {
+  // Deciding "is this a number?" by looking at the cell's contents is wrong
+  // in both directions. A station called "-12.50" is text, and must still be
+  // guarded; a total of -12.50 is a number, and must stay unquoted so a
+  // spreadsheet can sum the column.
+  const csv = buildCsv(
+    [
+      {
+        fillUp: { id: "f1", vehicleId: "v1", unitSystem: "imperial", date: "2026-01-01", odometer: 100, volume: 10, pricePerUnit: 3, totalCost: -12.5, notes: "", station: "-12.50" },
+        odometer: 100, volume: 10, litres: 37.85, pricePerUnit: 3, efficiency: null, distance: null, consumed: null, isFullTank: true, isAnomaly: false, timestamp: 0,
+      },
+    ],
+    "imperial",
+    "USD",
+  );
+  const body = csv.split("\r\n")[1];
+  assert.ok(body.includes("'-12.50"), "a text cell that looks like a negative number is still guarded");
+  assert.ok(body.includes(",-12.50,"), "a real number is written bare, so the column can be summed");
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

@@ -1561,11 +1561,19 @@ export default function SettingsScreen() {
           ? "All changes saved"
           : "No changes saved yet";
 
+  // The "written N minutes ago" line is relative to a clock, and reading the
+  // clock during render is an impure operation — it produces a different
+  // answer on every re-render, which the React Compiler rejects outright and
+  // which would make the label flicker as the screen re-renders for any
+  // other reason. The reference time is captured once per mount instead, so
+  // the line is stable for as long as the screen is open.
+  const [now] = useState(() => Date.now());
+
   const storageSubtitle =
     storageStatus.lastError !== null
       ? storageStatus.lastError
       : storageStatus.lastSavedAt !== null
-        ? `Last written ${formatAgo(storageStatus.lastSavedAt, Date.now())}.`
+        ? `Last written ${formatAgo(storageStatus.lastSavedAt, now)}.`
         : "Fill-ups and settings are written to this device as you make them.";
 
   // Storage has not been read yet. Everything below is a real, honest state —

@@ -218,6 +218,24 @@ test("the log form and the dashboard measure against the same baseline", () => {
   assert.equal(gap, 300, "the typical distance between full tanks");
 });
 
+test("the first full tank is the baseline for the first gap", () => {
+  // The first full tank has no distance of its own -- there is nothing before
+  // it to measure from -- so a helper that skipped it would also skip the
+  // gap between the first tank and the second. Four tanks are three gaps,
+  // and three gaps is a history.
+  const chain = deriveChain(
+    [
+      f({ odometer: 0, date: "2026-01-01" }),
+      f({ odometer: 300, date: "2026-01-15" }),
+      f({ odometer: 600, date: "2026-02-01" }),
+      f({ odometer: 900, date: "2026-02-15" }),
+    ],
+    "imperial",
+  );
+  assert.equal(trustedAverageFillDistance(chain), 300);
+  assert.equal(trustedAverageEfficiency(chain, "imperial"), 30);
+});
+
 test("a history too short to have a usual says so", () => {
   const chain = deriveChain(
     [f({ odometer: 0, date: "2026-01-01" }), f({ odometer: 300, date: "2026-01-15" })],

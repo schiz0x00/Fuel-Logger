@@ -300,7 +300,13 @@ export default function TripsScreen() {
     loading,
     reload: reloadSettings,
   } = useSettings();
-  const { chain, loading: fuelLoading, reload: reloadFuel } = useFuel();
+  const {
+    chain,
+    allFillUps,
+    updateFillUp,
+    loading: fuelLoading,
+    reload: reloadFuel,
+  } = useFuel();
 
   /**
    * A read that came back corrupt is not the same as an empty log, and the
@@ -357,7 +363,6 @@ export default function TripsScreen() {
               trip.endUnitSystem ?? unitSystem,
               unitSystem,
             );
-      const hasBoth = from !== null && to !== null;
       const span = from !== null && to !== null && to - from >= 0 ? to - from : null;
       const distance = span ?? (stats.totalDistance > 0 ? stats.totalDistance : null);
       const fuelCost = stats.totalCost > 0 ? stats.totalCost : null;
@@ -422,13 +427,23 @@ export default function TripsScreen() {
             style: "destructive",
             onPress: () => {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+              // The fill-ups keep their history, but the trip they were
+              // labelled with no longer exists. Leaving the reference behind
+              // means the record points at a trip that cannot be opened, and
+              // the fill-up form -- which offers only trips that still exist --
+              // would show the record as belonging to nothing.
+              for (const fillUp of allFillUps) {
+                if (fillUp.tripId === trip.id) {
+                  updateFillUp(fillUp.id, { tripId: undefined });
+                }
+              }
               deleteTrip(trip.id);
             },
           },
         ],
       );
     },
-    [deleteTrip],
+    [deleteTrip, allFillUps, updateFillUp],
   );
 
   const handleMenu = useCallback(
@@ -472,7 +487,6 @@ export default function TripsScreen() {
 
   const busy = loading || fuelLoading;
   const readError = storageStatus.lastReadError;
-  const showEmpty = !busy && activeVehicle !== null && items.length === 0;
 
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>

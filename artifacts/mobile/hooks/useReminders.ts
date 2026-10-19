@@ -16,6 +16,11 @@
 // resolution, so the bare "./setNotificationChannelAsync" specifier below
 // resolves to the .android implementation on Android and the no-op stub
 // elsewhere, exactly as the barrel's re-export did.
+//
+// PINNED TO expo-notifications 57.0.23. These paths are not covered by
+// semver, so an upgrade can move or remove them without a major version
+// bump. The test in tests/imports.test.ts asserts that every one of them
+// still exists, so a restructure breaks the build rather than the app.
 import { getPermissionsAsync, requestPermissionsAsync } from "expo-notifications/build/NotificationPermissions";
 import { AndroidImportance } from "expo-notifications/build/NotificationChannelManager.types";
 import { setNotificationHandler } from "expo-notifications/build/NotificationsHandler";

@@ -8,7 +8,7 @@
     "build:mobile": "pnpm --filter @workspace/mobile run build",
     "typecheck:libs": "tsc --build",
     "typecheck": "pnpm run typecheck:libs && pnpm -r --filter \"./artifacts/**\" --filter \"./scripts\" --if-present run typecheck",
-    "test": "cd artifacts/mobile && ../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/analytics.test.ts",
+    "test": "cd artifacts/mobile && for f in tests/*.test.ts; do ../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json \"$f\" || exit 1; done",
     "verify": "pnpm run typecheck && pnpm run test"
   },
   "private": true,

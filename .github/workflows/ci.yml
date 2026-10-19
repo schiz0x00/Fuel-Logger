@@ -1,0 +1,54 @@
+name: CI
+
+# The repository has a real habit of fixing defects with regression tests --
+# 52 commits of it -- and nothing was running those tests automatically. A
+# habit that is not enforced is a habit that ends the first time someone is in
+# a hurry. This workflow is the gate.
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Typecheck, test and lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # `verify` is typecheck + every test file. The test runner is plain
+      # Node, so there is no simulator and no device in this job.
+      - name: Typecheck and test
+        run: pnpm run verify
+
+      # expo-doctor catches the config schema errors and the SDK version
+      # drift that the typechecker cannot see.
+      - name: Check the Expo config and SDK versions
+        working-directory: artifacts/mobile
+        run: npx expo-doctor
+
+      - name: Lint
+        working-directory: artifacts/mobile
+        run: pnpm run lint

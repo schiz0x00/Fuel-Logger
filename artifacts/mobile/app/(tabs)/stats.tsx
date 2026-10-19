@@ -47,10 +47,10 @@ import {
   convertVolume,
   distanceLabel,
   efficiencyLabel,
-  galToL,
   isHigherBetter,
   volumeLabel,
 } from "@/utils/units";
+import { totalCo2Kg } from "@/utils/co2";
 import { useTheme } from "@/theme";
 
 /** Stable identity, so passing "nothing" does not defeat the chart's memo. */
@@ -154,12 +154,15 @@ export default function StatsScreen() {
   // time from each record's *stored* system is the same figure off by 3.79x
   // for anyone who logged gallons and then switched the app to metric, which
   // is a plausible-looking wrong number rather than an obvious one.
+  //
+  // totalCo2Kg, not a second copy of the calculation: it sums the litres
+  // each record already carries, which is the figure the emission factor
+  // applies to. The version it replaces re-derived litres from the
+  // display-unit volume at the call site -- the same calculation, one step
+  // away from the double-conversion bug the litres field exists to prevent.
   const co2Kg = useMemo(
-    () =>
-      (unitSystem === "metric"
-        ? rangeStats.totalVolume
-        : galToL(rangeStats.totalVolume)) * kgPerLitre,
-    [rangeStats.totalVolume, unitSystem, kgPerLitre],
+    () => totalCo2Kg(rangeChain, kgPerLitre),
+    [rangeChain, kgPerLitre],
   );
 
   const stations = useMemo(

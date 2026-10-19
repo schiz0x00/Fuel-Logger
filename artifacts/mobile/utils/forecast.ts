@@ -76,11 +76,16 @@ export function computeForecast(
       : null;
 
   // Volume-weighted, so one expensive small fill cannot skew the estimate.
+  //
+  // The price is the one actually PAID — the same figure the dashboard's
+  // "average price" and the station table use. The keypad's unit price was
+  // used here, so a user who accepted receipt totals got a forecast priced
+  // off numbers the rest of the app does not show.
   const priceWeight = volumes.reduce((a, b) => a + b, 0);
   const avgPricePerUnit =
     priceWeight > 0
       ? fullTanks.reduce(
-          (s, d) => s + d.pricePerUnit * d.volume,
+          (s, d) => s + d.effectivePricePerUnit * d.volume,
           0,
         ) / priceWeight
       : null;

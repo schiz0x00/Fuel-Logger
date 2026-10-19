@@ -102,6 +102,7 @@ export function buildCsv(
     "Volume",
     "Volume Unit",
     "Price Per Unit",
+    "Listed Price Per Unit",
     "Price Unit",
     "Currency",
     "Total Cost",
@@ -124,6 +125,14 @@ export function buildCsv(
       num(d.distance, 1),
       num(d.volume, 3),
       volumeLabel(displayUnit),
+      // The price actually PAID, which is what every screen in the app now
+      // shows, so a user who pivots this file by station gets the same
+      // numbers the app gives them.
+      num(d.effectivePricePerUnit, 4),
+      // What the pump displayed. Kept as its own column because it is a
+      // different fact — a user who overrode the total with the receipt
+      // figure has two real numbers here, and the spreadsheet is the one
+      // place both can live.
       num(d.pricePerUnit, 4),
       priceLabel(displayUnit),
       money,

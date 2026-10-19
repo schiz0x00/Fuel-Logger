@@ -25,6 +25,7 @@ import {
   describeTrend,
   monthsSpanned,
   number,
+  rangeCutoffDate,
   rangeOption,
   selectIndices,
   shortDate,
@@ -50,8 +51,6 @@ import {
   volumeLabel,
 } from "@/utils/units";
 import { useTheme } from "@/theme";
-
-const MS_PER_DAY = 86_400_000;
 
 /** Stable identity, so passing "nothing" does not defeat the chart's memo. */
 const NO_ANOMALIES = new Set<number>();
@@ -176,7 +175,12 @@ export default function StatsScreen() {
       (r) => r.vehicleId === activeVehicleId,
     );
     if (days === null) return owned;
-    const cutoff = new Date(now - days * MS_PER_DAY).toISOString().slice(0, 10);
+    // The SAME calendar-day cutoff the fill-ups are filtered by. These two
+    // populations are added together by the ownership card, so they have to
+    // mean the same range — a fill-up dated on the boundary day was excluded
+    // while a service dated on it was included, and the card then divided
+    // one population by the other.
+    const cutoff = rangeCutoffDate(days, now);
     return owned.filter((r) => r.date >= cutoff);
   }, [maintenanceRecords, activeVehicleId, range, now]);
 
@@ -255,7 +259,11 @@ export default function StatsScreen() {
         const d = rangeChain[i];
         const cost = Number.isFinite(d.fillUp.totalCost) ? d.fillUp.totalCost : 0;
         // A price that is not a number would poison the chart's min and max.
-        const price = Number.isFinite(d.pricePerUnit) ? d.pricePerUnit : null;
+        // The price actually paid, so the chart and the "average price" stat
+        // beside it are the same measurement.
+        const price = Number.isFinite(d.effectivePricePerUnit)
+          ? d.effectivePricePerUnit
+          : null;
         return {
           label: shortDate(d.fillUp.date),
           value: price,

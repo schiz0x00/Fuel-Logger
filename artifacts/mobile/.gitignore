@@ -9,6 +9,9 @@ dist/
 web-build/
 expo-env.d.ts
 
+# Output of scripts/build.js — the static Expo Go deployment.
+static-build/
+
 # Native
 ios/
 android/

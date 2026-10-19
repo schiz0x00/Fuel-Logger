@@ -44,3 +44,13 @@ Thumbs.db
 .cursor/rules/nx-rules.mdc
 .github/instructions/nx.instructions.md
 /.claude-workflows/
+
+# Generated mock data. The generator is scripts/src/generate-mock-data.ts;
+# the output is a fixture for a manual test, not source.
+/fuel-tracker-backup.json
+
+# Scraped web pages saved by tooling, not source.
+/artifacts/mobile/https:__*
+
+# Local agent working state
+/.ori/

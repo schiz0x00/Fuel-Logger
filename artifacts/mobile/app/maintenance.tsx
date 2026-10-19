@@ -28,6 +28,7 @@ import { useFuel } from "@/context/FuelContext";
 import { useSettings, type MaintenanceRecord, type MaintenanceReminder } from "@/context/SettingsContext";
 import { useMoney } from "@/hooks/useMoney";
 import { useTheme, type Theme } from "@/theme";
+import { todayIso } from "@/utils/analytics";
 import { moneyLabel } from "@/utils/currency";
 import { getMaintenanceStatus } from "@/utils/maintenance";
 import {
@@ -821,10 +822,6 @@ function localIso(date: Date): string {
   ).padStart(2, "0")}`;
 }
 
-function todayIso(): string {
-  return localIso(new Date());
-}
-
 export default function MaintenanceScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
@@ -888,14 +885,19 @@ export default function MaintenanceScreen() {
     [vehicleReminders, targetId],
   );
 
+  // "Due in N days" is relative to a clock. Reading the clock inside the
+  // memo is an impure operation — the answer changes on every re-render, and
+  // the React Compiler rejects it. The reference time is captured once per
+  // mount, so the due-status text is stable while the screen is open.
+  const [now] = useState(() => Date.now());
+
   const dueById = useMemo(() => {
-    const now = Date.now();
     const map = new Map<string, DueCopy>();
     for (const r of vehicleReminders) {
       map.set(r.id, dueCopy(r, latestOdometer, unitSystem, now));
     }
     return map;
-  }, [vehicleReminders, latestOdometer, unitSystem]);
+  }, [vehicleReminders, latestOdometer, unitSystem, now]);
 
   // ── reminder form state ──────────────────────────────────────────────────
 

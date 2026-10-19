@@ -42,7 +42,7 @@ import { useFuel } from "@/context/FuelContext";
 import { useSettings } from "@/context/SettingsContext";
 import { useMoney } from "@/hooks/useMoney";
 import { useTheme } from "@/theme";
-import type { DerivedFillUp } from "@/utils/analytics";
+import { parseIsoDate, type DerivedFillUp } from "@/utils/analytics";
 import { shareCsv } from "@/utils/exportCsv";
 import { loadJSON, queueWrite } from "@/utils/storage";
 import {
@@ -119,20 +119,6 @@ const EM_DASH = "—";
  */
 const NO_READING_SINK_LOW = -1e9;
 const NO_READING_SINK_HIGH = 1e9;
-
-const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})/;
-
-function parseLocalDate(iso: string): Date | null {
-  const parts = ISO_DATE.exec(iso);
-  if (!parts) return null;
-  const year = Number(parts[1]);
-  const month = Number(parts[2]);
-  const day = Number(parts[3]);
-  if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day)) {
-    return null;
-  }
-  return new Date(year, month - 1, day);
-}
 
 const GRADE_LABELS: Record<FuelGrade, string> = {
   regular: "Regular",
@@ -336,9 +322,20 @@ export default function HistoryScreen() {
       .then((loaded) => {
         if (!cancelled) setPrefs(loaded);
       })
-      .then(() => {
-        if (!cancelled) setPrefsLoaded(true);
-      });
+      .then(
+        () => {
+          if (!cancelled) setPrefsLoaded(true);
+        },
+        // A failed read must still release the write gate. Chaining only
+        // `.then` skipped this step, so `prefsLoaded` stayed false for the
+        // life of the screen: the user's sort and filter choices were never
+        // written, and the rejection surfaced as an unhandled promise error.
+        // The preferences are a convenience, not the user's data, so
+        // defaulting them and carrying on is the right recovery.
+        () => {
+          if (!cancelled) setPrefsLoaded(true);
+        },
+      );
     return () => {
       cancelled = true;
     };
@@ -376,7 +373,7 @@ export default function HistoryScreen() {
 
     for (const derived of chain) {
       const fillUp = derived.fillUp;
-      const local = parseLocalDate(fillUp.date);
+      const local = parseIsoDate(fillUp.date);
       const dateLabel = local ? dtfDay.format(local) : fillUp.date;
       const monthKey = local
         ? `${local.getFullYear()}-${String(local.getMonth() + 1).padStart(2, "0")}`

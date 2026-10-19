@@ -59,8 +59,16 @@ const PRIVACY: LegalDoc = {
           "Fuel economy depends on which vehicle you are tracking",
           "On device",
         ],
-        ["Maintenance reminders and service history", "Service scheduling", "On device"],
-        ["Trips", "Grouping fill-ups by journey", "On device"],
+        [
+          "Maintenance reminders and service history (name, date, odometer, cost, vendor, notes)",
+          "Service scheduling",
+          "On device",
+        ],
+        [
+          "Trips (name, dates, odometer readings, cost, notes)",
+          "Grouping fill-ups by journey",
+          "On device",
+        ],
         [
           "Preferences (units, theme, monthly budget)",
           "Settings you chose",

@@ -34,12 +34,34 @@ be defects (F-21, F-22, F-29) are recorded as such so they are not
 re-flagged; and the ambiguous rules in §D have been given explicit,
 documented definitions.
 
+**One finding needed a second pass.** F-02 was originally fixed in
+`computeStats` only, and the fix was not carried across to
+`utils/forecast.ts`, which computed its own copy of the same statistic. The
+app then showed "14 days" and "9 days" for the same "Between tanks"
+figure, and the fill-up reminder — built from the smaller one — fired five
+days early. The countdown also ran from the last record of any kind, so a
+top-up reset it. Both are fixed: one definition now lives in
+`utils/analytics.ts` and both consumers read it, and the countdown runs
+from the last full tank. Two regression tests assert it, including one that
+asserts the two screens agree. See commit `260cd71`.
+
+**One finding was only half fixed, in the same way.** F-04's cascade — a
+vehicle deletion must delete its fill-ups with it — was added to the
+Settings screen. The *vehicle* screen also offers "delete this vehicle",
+and that one still stranded the records and told the user the only way back
+was restoring a backup, which replaces the whole history and reconnects
+nothing. Two of the audit's findings had the same shape: a fix applied to
+one of the places a problem could be reached from, and not the others. The
+vehicle screen now cascades and says what actually happens, and
+`tests/imports.test.ts` asserts the cascade at every call site — it was
+verified to fail when the cascade is removed.
+
 | Finding | Status | Where |
 | --- | --- | --- |
 | **F-01** price statistics disagreed | **Fixed** — one `effectivePricePerUnit`, computed once in `deriveChain` | `utils/analytics.ts` |
-| **F-02** fill interval measured the wrong population | **Fixed** — tracks the previous full tank | `utils/analytics.ts` |
+| **F-02** fill interval measured the wrong population | **Fixed, then fixed again** — the first fix reached `computeStats` only; the forecast kept its own copy and the app showed two different "Between tanks" numbers. One shared definition now. | `utils/analytics.ts`, `utils/forecast.ts` |
 | **F-03** range label meant two things | **Fixed** — one calendar-day cutoff for both populations | `components/stats-utils.ts` |
-| **F-04** vehicle delete orphaned fill-ups | **Fixed** — deletion cascades; stranded records get a reattach path | `context/FuelContext.tsx`, `app/(tabs)/settings.tsx` |
+| **F-04** vehicle delete orphaned fill-ups | **Fixed, then fixed again** — the cascade was added to the Settings screen only; the vehicle screen still stranded the records. Both cascade now, and a test asserts it at every call site. | `context/FuelContext.tsx`, `app/(tabs)/settings.tsx`, `app/vehicle.tsx` |
 | **F-05** one bad field removed a vehicle | **Fixed** — a bad optional field is dropped, the vehicle is kept, and dropped vehicles are reported | `utils/dataValidation.ts` |
 | **F-06** odometer rollover and reset | **Fixed** — detected, the interval ends there, and the reason is recorded separately | `utils/analytics.ts` |
 | **F-07** two forms bypassed the locale parser | **Fixed** — and the same violation was found and fixed in three more forms | `app/trip.tsx`, `app/vehicle.tsx`, `app/maintenance.tsx`, `app/(tabs)/settings.tsx` |
@@ -82,11 +104,18 @@ documented definitions.
 
 ### The roadmap items that were not built, and why
 
-§J listed twenty-six tasks. All the defect fixes and the cheap
-differentiators are done. Three were deliberately **not** built, and the
-reason is the same in each case: they are new product surfaces, not
-corrections, and each one is large enough that shipping it half-finished
-would be worse than not shipping it.
+§J listed twenty-six tasks. Every confirmed defect is fixed, every rule §D
+said was missing now has an explicit definition, and the cheap
+differentiators shipped. **Six tasks were deliberately not built.**
+
+An earlier version of this section said three. That was wrong, and it was
+wrong in the direction that flatters: **T-18 (CSV import) and the real
+half of T-11 (the form extraction) were also not built**, and both are
+recorded below with the rest. The distinction that matters is not "was it
+built" — it is *why not*, because three of these are deliberate product
+positions and three are scope decisions that a person should confirm.
+
+**Deliberately not built — a product position, not a gap in the work:**
 
 - **T-23, a home-screen widget.** A native build surface, an App Group, a
   widget extension, and a share extension. It is the only way to deliver the
@@ -101,9 +130,52 @@ would be worse than not shipping it.
   properly, but it is a fortnight of work that should follow the
   corrections rather than precede them.
 
-Two were done as well as the rest: **T-11** was addressed by extracting the
-shared confirm and form primitives rather than by a wholesale move, and
-**T-24** (the fuel-grade rollup) shipped as a card.
+**Not built — a scope decision that should be confirmed:**
+
+- **T-18, CSV import.** The largest competitive gap that needs no backend,
+  and the audit called it out as such: the app exports a 21-column CSV with
+  explicit unit and currency columns, and it can only import its own JSON.
+  A user migrating from Fuelio, Drivvo or aCar has no way in. The parsing
+  and validation infrastructure already exists in `utils/dataValidation.ts`
+  and the column contract already exists in `utils/csv.ts` — the export
+  half is done and tested, and only the reader is missing.
+  *Why it was not built:* it is the highest-risk data path in the app.
+  Import semantics decide what happens to a user's existing history, and
+  the audit's own rule is that this must be sequenced carefully, not
+  batched with other work. It was deliberately left out of a remediation
+  pass whose scope was defects. **This is the first thing to build next.**
+- **T-11, the form extraction — half done.** `components/ConfirmDialog.tsx`
+  was extracted and adopted everywhere (T-05), and the locale-number fix
+  reached every form. But `components/form.tsx` does not exist:
+  `Field` is still implemented four times — in `app/log.tsx`,
+  `app/trip.tsx`, `app/vehicle.tsx` and `app/maintenance.tsx` —
+  `FieldGroup` and `FieldRow` twice each (`app/log.tsx` and
+  `app/trip.tsx`), and `FieldLabel`, `Note`, `Checkbox` and `Chip` only
+  in `app/log.tsx`. The audit called this "a move, not a rewrite", and it
+  remains a move that has not been made.
+  *Why it was not built:* it touches four of the largest files in the
+  codebase, and doing it inside a defect-fixing pass would have mixed a
+  structural move with behavioural changes — which is exactly how a
+  "no logic changes" refactor starts producing logic changes.
+- **The file picker for import.** The import sheet says so in the app: *"This
+  build cannot open the system file picker, so a backup has to be pasted
+  in."* It is paste-only, which `docs/PRIVACY.md` describes accurately, but
+  it is high friction on a phone and a hard blocker for anyone with 500
+  records. `expo-file-system` is already a dependency.
+
+**Also not done, and not recommended:**
+
+- Live fuel-price APIs and station maps — a commercial feed and a
+  third-party SDK, which contradicts the privacy positioning.
+- OBD-II integration — a large native surface and a different product.
+- SQLite migration — no demonstrated need at this scale.
+- A rewrite — the evidence does not support one, and every confirmed defect
+  turned out to be a local change to already well-factored code.
+
+**What that leaves on the table, stated plainly:** the app cannot yet import
+the CSV it exports, cannot accept a file without a copy-paste, and still
+has four copies of its form field. None of those are correctness defects.
+All three are the cost of having fixed the defects first.
 
 ---
 
@@ -1358,7 +1430,11 @@ history.**
 5. **Import from CSV — absent.** All three competitors export to CSV; the
    question is whether they import it. Fuel Logger exports CSV well, with
    explicit unit and currency columns, but can only import its own JSON. **An
-   import CSV path is the cheapest high-value gap to close.**
+   import CSV path is the cheapest high-value gap to close.** — *Still
+   open, and deliberately so: this is T-18, not built, and the reason is
+   recorded in the
+   [Remediation status](#remediation-status) section. It is the first thing
+   to build next.*
 6. **Widgets / home-screen shortcuts / quick actions — absent.** Fuel Logger
    has no widget, no Shortcuts integration and no home-screen quick-add.
 7. **Fill-up reminders via the OS — partially absent.** Fuel Logger *has*
@@ -1538,6 +1614,13 @@ Expect: a duplicateWarning is raised — not a silent double-count of spend
 
 Effort estimates are XS (under an hour), S (half a day), M (one to two days),
 L (three to five days), XL (more than a week).
+
+> **Status of each task below** is recorded in the
+> [Remediation status](#remediation-status) section at the top. Six tasks
+> were deliberately not built — T-11 (half), T-18, T-23, T-25, T-26, and the
+> import file picker — and the reason for each is given there. The table is
+> preserved as it was written, because a roadmap that has been quietly
+> rewritten is not a roadmap anyone can check.
 
 ### Immediate fixes and release blockers
 
@@ -1763,6 +1846,13 @@ decision that should be made deliberately rather than by drift.
    52-commit habit of regression-testing every fix survives.
 6. **T-17 + T-18** — merge-on-import and CSV import, which closes the largest
    competitive gap without a backend and simultaneously provides the recovery
-   path F-04 needs.
+   path F-04 needs. **T-17 is done; T-18 is not, and is the first thing to
+   build next.**
 7. **T-25** — decide, deliberately, whether cloud sync is in or out. It is the
    only remaining decision that changes the product's shape.
+
+> **Where this leaves the roadmap.** Steps 1–5 are done, and step 6 is half
+> done: the merge is in, the CSV reader is not. Step 7 is a decision for a
+> person, not a task. The full picture — including the tasks that were
+> deliberately left out and why — is in the
+> [Remediation status](#remediation-status) section.

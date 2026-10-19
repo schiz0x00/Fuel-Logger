@@ -398,7 +398,7 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
     vehicles,
     unitSystem,
   } = useSettings();
-  const { allFillUps } = useFuel();
+  const { allFillUps, deleteFillUpsForVehicle } = useFuel();
 
   const isEditing = vehicle !== null;
   const archived = vehicle?.archived === true;
@@ -517,6 +517,18 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
 
     const performDelete = () => {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+      // The cascade. A vehicle and its history live in two different
+      // stores, and the vehicle is the foreign key for the history — so
+      // deleting one without the other left records in storage that no
+      // screen could show and that nothing in the app could reach.
+      //
+      // This screen and the Settings screen both offer "delete this
+      // vehicle", and the Settings one cascades. This one did not, so
+      // deleting a vehicle from here stranded its fill-ups and then told
+      // the user the only way back was restoring a backup — which
+      // REPLACES the whole history and reconnects nothing. The same
+      // defect, in the second of the two places it could be reached from.
+      deleteFillUpsForVehicle(vehicle.id);
       deleteVehicle(vehicle.id);
       setConfirm(null);
       router.back();
@@ -525,7 +537,7 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
     if (!isLast) {
       setConfirm({
         title: `Delete “${vehicle.name}”?`,
-        message: `${count[0].toUpperCase()}${count.slice(1)} recorded against this vehicle will stop being shown. The records are not erased, but they can only be reached again by restoring a backup.`,
+        message: `This deletes the vehicle and the ${count} recorded against it. There is no way back from inside Fuel Logger. Archiving keeps everything and just hides the vehicle from the picker.`,
         confirmLabel: "Delete",
         destructive: true,
         onConfirm: performDelete,
@@ -543,13 +555,13 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
 
     setConfirm({
       title: "This is your only vehicle",
-      message: `Deleting “${vehicle.name}” leaves its ${count} in storage with nothing pointing at them. Every screen will read as empty, and the only way back is restoring a backup. Archiving does the same job without any of that.`,
+      message: `Deleting “${vehicle.name}” deletes its ${count} too. Every screen will read as empty, and there is no way back from inside Fuel Logger. Archiving does the same job without any of that.`,
       confirmLabel: "Continue",
       destructive: true,
       onConfirm: () => {
         setConfirm({
           title: `Permanently delete “${vehicle.name}”?`,
-          message: `${count[0].toUpperCase()}${count.slice(1)} will become unreachable from the app. This cannot be undone from inside Fuel Logger.`,
+          message: `This deletes the vehicle and the ${count} recorded against it. This cannot be undone from inside Fuel Logger.`,
           confirmLabel: "Delete",
           destructive: true,
           onConfirm: performDelete,

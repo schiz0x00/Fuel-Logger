@@ -262,6 +262,27 @@ test("a vehicle with a negative tank size survives an import", () => {
   assert.equal(parsed.vehicles[1].name, "Bad", "but the vehicle is not");
 });
 
+test("a tank size is either a positive number or nothing at all", () => {
+  // Not just the negative case. Every value the field can hold has to
+  // normalise to undefined or to a valid positive number, because the
+  // consumers check `=== undefined` and a null or a NaN would sail past
+  // that check and into the unit conversion.
+  const bad = [-5, 0, "12", null, NaN, Infinity, {}];
+  for (const tankSize of bad) {
+    const parsed = normalizeSettings({
+      vehicles: [{ id: "v1", name: "X", tankSize }],
+    });
+    assert.equal(parsed.vehicles.length, 1, "the vehicle survives " + JSON.stringify(tankSize));
+    const value = parsed.vehicles[0].tankSize;
+    assert.ok(
+      value === undefined || (typeof value === "number" && value > 0),
+      "tankSize must be undefined or a positive number, got " + JSON.stringify(value),
+    );
+  }
+  const good = normalizeSettings({ vehicles: [{ id: "v1", name: "X", tankSize: 15.5 }] });
+  assert.equal(good.vehicles[0].tankSize, 15.5, "a valid value is kept");
+});
+
 console.log("\nF-13 — a fill-up cannot point at a vehicle that does not exist");
 
 test("a backup with a fill-up for an unknown vehicle reports it", () => {
@@ -451,6 +472,46 @@ test("a fill-up dated in the future is noticed", () => {
   assert.equal(isFutureDated("2026-02-01", now), true);
   assert.equal(isFutureDated("2026-01-10", now), false, "today is not the future");
   assert.equal(isFutureDated("2026-01-01", now), false);
+});
+
+test("today is never in the future, and tomorrow always is", () => {
+  // A fill-up is dated with a CALENDAR DAY, so the comparison is between
+  // calendar days, not between instants. Comparing against the current
+  // instant gets both of these wrong: a record dated today reads as future
+  // until midnight, and a record dated tomorrow reads as past for the first
+  // second of the day.
+  const midday = Date.parse("2026-01-10T12:00:00");
+  const lastSecondOfTheDay = new Date(2026, 0, 10, 23, 59, 0).getTime();
+  const firstSecondOfTheNext = new Date(2026, 0, 11, 0, 1, 0).getTime();
+
+  assert.equal(isFutureDated("2026-01-10", midday), false);
+  assert.equal(isFutureDated("2026-01-11", midday), true);
+  assert.equal(
+    isFutureDated("2026-01-10", lastSecondOfTheDay),
+    false,
+    "today, at 23:59, is still today",
+  );
+  assert.equal(
+    isFutureDated("2026-01-11", lastSecondOfTheDay),
+    true,
+    "and tomorrow, at 23:59, is still tomorrow",
+  );
+  assert.equal(
+    isFutureDated("2026-01-11", firstSecondOfTheNext),
+    false,
+    "a record dated today is not in the future at 00:01",
+  );
+});
+
+test("a fill-up that cost nothing does not report a price of zero", () => {
+  // A zero total is not a usable total. Dividing it by the volume would
+  // report a price of zero, which would then drag the average price down
+  // for the whole history.
+  const chain = deriveChain(
+    [f({ odometer: 0, volume: 10, pricePerUnit: 3, totalCost: 0, date: "2026-01-01" })],
+    "imperial",
+  );
+  assert.equal(chain[0].effectivePricePerUnit, 3, "falls back to the keypad price");
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

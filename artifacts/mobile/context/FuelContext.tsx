@@ -203,17 +203,23 @@ export function FuelProvider({ children }: { children: React.ReactNode }) {
 
   const reassignFillUps = useCallback(
     (fromVehicleId: string, toVehicleId: string) => {
-      let moved = 0;
+      // The count is computed from the CURRENT state, not inside the state
+      // updater. React may call an updater more than once (StrictMode
+      // double-invokes it), so a counter incremented there would be
+      // incremented twice and report twice the number of records moved.
+      const moved = allFillUps.filter(
+        (f) => f.vehicleId === fromVehicleId,
+      ).length;
       commit((prev) =>
-        prev.map((f) => {
-          if (f.vehicleId !== fromVehicleId) return f;
-          moved += 1;
-          return { ...f, vehicleId: toVehicleId };
-        }),
+        prev.map((f) =>
+          f.vehicleId === fromVehicleId
+            ? { ...f, vehicleId: toVehicleId }
+            : f,
+        ),
       );
       return moved;
     },
-    [commit],
+    [allFillUps, commit],
   );
 
   /**
@@ -246,16 +252,14 @@ export function FuelProvider({ children }: { children: React.ReactNode }) {
    * under the user after an import.
    */
   const mergeFillUps = useCallback(async (fillUps: FillUp[]) => {
-    setAllFillUps((prev) => {
+    commit((prev) => {
       const byId = new Map(prev.map((f) => [f.id, f]));
       for (const incoming of fillUps) {
         byId.set(incoming.id, incoming);
       }
-      const next = [...byId.values()];
-      queueWrite(StorageKeys.fillUps, next);
-      return next;
+      return [...byId.values()];
     });
-  }, []);
+  }, [commit]);
 
   const getById = useCallback(
     (id: string) => allFillUps.find((f) => f.id === id),

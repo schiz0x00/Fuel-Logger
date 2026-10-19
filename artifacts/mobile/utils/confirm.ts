@@ -65,8 +65,14 @@ function ask(
 ): void {
   if (IS_WEB) {
     const host = globalThis as { confirm?: (text: string) => boolean };
-    const ask = host.confirm;
-    if (typeof ask === "function" && ask(`${title}\n\n${message}`)) {
+    // Not named `ask`: that is this function's own name, and shadowing it
+    // inside the branch that calls it is the kind of thing that reads fine
+    // and breaks the moment the function is renamed.
+    const browserConfirm = host.confirm;
+    if (
+      typeof browserConfirm === "function" &&
+      browserConfirm(`${title}\n\n${message}`)
+    ) {
       onConfirm();
     }
     return;

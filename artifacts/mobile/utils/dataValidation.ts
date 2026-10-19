@@ -25,13 +25,44 @@ import type { FillUp } from "@/types";
 
 const UNIT_SYSTEMS = ["imperial", "metric"] as const;
 
+/**
+ * A calendar date the user could actually have typed.
+ *
+ * The shape check alone (`/^\d{4}-\d{2}-\d{2}/`) admits dates that do not
+ * exist: "2026-13-45" and "2026-02-30" both pass it, and `new Date(y, m-1,
+ * d)` then rolls them over silently — 13 January becomes 14 February of the
+ * next year, and 30 February becomes 2 March. A backup containing a typo
+ * would be restored with the fill-up silently moved to a different day, and
+ * every month bucket it belonged to would be wrong.
+ *
+ * So the month and day are checked against the length of the month, with
+ * February allowed its leap day.
+ */
+const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function isRealCalendarDate(value: string): boolean {
+  // The stored shape is a calendar date, but a payload written by an older
+  // build may carry a time suffix — the schema truncates to the first ten
+  // characters, so the check is made on those ten.
+  const match = ISO_DATE.exec(value.slice(0, 10));
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1) return false;
+  // Day 0 of the next month is the last day of this one, so the check is
+  // `day <= daysInMonth` rather than a lookup table.
+  const daysInMonth = new Date(year, month, 0).getDate();
+  return day <= daysInMonth;
+}
+
 export const FillUpSchema = z.object({
   id: z.string().min(1),
   vehicleId: z.string(),
   unitSystem: z.enum(UNIT_SYSTEMS),
   date: z
     .string()
-    .regex(/^\d{4}-\d{2}-\d{2}/, "date must be ISO YYYY-MM-DD")
+    .refine(isRealCalendarDate, "date must be a real calendar date (YYYY-MM-DD)")
     .transform((v) => v.slice(0, 10)),
   odometer: z.number().finite().nonnegative(),
   volume: z.number().finite().nonnegative(),

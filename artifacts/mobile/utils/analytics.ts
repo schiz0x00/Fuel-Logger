@@ -240,6 +240,13 @@ export function deriveChain(
       fuelSinceFull += volume;
     } else if (lastFullOdo === null) {
       // First full tank: nothing to measure against yet.
+      //
+      // Any fuel bought before it — a partial logged before the vehicle's
+      // first full tank — is discarded here, because there is no baseline to
+      // measure it against: the tank's contents when the vehicle was first
+      // seen are unknown, so that fuel cannot be attributed to any interval.
+      // The fuel still counts toward spend and volume; it is only the
+      // ECONOMY that cannot include it.
       lastFullOdo = odometer;
       fuelSinceFull = 0;
     } else {
@@ -467,7 +474,24 @@ export interface FuelStats {
   worstEfficiency: number | null;
   medianEfficiency: number | null;
   totalSpent: number;
+  /**
+   * Every litre or gallon bought, including fuel bought but not yet burned.
+   */
   totalVolume: number;
+  /**
+   * The fuel that was actually charged to a measured interval.
+   *
+   * `totalVolume` is all the fuel bought; this is the fuel that an economy
+   * figure was computed from. They differ at the end of a tank cycle: a
+   * trailing partial's fuel has been bought and paid for, but no interval
+   * has closed over it yet, so it is in `totalVolume` and not here.
+   *
+   * Both are exposed because a fuel app says "you spent $X on Y gallons" and
+   * "your car does Z miles per gallon" and those are two different
+   * populations. Which one the UI shows is a product decision; the point is
+   * that the number is available and named.
+   */
+  measuredVolume: number;
   totalDistance: number;
   fillUpCount: number;
   /** Volume-weighted mean price, in display units. */
@@ -494,6 +518,7 @@ export const EMPTY_STATS: FuelStats = {
   medianEfficiency: null,
   totalSpent: 0,
   totalVolume: 0,
+  measuredVolume: 0,
   totalDistance: 0,
   fillUpCount: 0,
   avgPricePerUnit: null,
@@ -614,6 +639,7 @@ export function computeStats(
       efficiencies.length === 0 ? null : round(median(efficiencies)),
     totalSpent,
     totalVolume,
+    measuredVolume: round(measuredFuel, 2),
     totalDistance: round(totalDistance),
     fillUpCount: derived.length,
     avgPricePerUnit:

@@ -16,8 +16,8 @@ Everything is stored on your device only, in the app's private storage area.
 | --- | --- | --- |
 | Fill-up records (date, odometer, volume, price, cost, station, fuel grade, notes) | The core function of the app | On device |
 | Vehicles (name, make, model, year, fuel type, tank size) | Fuel economy depends on which vehicle you are tracking | On device |
-| Maintenance reminders and service history | Service scheduling | On device |
-| Trips | Grouping fill-ups by journey | On device |
+| Maintenance reminders and service history (name, date, odometer, cost, vendor, notes) | Service scheduling | On device |
+| Trips (name, dates, odometer readings, cost, notes) | Grouping fill-ups by journey | On device |
 | Preferences (units, theme, monthly budget) | Settings you chose | On device |
 | Local notifications you scheduled | Fill-up reminders | On device |
 

@@ -117,7 +117,7 @@ function MaintenanceDueCardComponent({
   return (
     <View>
       <SectionHeader
-        title="Maintenance"
+        title={heading}
         action={
           <Touchable
             onPress={handleViewAll}

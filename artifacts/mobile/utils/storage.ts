@@ -24,7 +24,6 @@ const VERSION = 2;
 export const StorageKeys = {
   fillUps: `${PREFIX}/fillups/v${VERSION}`,
   settings: `${PREFIX}/settings/v${VERSION}`,
-  meta: `${PREFIX}/meta`,
 } as const;
 
 interface Envelope<T> {
@@ -217,16 +216,6 @@ if (Platform.OS !== "web") {
     if (next === "active") return;
     void flushWrites();
   });
-}
-
-export async function readAllKeys(): Promise<readonly string[]> {
-  return AsyncStorage.getAllKeys();
-}
-
-export async function clearAll(): Promise<void> {
-  const keys = await AsyncStorage.getAllKeys();
-  const ours = keys.filter((k) => k.startsWith(PREFIX));
-  if (ours.length > 0) await AsyncStorage.multiRemove(ours);
 }
 
 /** Rough size of everything this app owns, for the Settings screen. */

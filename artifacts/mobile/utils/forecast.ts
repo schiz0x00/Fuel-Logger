@@ -1,4 +1,4 @@
-import { type DerivedFillUp } from "@/utils/analytics";
+import { averageFillIntervalDays, type DerivedFillUp } from "@/utils/analytics";
 
 /**
  * "When am I due next, and what will it cost?"
@@ -72,15 +72,21 @@ export function computeForecast(
 
   const avgDailyDistance = totalDistance / spanDays;
 
-  const intervals: number[] = [];
-  for (let i = 1; i < chain.length; i++) {
-    const days = (chain[i].timestamp - chain[i - 1].timestamp) / MS_PER_DAY;
-    if (days > 0) intervals.push(days);
-  }
-  const avgFillUpIntervalDays =
-    intervals.length > 0
-      ? intervals.reduce((a, b) => a + b, 0) / intervals.length
-      : null;
+  // The interval between FULL TANKS, not between consecutive records, and
+  // the same shared definition the Stats screen reads.
+  //
+  // A partial fill-up is not a tank, so it cannot define a fill interval.
+  // This used to measure the gap to whichever record happened to come
+  // before, so a top-up in the middle of a tank cycle split one interval
+  // into two and the mean came out too small — and this is the number the
+  // "next fill-up" date and the reminder notification are built from, so
+  // the user was told to refuel sooner than they needed to.
+  //
+  // The same history produced a second value elsewhere: `computeStats`
+  // reported the full-tank-to-full-tank mean, so the Stats screen's "Between
+  // tanks" and this card's "Between tanks" disagreed for the same records.
+  // One definition per named statistic, measured over the same population.
+  const avgFillUpIntervalDays = averageFillIntervalDays(chain);
 
   const fullTanks = chain.filter((d) => d.isFullTank);
   const volumes = fullTanks.map((d) => d.volume);
@@ -104,9 +110,19 @@ export function computeForecast(
         ) / priceWeight
       : null;
 
-  const daysSinceLast = Math.max(0, (now - last) / MS_PER_DAY);
+  // The countdown runs from the last FULL TANK, because the interval it is
+  // counting down is full tank to full tank.
+  //
+  // It used to run from the last record of any kind, so a top-up reset the
+  // clock: the user was told the next fill-up was due in the full number of
+  // days again, on the day they had just topped up. The "between tanks"
+  // figure and the "days until" countdown then described different windows.
+  const lastFullTank = fullTanks.length > 0 ? fullTanks[fullTanks.length - 1] : null;
+  const daysSinceLast = lastFullTank
+    ? Math.max(0, (now - lastFullTank.timestamp) / MS_PER_DAY)
+    : 0;
   const daysUntilNextFillUp =
-    avgFillUpIntervalDays === null
+    avgFillUpIntervalDays === null || lastFullTank === null
       ? null
       : Math.max(0, avgFillUpIntervalDays - daysSinceLast);
 

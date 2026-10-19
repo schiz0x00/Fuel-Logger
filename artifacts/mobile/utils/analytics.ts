@@ -454,6 +454,44 @@ export function trustedAverageFillDistance(
   return gaps.reduce((a, b) => a + b, 0) / gaps.length;
 }
 
+/**
+ * The mean number of days between full tanks.
+ *
+ * One definition, used by the Stats screen and by the fill-up forecast, so
+ * the two cannot report different numbers for the same history. They used
+ * to: the forecast measured the gap to whichever record came before — so a
+ * top-up in the middle of a tank cycle split one interval into two — while
+ * the stats measured full tank to full tank. The same records produced
+ * "14 days" on one screen and "9 days" on another, and the due-date
+ * reminder was built from the smaller one, so the user was told to refuel
+ * sooner than they needed to.
+ *
+ * The interval is the gap between consecutive FULL tanks. A partial fill-up
+ * is not a tank, so it cannot define one.
+ *
+ * The wall-clock gap is counted even when the odometer reading cannot be
+ * trusted — a reset or an unmeasurable span makes the DISTANCE unreliable,
+ * but the time between two full tanks is still a fact about the user's
+ * driving. And a gap of zero days is not an interval: two full tanks
+ * recorded on the same day are a duplicate, not a tank cycle.
+ */
+export function averageFillIntervalDays(
+  chain: DerivedFillUp[],
+): number | null {
+  const intervals: number[] = [];
+  let previousFullTank: DerivedFillUp | null = null;
+  for (const d of chain) {
+    if (!d.isFullTank) continue;
+    if (previousFullTank) {
+      const days = (d.timestamp - previousFullTank.timestamp) / MS_PER_DAY;
+      if (days > 0) intervals.push(days);
+    }
+    previousFullTank = d;
+  }
+  if (intervals.length === 0) return null;
+  return round(intervals.reduce((a, b) => a + b, 0) / intervals.length);
+}
+
 function median(values: number[]): number {
   if (values.length === 0) return 0;
   const sorted = [...values].sort((a, b) => a - b);
@@ -566,19 +604,9 @@ export function computeStats(
   // are directly comparable and need no further conversion.
   const efficiencies: number[] = [];
   const fillDistances: number[] = [];
-  const fillIntervals: number[] = [];
 
   let priceWeighted = 0;
   let priceWeight = 0;
-
-  // The previous FULL TANK, not the previous record.
-  //
-  // A partial fill-up is not a tank, so it cannot define a fill interval —
-  // but this used to track the previous record of any kind, which meant a
-  // top-up in the middle of a tank cycle halved the measured interval and
-  // understated the tank range. That number feeds the fill-up due-date
-  // forecast, so the user was told to refuel sooner than they needed to.
-  let previousFullTank: DerivedFillUp | null = null;
 
   for (const d of derived) {
     const f = d.fillUp;
@@ -604,13 +632,7 @@ export function computeStats(
         measuredFuel += d.consumed;
         fillDistances.push(d.distance);
       }
-      if (previousFullTank) {
-        const days = (d.timestamp - previousFullTank.timestamp) / MS_PER_DAY;
-        if (days > 0) fillIntervals.push(days);
-      }
     }
-
-    if (d.isFullTank) previousFullTank = d;
   }
 
   const totalDistance =
@@ -656,11 +678,7 @@ export function computeStats(
     daysSinceLastFillUp:
       daysSince === null ? null : Math.max(0, Math.floor(daysSince)),
     avgFillIntervalDays:
-      fillIntervals.length > 0
-        ? round(
-            fillIntervals.reduce((a, b) => a + b, 0) / fillIntervals.length,
-          )
-        : null,
+      averageFillIntervalDays(derived),
     avgFillDistance:
       fillDistances.length > 0
         ? round(

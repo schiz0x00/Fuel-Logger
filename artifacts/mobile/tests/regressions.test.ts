@@ -131,6 +131,60 @@ test("a partial fill-up does not shorten the measured tank interval", () => {
   assert.equal(stats.avgFillIntervalDays, 14);
 });
 
+test("the forecast and the stats card report the same tank interval", () => {
+  // The same defect, in the other half of the app.
+  //
+  // `computeStats` was fixed to measure full tank to full tank, but
+  // `computeForecast` kept measuring the gap to whichever record came
+  // before. So the same history produced "14 days" on the Stats screen and
+  // "9 days" on the forecast card — and the due-date reminder was built
+  // from the 9, so the user was told to refuel five days early.
+  //
+  // One definition per named statistic, asserted here rather than assumed.
+  const chain = deriveChain(
+    [
+      f({ odometer: 1000, date: "2026-01-01" }),
+      f({ odometer: 1100, volume: 5, isPartial: true, date: "2026-01-08" }),
+      f({ odometer: 1300, date: "2026-01-15" }),
+      f({ odometer: 1600, date: "2026-01-29" }),
+    ],
+    "imperial",
+  );
+  const now = Date.parse("2026-02-01T12:00:00Z");
+  const stats = computeStats(chain, "imperial", 2.31, now);
+  const forecast = computeForecast(chain, now);
+  assert.equal(
+    forecast.avgFillUpIntervalDays,
+    stats.avgFillIntervalDays,
+    "the two screens must not disagree about the same statistic",
+  );
+  assert.equal(forecast.avgFillUpIntervalDays, 14);
+});
+
+test("a top-up does not reset the fill-up countdown", () => {
+  // The countdown runs from the last FULL TANK, because the interval it is
+  // counting down is full tank to full tank. Measuring from the last
+  // record of any kind meant that topping up reset the clock — the user
+  // was told the next fill-up was due in a full tank's worth of days again,
+  // on the day they had just topped up.
+  const chain = deriveChain(
+    [
+      f({ odometer: 1000, date: "2026-01-01" }),
+      f({ odometer: 1300, date: "2026-01-15" }),
+      f({ odometer: 1400, volume: 4, isPartial: true, date: "2026-01-20" }),
+    ],
+    "imperial",
+  );
+  // Local midnight, so the assertion holds in every timezone: a fill-up's
+  // timestamp is local midnight, and a UTC instant would make "days since"
+  // depend on where the test runs.
+  const now = new Date(2026, 0, 22).getTime();
+  const forecast = computeForecast(chain, now);
+  // 14 days per tank, 7 days since the last full tank on the 15th.
+ assert.equal(forecast.avgFillUpIntervalDays, 14);
+  assert.equal(forecast.daysUntilNextFillUp, 7);
+});
+
 console.log("\nF-06 — an odometer that goes backwards is a reset, not a journey");
 
 test("an odometer rollover ends the interval instead of spanning it", () => {

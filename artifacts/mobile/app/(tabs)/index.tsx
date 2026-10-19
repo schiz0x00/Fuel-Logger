@@ -1,5 +1,6 @@
+import * as Haptics from "expo-haptics";
 import { Stack, useRouter } from "expo-router";
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Modal,
@@ -33,6 +34,12 @@ import {
   Txt,
 } from "@/components/ui";
 import { useFuel } from "@/context/FuelContext";
+import {
+  getStorageStatus,
+  subscribeToStorageStatus,
+  type StorageStatus,
+} from "@/utils/storage";
+import { todayIso } from "@/utils/analytics";
 import type { DerivedFillUp } from "@/utils/analytics";
 import { useMoney } from "@/hooks/useMoney";
 import { useSettings } from "@/context/SettingsContext";
@@ -121,21 +128,6 @@ const alertGlyph = Platform.select({
   ios: "exclamationmark.triangle",
   default: "alert-triangle",
 });
-
-/**
- * YYYY-MM-DD for *now*, from LOCAL getters — the mirror of parseIsoDate.
- *
- * `new Date().toISOString().slice(0, 10)` is UTC, so a user west of UTC who
- * logs a service after 20:00 local gets a record dated tomorrow, while the
- * confirmation dialog they just dismissed said "Record this service as done
- * today". The same helper is spelled out in app/log.tsx and app/maintenance.tsx.
- */
-function todayIso(): string {
-  const now = new Date();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  return `${now.getFullYear()}-${month}-${day}`;
-}
 
 /**
  * The baseline every comparison on this screen is measured against, derived
@@ -255,7 +247,7 @@ function DashboardBody() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { chain, stats, deleteFillUp } = useFuel();
+  const { chain, stats, deleteFillUp, reload: reloadFuel } = useFuel();
   const {
     activeVehicle,
     activeVehicles,
@@ -270,6 +262,20 @@ function DashboardBody() {
   } = useSettings();
 
   const [pickerOpen, setPickerOpen] = useState(false);
+
+  // A failed READ is different from a failed WRITE. A failed write leaves the
+  // screen merely stale; a failed read means what is on screen is not the
+  // user's data at all. Without this the dashboard showed an empty history
+  // with no indication that anything was wrong — indistinguishable from a
+  // user who has not logged a fill-up yet, and with no way back.
+  const [storageStatus, setStorageStatus] = useState<StorageStatus>(getStorageStatus);
+  useEffect(() => subscribeToStorageStatus(setStorageStatus), []);
+  const readError = storageStatus.lastReadError;
+
+  const retryRead = useCallback(() => {
+    Haptics.selectionAsync();
+    reloadFuel();
+  }, [reloadFuel]);
 
   const topInset = topInsetFor(insets.top, theme.isWeb);
   const bottomClearance = (theme.isWeb ? 34 : insets.bottom) + TAB_BAR_HEIGHT;
@@ -472,6 +478,38 @@ function DashboardBody() {
         ]}
         showsVerticalScrollIndicator={false}
       >
+        {readError === null ? null : (
+          // A failed read is stated plainly, with a way back. The screen below
+          // may be showing an empty history that is not empty at all.
+          <View
+            style={[
+              styles.readErrorBanner,
+              {
+                backgroundColor: theme.colors.fill,
+                borderColor: theme.colors.warning,
+              },
+            ]}
+            accessible
+            accessibilityRole="text"
+            accessibilityLabel={`Could not read your fill-up history. ${readError} What is shown may be out of date.`}
+          >
+            <Txt variant="footnote" style={{ color: theme.colors.text }}>
+              {`Could not read your history — ${readError}. What is shown may be out of date.`}
+            </Txt>
+            <Touchable
+              onPress={retryRead}
+              scaleOnPress={false}
+              accessibilityRole="button"
+              accessibilityLabel="Try reading your history again"
+              style={styles.readErrorRetry}
+            >
+              <Txt variant="footnote" style={{ color: theme.colors.primary }}>
+                Try Again
+              </Txt>
+            </Touchable>
+          </View>
+        )}
+
         {showLargeTitle ? (
           // Hidden from VoiceOver: the bar's title above carries the same name
           // and is always in the accessibility tree, so exposing both would
@@ -1337,6 +1375,15 @@ function LoadingScreen({ topInset }: { topInset: number }) {
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   scroll: { gap: 20 },
+  readErrorBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  readErrorRetry: { paddingVertical: 4, paddingHorizontal: 2 },
   bar: { paddingHorizontal: 16 },
   barRow: { flexDirection: "row", alignItems: "center" },
   barTitle: { flexShrink: 1, justifyContent: "center" },

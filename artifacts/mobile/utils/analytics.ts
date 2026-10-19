@@ -95,6 +95,21 @@ export function monthKeyOf(iso: string): string | null {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 }
 
+/**
+ * YYYY-MM-DD for *now*, from LOCAL getters.
+ *
+ * `new Date().toISOString().slice(0, 10)` is UTC, so a user west of UTC who
+ * logs a service after 20:00 local gets a record dated tomorrow, while the
+ * confirmation dialog they just dismissed said "record this service as done
+ * today". This is the mirror of parseIsoDate, and it lives beside it so the
+ * two halves of the same round trip cannot disagree.
+ */
+export function todayIso(now: Date = new Date()): string {
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${now.getFullYear()}-${month}-${day}`;
+}
+
 function timeOf(date: string): number {
   const d = parseIsoDate(date);
   return d ? d.getTime() : 0;

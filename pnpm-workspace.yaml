@@ -152,20 +152,37 @@ overrides:
   esbuild: "0.28.1"
   # Security: force pinned minimal patched versions of vulnerable transitive dependencies
   uuid: "11.1.1"
-  qs: "6.15.2"
+  qs: "6.16.1"
   markdown-it: "14.2.0"
   postcss: "8.5.26"
-  js-yaml: "4.3.1"
+  js-yaml: "4.3.2"
   body-parser: "2.3.0"
   tar: "7.5.22"
-  shell-quote: "^1.8.5"
+  shell-quote: "1.12.0"
   linkify-it: "5.0.2"
   fast-uri: "3.1.5"
   undici: "6.28.0"
-  nanoid: "3.3.17"
-  "minimatch@3>brace-expansion": "1.1.18"
-  "minimatch@9>brace-expansion": "2.1.4"
-  "minimatch@10>brace-expansion": "2.1.4"
+  nanoid: "3.3.18"
+  # minimatch@3 asks for brace-expansion ^1.1.7. 1.1.21 carries the
+  # CVE-2026-14257 length cap and stays inside that range; 2.x would work
+  # too, but it is a major version the parent does not ask for.
+  "minimatch@3>brace-expansion": "1.1.21"
+  "minimatch@9>brace-expansion": "2.1.7"
+  "minimatch@10>brace-expansion": "2.1.7"
   "minimatch@11>brace-expansion": "5.0.9"
+  proxy-addr: "2.0.8"
+  source-map-js: "1.2.2"
+  browserslist: "4.28.7"
+  compression: "1.8.2"
+  # zod-validation-error 3.5.4 dropped the ./v4 export subpath, but
+  # eslint-plugin-react-hooks@7 does `require('zod-validation-error/v4')`.
+  # 3.5.3 is the last 3.x that ships it, and it satisfies the plugin's
+  # `^3.5.0 || ^4.0.0` range, so `expo lint` resolves again.
+  zod-validation-error: "3.5.3"
+  # Remaining advisories are transitive deps of @expo/cli (build-time only).
+  # These three have patched releases that are API-compatible with what
+  # their parents ask for, so they are pinned forward.
+  "@xmldom/xmldom": "0.9.12"
+  decode-uri-component: "0.5.0"
   "minimatch@12>brace-expansion": "5.0.9"
   "minimatch@13>brace-expansion": "5.0.9"

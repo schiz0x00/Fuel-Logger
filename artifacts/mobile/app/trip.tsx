@@ -23,6 +23,7 @@ import { useTheme } from "@/theme";
 import type { Trip } from "@/types";
 import { moneyLabel } from "@/utils/currency";
 import { convertDistance, distanceLabel, type UnitSystem } from "@/utils/units";
+import { parseLocalizedNumber, sameNumber } from "@/utils/localeNumber";
 
 /**
  * A trip is a named run of fill-ups. The record carries its own odometers and
@@ -41,50 +42,8 @@ const PRESET_NAMES = [
 
 // Locale-aware parsing, the same contract as the fill-up form: the keypad
 // renders the locale's separator, so "12,5" has to survive the round trip.
-let cachedDecimalSeparator: string | null = null;
-
-function decimalSeparatorParts(): Intl.NumberFormatPart[] {
-  let parts: Intl.NumberFormatPart[] = [];
-  try {
-    parts = Intl.NumberFormat().formatToParts(1.1);
-  } catch (_) {
-    // Intl unavailable; a period is the safe default.
-  }
-  return parts;
-}
-
-function decimalSeparator(): string {
-  if (cachedDecimalSeparator !== null) return cachedDecimalSeparator;
-  const match = decimalSeparatorParts().find((p) => p.type === "decimal");
-  cachedDecimalSeparator = match === undefined ? "." : match.value;
-  return cachedDecimalSeparator;
-}
-
-const SPACE_CHARS = /[\s  ]/g;
-
-function parseLocalizedNumber(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (trimmed === "") return null;
-  const stripped = trimmed.replace(SPACE_CHARS, "");
-  let normalised: string;
-  if (decimalSeparator() === ",") {
-    if (stripped.split(",").length > 2) return null;
-    normalised = stripped.replace(/\./g, "").replace(",", ".");
-  } else {
-    normalised = stripped.replace(/,/g, "");
-  }
-  if (normalised === "") return null;
-  if (!/^\d*(\.\d*)?$/.test(normalised)) return null;
-  const value = Number(normalised);
-  return Number.isFinite(value) ? value : null;
-}
-
-/** Whether a text field still holds the stored value; numeric for numbers. */
-function sameNumber(raw: string, stored: number | undefined): boolean {
-  if (stored === undefined) return raw.trim() === "";
-  const parsed = parseLocalizedNumber(raw);
-  return parsed !== null && Math.abs(parsed - stored) < 1e-6;
-}
+// The parser itself is shared with the fill-up form — see
+// utils/localeNumber.ts — so the two cannot drift apart.
 
 // Money on this screen goes through useMoney() inside TripForm, so the cost a
 // trip was logged at follows the currency the user picked. There is no

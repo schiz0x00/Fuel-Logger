@@ -1,13 +1,15 @@
 import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Alert, FlatList, StyleSheet, View } from "react-native";
+import { ActivityIndicator, FlatList, StyleSheet, View } from "react-native";
 
 import { Button, Card, EmptyState, FAB, FAB_HEIGHT, Icon, SectionHeader, Touchable, Txt } from "@/components/ui";
 import { useFuel } from "@/context/FuelContext";
 import { useSettings } from "@/context/SettingsContext";
 import { useMoney } from "@/hooks/useMoney";
 import { useTheme } from "@/theme";
+import { ActionDialog, type ActionSpec } from "@/components/ConfirmDialog";
+import { confirmAction, confirmDestructive } from "@/utils/confirm";
 import type { Trip } from "@/types";
 import {
   convertDistance,
@@ -317,6 +319,10 @@ export default function TripsScreen() {
   const [storageStatus, setStorageStatus] = useState<StorageStatus>(getStorageStatus);
   useEffect(() => subscribeToStorageStatus(setStorageStatus), []);
 
+  // The "..." menu on a trip. A themed modal rather than Alert.alert, which
+  // is a no-op on web — the menu simply never opened there.
+  const [menu, setMenu] = useState<ActionSpec | null>(null);
+
   const retry = useCallback(() => {
     Haptics.selectionAsync();
     reloadSettings();
@@ -401,46 +407,41 @@ export default function TripsScreen() {
 
   const handleEnd = useCallback(
     (trip: Trip) => {
-      Alert.alert(`End “${trip.name}”?`, "This marks the trip complete. Fill-ups are kept.", [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "End Trip",
-          onPress: () => {
-            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-            endTrip(trip.id);
-          },
+      // confirmAction, not Alert.alert: Alert is a no-op on web, so "End
+      // trip" did nothing at all in the browser build.
+      confirmAction(
+        `End “${trip.name}”?`,
+        "This marks the trip complete. Fill-ups are kept.",
+        "End Trip",
+        () => {
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          endTrip(trip.id);
         },
-      ]);
+      );
     },
     [endTrip],
   );
 
   const handleDelete = useCallback(
     (trip: Trip) => {
-      Alert.alert(
+      confirmDestructive(
         `Delete “${trip.name}”?`,
         "The trip record is removed. Its fill-ups stay in your history.",
-        [
-          { text: "Cancel", style: "cancel" },
-          {
-            text: "Delete",
-            style: "destructive",
-            onPress: () => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-              // The fill-ups keep their history, but the trip they were
-              // labelled with no longer exists. Leaving the reference behind
-              // means the record points at a trip that cannot be opened, and
-              // the fill-up form -- which offers only trips that still exist --
-              // would show the record as belonging to nothing.
-              for (const fillUp of allFillUps) {
-                if (fillUp.tripId === trip.id) {
-                  updateFillUp(fillUp.id, { tripId: undefined });
-                }
-              }
-              deleteTrip(trip.id);
-            },
-          },
-        ],
+        "Delete",
+        () => {
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+          // The fill-ups keep their history, but the trip they were
+          // labelled with no longer exists. Leaving the reference behind
+          // means the record points at a trip that cannot be opened, and
+          // the fill-up form -- which offers only trips that still exist --
+          // would show the record as belonging to nothing.
+          for (const fillUp of allFillUps) {
+            if (fillUp.tripId === trip.id) {
+              updateFillUp(fillUp.id, { tripId: undefined });
+            }
+          }
+          deleteTrip(trip.id);
+        },
       );
     },
     [deleteTrip, allFillUps, updateFillUp],
@@ -449,12 +450,40 @@ export default function TripsScreen() {
   const handleMenu = useCallback(
     (trip: Trip) => {
       const isActive = trip.endedAt === undefined;
-      Alert.alert(trip.name, isActive ? "This trip is still running." : undefined, [
-        { text: "Edit trip", onPress: () => handleEdit(trip) },
-        ...(isActive ? [{ text: "End trip", onPress: () => handleEnd(trip) }] : []),
-        { text: "Delete trip", style: "destructive" as const, onPress: () => handleDelete(trip) },
-        { text: "Cancel", style: "cancel" as const },
-      ]);
+      // A themed modal, not Alert.alert: the native alert is a no-op on web,
+      // so the menu never opened in the browser build.
+      setMenu({
+        title: trip.name,
+        message: isActive ? "This trip is still running." : undefined,
+        actions: [
+          {
+            label: "Edit trip",
+            onPress: () => {
+              setMenu(null);
+              handleEdit(trip);
+            },
+          },
+          ...(isActive
+            ? [
+                {
+                  label: "End trip",
+                  onPress: () => {
+                    setMenu(null);
+                    handleEnd(trip);
+                  },
+                },
+              ]
+            : []),
+          {
+            label: "Delete trip",
+            destructive: true,
+            onPress: () => {
+              setMenu(null);
+              handleDelete(trip);
+            },
+          },
+        ],
+      });
     },
     [handleEdit, handleEnd, handleDelete],
   );
@@ -583,6 +612,8 @@ export default function TripsScreen() {
       {activeVehicle !== null && items.length > 0 ? (
         <FAB label="Start a new trip" onPress={openNewTrip} bottomOffset={theme.space.lg} />
       ) : null}
+
+      <ActionDialog spec={menu} onCancel={() => setMenu(null)} />
     </View>
   );
 }

@@ -1,5 +1,6 @@
 import React, { memo, useCallback, useMemo } from "react";
-import { Alert, Platform, StyleSheet, View } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
+import { confirmAction, confirmDestructive } from "@/utils/confirm";
 
 import { Icon, InsetGroup, SectionHeader, Touchable, Txt } from "@/components/ui";
 import { useTheme } from "@/theme";
@@ -185,33 +186,25 @@ function DueRow({
       odometerUnit,
       service.unitSystem,
     );
-    Alert.alert(
+    // confirmAction, not Alert.alert: Alert is a no-op on web, so
+    // "Log service" did nothing at all in the browser build.
+    confirmAction(
       `Log "${service.name}"`,
       `Record this service as done today at ${whole.format(
         inReminderUnits,
       )} ${distanceLabel(service.unitSystem)}? The reminder resets from there.`,
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Log service",
-          onPress: () => onLogService(service, inReminderUnits),
-        },
-      ],
+      "Log service",
+      () => onLogService(service, inReminderUnits),
     );
   }, [odometer, odometerUnit, onLogService, service]);
 
   const handleDelete = useCallback(() => {
-    Alert.alert(
+    // confirmDestructive, not Alert.alert: Alert is a no-op on web.
+    confirmDestructive(
       "Remove reminder",
       `Stop tracking "${service.name}"? The service history is kept.`,
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Delete",
-          style: "destructive",
-          onPress: () => onDelete(service.id),
-        },
-      ],
+      "Delete",
+      () => onDelete(service.id),
     );
   }, [onDelete, service.id, service.name]);
 

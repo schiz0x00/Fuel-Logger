@@ -2,7 +2,7 @@ import * as Haptics from "expo-haptics";
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { usePreventRemove } from "expo-router/build/react-navigation/core/usePreventRemove";
 import React, { useMemo, useRef, useState } from "react";
-import { Alert, Platform, StyleSheet, TextInput, View } from "react-native";
+import { Platform, StyleSheet, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { KeyboardAwareScrollViewCompat } from "@/components/KeyboardAwareScrollViewCompat";
@@ -23,7 +23,8 @@ import { useTheme } from "@/theme";
 import type { Trip } from "@/types";
 import { moneyLabel } from "@/utils/currency";
 import { convertDistance, distanceLabel, type UnitSystem } from "@/utils/units";
-import { parseLocalizedNumber, sameNumber } from "@/utils/localeNumber";
+import { formatNumber, parseLocalizedNumber, sameNumber } from "@/utils/localeNumber";
+import { confirmDestructive } from "@/utils/confirm";
 
 /**
  * A trip is a named run of fill-ups. The record carries its own odometers and
@@ -322,13 +323,19 @@ function TripForm({ trip }: { trip: Trip | null }) {
 
   const [name, setName] = useState(() => trip?.name ?? "");
   const [startInput, setStartInput] = useState(() =>
-    seedStart === null ? "" : String(seedStart),
+    seedStart === null ? "" : formatNumber(seedStart),
   );
   const [endInput, setEndInput] = useState(() =>
-    seedEnd === null ? "" : String(seedEnd),
+    seedEnd === null ? "" : formatNumber(seedEnd),
   );
   const [costInput, setCostInput] = useState(() =>
-    trip?.cost === undefined ? "" : String(trip.cost),
+    // formatNumber, not String(). String() always emits a period, and the
+    // locale parser reads that period as a group separator in every
+    // comma-decimal locale — so a trip cost of 12.50 was seeded as "12.5"
+    // and came back as 125, a ten-fold inflation of the money the user
+    // actually spent. The trip cost field covers tolls and parking, so this
+    // is money the user is tracking to the cent.
+    trip?.cost === undefined ? "" : formatNumber(trip.cost, 2),
   );
   const [notes, setNotes] = useState(() => trip?.notes ?? "");
   const [attempted, setAttempted] = useState(false);
@@ -401,17 +408,18 @@ function TripForm({ trip }: { trip: Trip | null }) {
       navigation.dispatch(action);
       return;
     }
-    Alert.alert("Discard changes?", "This trip has edits that have not been saved.", [
-      { text: "Keep Editing", style: "cancel" },
-      {
-        text: "Discard",
-        style: "destructive",
-        onPress: () => {
-          settledRef.current = true;
-          navigation.dispatch(action);
-        },
+    // confirmDestructive, not Alert.alert: Alert is a no-op on web, so the
+    // unsaved-changes guard was inert in the browser build and a half-typed
+    // trip was lost to navigation with no prompt at all.
+    confirmDestructive(
+      "Discard changes?",
+      "This trip has edits that have not been saved.",
+      "Discard",
+      () => {
+        settledRef.current = true;
+        navigation.dispatch(action);
       },
-    ]);
+    );
   });
 
   /**
@@ -488,18 +496,16 @@ function TripForm({ trip }: { trip: Trip | null }) {
       router.back();
       return;
     }
-    Alert.alert("Discard changes?", "This trip has edits that have not been saved.", [
-      { text: "Keep Editing", style: "cancel" },
-      {
-        text: "Discard",
-        style: "destructive",
-        onPress: () => {
-          settledRef.current = true;
-          setSettled(true);
-          router.back();
-        },
+    confirmDestructive(
+      "Discard changes?",
+      "This trip has edits that have not been saved.",
+      "Discard",
+      () => {
+        settledRef.current = true;
+        setSettled(true);
+        router.back();
       },
-    ]);
+    );
   }
 
   if (activeVehicle === null) {
@@ -584,7 +590,11 @@ function TripForm({ trip }: { trip: Trip | null }) {
                 <Touchable
                   onPress={() => {
                     Haptics.selectionAsync();
-                    setStartInput(String(Math.round(latestOdometer)));
+                    // formatNumber, not String(). The field's own parser
+                    // reads a period as a group separator in a comma-decimal
+                    // locale, so a seeded "12345" would come back as 12345
+                    // in the wrong locale and 123.45 in the right one.
+                    setStartInput(formatNumber(Math.round(latestOdometer)));
                   }}
                   haptic="none"
                   scaleOnPress={false}

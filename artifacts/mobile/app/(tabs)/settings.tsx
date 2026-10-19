@@ -40,6 +40,8 @@ import { getFuelTypeOption } from "@/utils/co2";
 import { CURRENCY_OPTIONS, currencySymbol } from "@/utils/currency";
 import { parseBackup, type ParsedBackup } from "@/utils/dataValidation";
 import { ReattachDialog } from "@/components/ReattachDialog";
+import { ConfirmDialog, type ConfirmSpec } from "@/components/ConfirmDialog";
+import { formatNumber, parseLocalizedNumber } from "@/utils/localeNumber";
 import { makeBackup, shareBackup, shareCsv } from "@/utils/exportCsv";
 import {
   getStorageStatus,
@@ -355,7 +357,13 @@ function BudgetControl({
   const theme = useTheme();
   const { code } = useMoney();
   const [text, setText] = useState(
-    monthlyBudget !== null ? String(monthlyBudget) : "",
+    // Seeded with the locale's own formatting, never String(value).
+    // String() always emits a period, and parseLocalizedNumber reads that
+    // period as a group separator in every comma-decimal locale — so a seed
+    // of "120.50" came back as 12050, a hundred-fold inflation of the
+    // user's budget. This is the one rule utils/localeNumber.ts exists to
+    // enforce, and this field was breaking it.
+    monthlyBudget !== null ? formatNumber(monthlyBudget, 2) : "",
   );
   const [error, setError] = useState<string | null>(null);
 
@@ -371,8 +379,11 @@ function BudgetControl({
       setMonthlyBudget(null);
       return;
     }
-    const value = Number(raw);
-    if (!Number.isFinite(value) || value <= 0) {
+    // The locale's own parser, not Number(). A user typing "120,50" in a
+    // comma-decimal locale got NaN from Number(), and was told to enter an
+    // amount greater than zero for a perfectly good number.
+    const value = parseLocalizedNumber(raw);
+    if (value === null || value <= 0) {
       setError(
         "Enter an amount greater than zero, or clear the field to turn the budget off.",
       );
@@ -486,86 +497,6 @@ function InlineError({ message }: { message: string }) {
         {message}
       </Txt>
     </View>
-  );
-}
-
-// ─── confirmation dialog ────────────────────────────────────────────────────
-// A themed modal rather than Alert.alert, which is a no-op on web and cannot
-// carry the "Archive instead" third action on any platform.
-
-interface ConfirmSpec {
-  title: string;
-  message: string;
-  confirmLabel: string;
-  onConfirm: () => void;
-  destructive?: boolean;
-  alternative?: { label: string; onPress: () => void };
-}
-
-function ConfirmDialog({
-  spec,
-  onCancel,
-}: {
-  spec: ConfirmSpec | null;
-  onCancel: () => void;
-}) {
-  const theme = useTheme();
-  if (!spec) return null;
-  return (
-    <Modal
-      visible
-      transparent
-      animationType="fade"
-      onRequestClose={onCancel}
-      statusBarTranslucent
-    >
-      <View style={[styles.scrim, { backgroundColor: theme.colors.scrim }]}>
-        <View style={styles.dialogWrap} pointerEvents="box-none">
-          <Card padded={false} style={styles.dialog}>
-            <View style={styles.dialogBody}>
-              <Txt variant="headline" center>
-                {spec.title}
-              </Txt>
-              <Txt variant="subhead" color="textSecondary" center>
-                {spec.message}
-              </Txt>
-            </View>
-            <View
-              style={{
-                height: theme.platform.hairlineWidth,
-                backgroundColor: theme.colors.separator,
-              }}
-            />
-            <View style={styles.dialogActions}>
-              <Button
-                label="Cancel"
-                variant="secondary"
-                onPress={onCancel}
-                fullWidth={false}
-                style={styles.dialogButton}
-              />
-              {spec.alternative ? (
-                <Button
-                  label={spec.alternative.label}
-                  variant="ghost"
-                  onPress={spec.alternative.onPress}
-                  fullWidth={false}
-                  style={styles.dialogButton}
-                  accessibilityHint="Keeps the vehicle and everything recorded against it"
-                />
-              ) : null}
-              <Button
-                label={spec.confirmLabel}
-                variant={spec.destructive ? "destructive" : "primary"}
-                onPress={spec.onConfirm}
-                fullWidth={false}
-                style={styles.dialogButton}
-              />
-            </View>
-          </Card>
-        </View>
-      </View>
-    </Modal>
   );
 }
 

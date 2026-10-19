@@ -22,6 +22,11 @@ import {
 } from "@/utils/analytics";
 import type { FillUp } from "@/types";
 import { parseBackup, normalizeSettings } from "@/utils/dataValidation";
+import {
+  decimalSeparator,
+  formatNumber,
+  parseLocalizedNumber,
+} from "@/utils/localeNumber";
 
 let passed = 0;
 let failed = 0;
@@ -253,6 +258,43 @@ test("a backup with a fill-up for an unknown vehicle reports it", () => {
   assert.equal(parsed.fillUps.length, 1, "only the fill-up with a real vehicle is kept");
   assert.equal(parsed.rejected.length, 1, "and the other is reported");
   assert.ok(parsed.rejected[0].reason.includes("GHOST"), "by name: " + parsed.rejected[0].reason);
+});
+
+console.log("\nF-07 — every number reaches a field through the locale parser");
+
+test("a number survives the seed-and-read round trip in this locale", () => {
+  // `String(value)` always emits a period, and parseLocalizedNumber reads
+  // that period as a group separator in every comma-decimal locale — so a
+  // trip cost of 12.50 was seeded as "12.5" and came back as 125, a ten-fold
+  // inflation of the money the user actually spent.
+  //
+  // The digit count matters as much as the separator: the odometer is a
+  // whole number, the cost and the budget are money to the cent, and a tank
+  // size is a fractional volume.
+  const cases: { value: number; digits: number }[] = [
+    { value: 12345, digits: 0 },
+    { value: 12.5, digits: 2 },
+    { value: 120.5, digits: 2 },
+    { value: 5000, digits: 0 },
+  ];
+  for (const { value, digits } of cases) {
+    const seeded = formatNumber(value, digits);
+    const back = parseLocalizedNumber(seeded);
+    assert.notEqual(back, null, `could not read back ${seeded}`);
+    assert.ok(
+      Math.abs((back ?? 0) - value) < 1e-6,
+      `${value} seeded as "${seeded}" came back as ${back}`,
+    );
+  }
+});
+
+test("the locale parser reads the locale's own separator", () => {
+  // Whichever separator this machine's locale uses, the parser must read a
+  // number written with it as that number, and not as some other number that
+  // happens to look plausible.
+  const separator = decimalSeparator();
+  const typed = separator === "," ? "120,50" : "120.50";
+  assert.equal(parseLocalizedNumber(typed), 120.5);
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

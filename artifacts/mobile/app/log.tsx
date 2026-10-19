@@ -8,7 +8,6 @@ import { usePreventRemove } from "expo-router/build/react-navigation/core/usePre
 import React, { useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   Modal,
   Platform,
   Pressable,
@@ -47,6 +46,7 @@ import {
   parseLocalizedNumber,
   sameNumber,
 } from "@/utils/localeNumber";
+import { confirmDestructive } from "@/utils/confirm";
 import {
   computeEfficiency,
   convertDistance,
@@ -1489,17 +1489,18 @@ function LogForm({ record }: { record: FillUp | null }) {
       navigation.dispatch(action);
       return;
     }
-    Alert.alert("Discard changes?", "This fill-up has edits that have not been saved.", [
-      { text: "Keep Editing", style: "cancel" },
-      {
-        text: "Discard",
-        style: "destructive",
-        onPress: () => {
-          settledRef.current = true;
-          navigation.dispatch(action);
-        },
+    // confirmDestructive, not Alert.alert: Alert is a no-op on web, so the
+    // unsaved-changes guard was inert in the browser build and a half-typed
+    // fill-up was lost to navigation with no prompt at all.
+    confirmDestructive(
+      "Discard changes?",
+      "This fill-up has edits that have not been saved.",
+      "Discard",
+      () => {
+        settledRef.current = true;
+        navigation.dispatch(action);
       },
-    ]);
+    );
   });
 
   // ── Actions ──────────────────────────────────────────────────────────────
@@ -1568,18 +1569,16 @@ function LogForm({ record }: { record: FillUp | null }) {
   }
 
   function handleDiscard() {
-    Alert.alert("Discard changes?", "This fill-up has edits that have not been saved.", [
-      { text: "Keep Editing", style: "cancel" },
-      {
-        text: "Discard",
-        style: "destructive",
-        onPress: () => {
-          settledRef.current = true;
-          setSettled(true);
-          router.back();
-        },
+    confirmDestructive(
+      "Discard changes?",
+      "This fill-up has edits that have not been saved.",
+      "Discard",
+      () => {
+        settledRef.current = true;
+        setSettled(true);
+        router.back();
       },
-    ]);
+    );
   }
 
   function handleCancel() {

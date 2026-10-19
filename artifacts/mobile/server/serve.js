@@ -45,6 +45,50 @@ function getAppName() {
   }
 }
 
+/**
+ * Escapes the five characters that can break out of an HTML text node or an
+ * attribute value.
+ *
+ * The host header reaches this file unfiltered — it is whatever the client
+ * sent — and the template interpolates it into `href="exps://..."` and into a
+ * <script> string literal. Without escaping, a Host of
+ * `x"><script>alert(1)</script>` closes the attribute and injects a script
+ * into a page served from the deployment's own origin, so the injected code
+ * runs with that origin's authority. Escaping is the fix; validating the
+ * host is a second layer, not a substitute.
+ */
+function escapeHtml(value) {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/**
+ * The host to build links from, or null when it is not one we can use.
+ *
+ * A host is a DNS name, optionally with a port. Anything else — a scheme, a
+ * path, whitespace, a quote — is a request trying to smuggle markup through
+ * the template rather than a client naming the server, and is rejected rather
+ * than escaped. Escaping alone would be enough to stop the injection; this
+ * stops the value from being nonsense in the first place.
+ */
+function readHost(req) {
+  const raw = req.headers["x-forwarded-host"] || req.headers["host"];
+  if (typeof raw !== "string" || raw === "") return null;
+  // A forwarded chain carries one host per hop; the client-facing one is the
+  // first, and only that one is used to build a link.
+  const candidate = raw.split(",")[0].trim();
+  // A bracketed IPv6 literal is a legitimate host form, so it is allowed
+  // through the same check as a DNS name.
+  const isIpv6 = /^\[[0-9A-Fa-f:]+\](:\d{1,5})?$/.test(candidate);
+  if (!isIpv6 && !/^[A-Za-z0-9.-]+(:\d{1,5})?$/.test(candidate)) return null;
+  if (candidate.includes("..")) return null;
+  return candidate;
+}
+
 function serveManifest(platform, res) {
   const manifestPath = path.join(STATIC_ROOT, platform, "manifest.json");
 
@@ -67,15 +111,19 @@ function serveManifest(platform, res) {
 
 function serveLandingPage(req, res, landingPageTemplate, appName) {
   const forwardedProto = req.headers["x-forwarded-proto"];
-  const protocol = forwardedProto || "https";
-  const host = req.headers["x-forwarded-host"] || req.headers["host"];
-  const baseUrl = `${protocol}://${host}`;
-  const expsUrl = `${host}`;
+  const protocol = forwardedProto === "http" ? "http" : "https";
+  const host = readHost(req);
+  // No usable host means the request did not name this server. There is
+  // nothing to point the deep link at, so the page is served without one
+  // rather than with a guess — a wrong link that opens Expo Go is a worse
+  // outcome than a link that does not.
+  const baseUrl = host === null ? "" : `${protocol}://${host}`;
+  const expsUrl = host === null ? "" : host;
 
   const html = landingPageTemplate
-    .replace(/BASE_URL_PLACEHOLDER/g, baseUrl)
-    .replace(/EXPS_URL_PLACEHOLDER/g, expsUrl)
-    .replace(/APP_NAME_PLACEHOLDER/g, appName);
+    .replace(/BASE_URL_PLACEHOLDER/g, escapeHtml(baseUrl))
+    .replace(/EXPS_URL_PLACEHOLDER/g, escapeHtml(expsUrl))
+    .replace(/APP_NAME_PLACEHOLDER/g, escapeHtml(appName));
 
   res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
   res.end(html);
@@ -108,8 +156,18 @@ const landingPageTemplate = fs.readFileSync(TEMPLATE_PATH, "utf-8");
 const appName = getAppName();
 
 const server = http.createServer((req, res) => {
-  const url = new URL(req.url || "/", `http://${req.headers.host}`);
-  let pathname = url.pathname;
+  // The base is a fixed literal rather than the Host header: `new URL`
+  // throws on a base it cannot parse, so a request with a malformed Host
+  // ("a b" is enough) would take the whole server down. The pathname is all
+  // this handler needs from the URL.
+  let pathname;
+  try {
+    pathname = new URL(req.url || "/", "http://localhost").pathname;
+  } catch {
+    res.writeHead(400);
+    res.end("Bad Request");
+    return;
+  }
 
   if (basePath && pathname.startsWith(basePath)) {
     pathname = pathname.slice(basePath.length) || "/";

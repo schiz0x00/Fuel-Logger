@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useState } from "react";
+import React, { useCallback, useId, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import Svg, {
   Circle,
@@ -481,19 +481,28 @@ export function BarChart({
 }) {
   const theme = useTheme();
   const [width, setWidth] = useState(0);
-  const [active, setActive] = useState<number | null>(null);
 
   // This chart is not remounted when the caller re-buckets its data — narrowing
   // a range is a re-render at the same tree position — so the tapped index
   // outlives the bar it named. Clear it, or the old index silently points at a
   // different bar in the new set.
-  useEffect(() => {
-    setActive(null);
-  }, [data]);
+  //
+  // The reset is done by deriving, not by clearing in an effect: the index
+  // that is honoured is the one that was tapped against the data currently on
+  // screen. Storing the data identity alongside the index and comparing it
+  // during render gives the same result without the extra render pass an
+  // effect causes, and without the "setState synchronously within an effect"
+  // pattern the React Compiler rejects.
+  const [tapped, setTapped] = useState<{ data: BarDatum[]; index: number } | null>(
+    null,
+  );
+  const activeIndex =
+    tapped !== null && tapped.data === data ? tapped.index : null;
 
-  // Read through a bounds check rather than trusting `active`: even with the
+  // Read through a bounds check rather than trusting the index: even with the
   // reset above, a stale index must never be indexed into directly.
-  const activeDatum = active !== null ? data[active] : undefined;
+  const activeDatum =
+    activeIndex !== null ? data[activeIndex] : undefined;
 
   if (data.length === 0) {
     return <ChartEmpty message={emptyMessage ?? "Nothing recorded in this period."} />;
@@ -560,7 +569,11 @@ export function BarChart({
             return (
               <G
                 key={`b${i}`}
-                onPress={() => setActive(active === i ? null : i)}
+                onPress={() =>
+                  setTapped(
+                    activeIndex === i ? null : { data, index: i },
+                  )
+                }
               >
                 {/* A full-height transparent hit target: bars are often
                     only a few pixels wide and unfriendly to touch. */}
@@ -583,7 +596,7 @@ export function BarChart({
                     d.muted ? 0.45 : highlightLast && !isLast ? 0.75 : 1
                   }
                 />
-                {active === i ? (
+                {activeIndex === i ? (
                   <SvgLabelText
                     x={x + barW / 2 - 14}
                     y={plotH - h - 5}

@@ -1,0 +1,1679 @@
+# Fuel Logger — Codebase Audit & Competitive Analysis
+
+A read-only audit of the entire Fuel Logger codebase, conducted against
+`artifacts/mobile` at commit `cb12905`. No code was modified in the course of
+the audit; the working tree was clean before and after.
+
+**Scope:** every `.ts`/`.tsx` file in `artifacts/mobile` (23,142 lines across
+68 files), plus the root workspace configuration, `app.json`, `eas.json`, the
+TypeScript/ESLint/Babel/Metro configs, the legal and submission docs, the
+static server, and the unused `lib/*` and `artifacts/api-server` workspaces.
+
+**Method:** static reading, execution of the existing test suite, typecheck,
+lint, a production bundle export, `expo-doctor`, `pnpm audit`, and nine
+purpose-written probe scripts that exercised specific suspected defects in
+`utils/analytics.ts` and `utils/dataValidation.ts` directly.
+
+**Not verified:** anything requiring a physical device, a backend, or a store
+account. Those are called out explicitly where they occur.
+
+---
+
+## Table of contents
+
+- [A. Executive summary](#a-executive-summary)
+- [B. Repository and coverage inventory](#b-repository-and-coverage-inventory)
+- [C. Findings register](#c-findings-register)
+- [D. Critical business logic review](#d-critical-business-logic-review)
+- [E. Architecture and technical debt assessment](#e-architecture-and-technical-debt-assessment)
+- [F. Security, performance, and reliability review](#f-security-performance-and-reliability-review)
+- [G. UX and product audit](#g-ux-and-product-audit)
+- [H. Competitive gap analysis](#h-competitive-gap-analysis)
+- [I. Test and verification plan](#i-test-and-verification-plan)
+- [J. Prioritized remediation roadmap](#j-prioritized-remediation-roadmap)
+- [K. Overall assessment](#k-overall-assessment)
+
+---
+
+## A. Executive summary
+
+**Overall state: a well-architected, unusually disciplined codebase with a
+small number of confirmed correctness defects in its aggregation layer, several
+data-integrity gaps, and a competitive position that is defensible but not yet
+complete.**
+
+This is not a typical first-pass React Native project. The repository shows 52
+commits of continuous, evidence-driven defect-fixing, with commit messages that
+explain *why* each bug existed and what the failure mode was. The domain layer
+is genuinely well-separated: `utils/analytics.ts` imports no React, no storage
+and no context — it is pure functions over plain data, which is why 41 tests can
+run in plain Node without a React Native runtime. The comment in
+`types/index.ts` documents a dependency-direction inversion that was
+deliberately corrected. The consequence is that the *core* fuel-economy
+mathematics is trustworthy.
+
+That is the headline: **the tank-to-tank accounting itself is correct.** Full
+and partial fill-ups, mixed unit systems, local-timezone calendar dates, the
+CO₂ double-conversion, CSV formula injection, and the
+settings-wipes-vehicles failure mode are all already fixed and covered by
+regression tests. Each was confirmed by execution during this audit.
+
+The weaknesses are elsewhere, and they cluster in three places:
+
+1. **Aggregation semantics drift** (F-01, F-02, F-03).
+   `computeStats.avgPricePerUnit` and `summariseStations.avgPricePerUnit`
+   compute *the same named statistic two different ways* and disagree whenever
+   a user overrides the receipt total — which the app explicitly supports and
+   encourages. `avgFillIntervalDays` is documented as "mean days between full
+   tanks" but measures the gap from the previous record *of any kind*.
+2. **Data-integrity gaps** (F-04, F-05, F-06). Deleting a vehicle orphans its
+   fill-ups into a state with no in-app recovery path. A single invalid
+   vehicle field causes that vehicle to be dropped on import, silently
+   stranding its history. Odometer rollover and reset produce
+   plausible-looking but wrong economy figures that the anomaly detector
+   cannot catch.
+3. **Locale and reach** (F-07, F-08). Two forms bypass the shared
+   locale-number parser that the codebase explicitly established as an
+   invariant. `Alert.alert` is a no-op on web, so twelve destructive-action
+   confirmations silently do nothing in the browser build.
+
+**Strongest aspects:** domain/persistence separation; derived-not-stored
+economy; single-source-of-truth rule implementations (the maintenance
+due-status is genuinely one function, verified by test); exhaustive
+accessibility labelling; honest empty and anomaly states; a hardened static
+server with Host-header validation and HTML escaping; and a privacy posture
+that is verifiably true — there is not a single `fetch` in the mobile app.
+
+**Biggest risks:** the two aggregation mismatches (F-01, F-02) are the only
+findings that produce *wrong numbers shown to the user as fact*. The orphaned
+fill-up path (F-04) is the only finding that produces *silent, unrecoverable
+data loss* from the user's point of view.
+
+**Production readiness: not yet.** Not because the architecture is wrong — it
+is right — but because F-01/F-02 are user-visible incorrectness, F-04 is
+unrecoverable data loss, and there is no CI, no device-verified pass, and no
+README. The first five remediation tasks in §J total roughly three days of
+work and close every release-blocking defect.
+
+---
+
+## B. Repository and coverage inventory
+
+### Architecture
+
+A pnpm monorepo with four workspace roots: `artifacts/mobile` (the product),
+`artifacts/api-server`, `artifacts/mockup-sandbox` (a Vite/shadcn design
+sandbox), and `lib/{api-client-react,api-spec,api-zod,db}`.
+
+**`lib/db/src/schema/index.ts` is entirely comments (`export {}`).
+`lib/api-zod`, `lib/api-client-react` and `lib/api-spec` contain generated
+scaffolding. `artifacts/api-server` is a health-check Express server with a
+CORS allowlist.** It was verified by grep that `artifacts/mobile` imports
+nothing from `lib/*` — the `api-client-react` dependency in `package.json` and
+the `tsconfig.json` project reference are both unused. This is scaffolding
+from a template rather than dead product code, but it is dead weight that will
+confuse a new contributor (F-25).
+
+The mobile app is a standard Expo SDK 57 / Expo Router app:
+
+```
+app/                    _layout.tsx (providers, onboarding gate, fonts)
+  (tabs)/               index (dashboard), history, stats, trips, settings
+  log.tsx               fill-up form (2,115 lines)
+  trip.tsx              trip form
+  vehicle.tsx           vehicle editor
+  maintenance.tsx       service reminders + history
+  onboarding.tsx        3-step first run
+  legal/[doc].tsx
+context/                FuelContext, SettingsContext
+utils/                  analytics, units, currency, storage, dataValidation,
+                        co2, forecast, tripStats, csv, exportCsv, localeNumber,
+                        id, maintenance
+components/             ui.tsx (design system), charts.tsx, 9 cards, 7 stats-*
+hooks/                  useMoney, useReminders, useColors
+theme/                  tokens.ts, index.ts
+types/index.ts          the domain model
+tests/analytics.test.ts 41 assertions
+```
+
+### Files inspected
+
+Every `.ts`/`.tsx` file in `artifacts/mobile` was read in full, plus:
+
+- `package.json`, `pnpm-workspace.yaml`, `tsconfig.json`, `tsconfig.base.json`
+- `artifacts/mobile/app.json`, `eas.json`, `babel.config.js`, `metro.config.js`,
+  `eslint.config.js`, `tsconfig.json`
+- `artifacts/mobile/docs/PRIVACY.md`, `docs/TERMS.md`, `docs/SUBMISSION.md`
+- `artifacts/mobile/legal/content.ts`, `scripts/build-legal-docs.ts`
+- `artifacts/mobile/server/serve.js`, `scripts/build.js`
+- `artifacts/api-server/src/app.ts`, `lib/db/src/schema/index.ts`
+- `.gitignore`, `.agents/memory/MEMORY.md`
+
+### Commands run, and their results
+
+| Command | Result |
+| --- | --- |
+| `pnpm run test` | **41 passed, 0 failed** |
+| `pnpm run typecheck` | **Passed** — 4 projects, no errors |
+| `npx expo lint` | **Passed** — no output |
+| `npx expo export --platform ios` | **Succeeded** — 5.2 MB Hermes bundle |
+| `npx expo-doctor` | **2 checks failed** — see F-15, F-16 |
+| `pnpm audit --prod --filter @workspace/mobile` | 2 high, both `braces` in the Metro toolchain (not shipped to the app binary) |
+| 9 ad-hoc `tsx` probe scripts | Used to confirm F-01, F-02, F-03, F-04, F-05, F-07, F-09, F-10, F-13, F-17 |
+
+### Could not be verified
+
+The following require a physical device, a backend, or a store account, and
+were **not** confirmed:
+
+- iOS Liquid Glass tab path (`isLiquidGlassAvailable()` on iOS 26+)
+- Android Material tab bar and tonal rendering
+- Actual notification delivery, and the permission flow on device
+- EAS build profiles and store submission
+- Real-device scroll performance at 5,000 rows
+- The `expo-notifications` scheduling behaviour on a real OS
+- Any comma-decimal locale behaviour (F-07 was confirmed by simulation only)
+
+---
+
+## C. Findings register
+
+Severity uses Critical / High / Medium / Low. Confidence is **Confirmed**
+(executed, or traced to a specific line) or **Unverified** (code-indicated,
+needs a device).
+
+### P0 — Release blockers
+
+---
+
+#### F-01 — `avgPricePerUnit` is computed two different ways and the app shows both
+
+- **Category:** Bug / logic
+- **Severity:** High · **Confidence:** Confirmed
+- **Location:** `utils/analytics.ts:352-353` and `:407-408` (`computeStats`)
+  vs `utils/analytics.ts:528` and `:542` (`summariseStations`)
+- **Evidence:** `computeStats` weights by `pricePerUnit * volume`.
+  `summariseStations` computes `totalCost / totalVolume`. Executed probe with
+  two records at `$4.00/gal` and an overridden total of `$30`:
+
+  ```
+  computeStats.avgPricePerUnit = 4
+  stations[0].avgPricePerUnit  = 3
+  ```
+
+  These are displayed side by side: the dashboard's "avg price"
+  (`app/(tabs)/index.tsx:547`), the Stats screen (`app/(tabs)/stats.tsx:612`
+  and `:685`), the station table (`components/stats-Stations.tsx:115` and
+  `:129`), and the log form's station hint (`app/log.tsx:1428`).
+- **Problem:** The app deliberately supports a receipt total that disagrees
+  with volume × price — `app/log.tsx` has a `totalOverrideConfirmed` flow, a
+  mismatch detector, and a hint that spells out the difference. That feature
+  is what makes the two aggregations diverge. The user is told their average
+  price per gallon is $4.00 on the dashboard and $3.00 at the same station in
+  the station table.
+- **Impact:** Misleading financial reporting, on the app's core value
+  proposition. The station-ranking feature — "Shell charges $0.09 less per
+  gallon than BP" — is computed from the un-overridden figure, so its headline
+  claim can be wrong by the size of the user's discounts.
+- **Root cause:** Two functions independently implemented "average unit price"
+  with different denominators, and no shared test.
+- **Recommended fix:** Make one canonical. `totalCost / totalVolume` is the
+  defensible choice — it is what the user actually paid, and it agrees with
+  the station table and with `computeOwnership`. Introduce an
+  `effectivePricePerUnit` on `DerivedFillUp`, computed once in `deriveChain`
+  as `totalCost / volume`, and have both consumers read it.
+- **Verification:** A test with an overridden total asserting
+  `computeStats(...).avgPricePerUnit === summariseStations(...)[0].avgPricePerUnit`.
+
+---
+
+#### F-02 — `avgFillIntervalDays` measures the wrong population
+
+- **Category:** Bug / logic
+- **Severity:** Medium · **Confidence:** Confirmed
+- **Location:** `utils/analytics.ts:365-371` — the `previous = d` assignment
+  at line 371
+- **Evidence:** The field is documented at `utils/analytics.ts:278` as *"Mean
+  days between full tanks."* The implementation assigns `previous = d` for
+  **every** record, then measures the gap to whichever record happened to
+  precede — including a partial. Executed probe with full(01-01) →
+  partial(01-08) → full(01-15) → full(01-29):
+
+  ```
+  True full-tank-to-full-tank mean = 14 days
+  computeStats.avgFillIntervalDays = 10.5   ← the partial was counted as the "previous"
+  ```
+
+- **Problem:** A partial fill-up is not a tank, so it does not define a fill
+  interval. The same history also yields
+  `forecast.avgFillUpIntervalDays = 9.33` (`utils/forecast.ts:66-70`) — a
+  *third* number for the same concept. The dashboard shows "Between tanks"
+  from the forecast (`components/ForecastCard.tsx:132`).
+- **Impact:** Understates the tank range, which is the input to the fill-up
+  due-date forecast and the reminder notification. A user with frequent
+  top-ups is told they need to refuel sooner than they do.
+- **Recommended fix:** Track `previousFullTank` instead of `previous`, and use
+  it for the interval. If the intent was "mean days between any two
+  fill-ups", rename the field and its doc comment — but do not leave the name
+  and the behaviour disagreeing.
+- **Verification:** Unit test asserting 14 for the probe history.
+
+---
+
+#### F-03 — The Stats range label applies to two different populations
+
+- **Category:** Bug / logic · **Severity:** Medium · **Confidence:** Confirmed
+- **Location:** `app/(tabs)/stats.tsx:173-186` (`rangeRecords`) vs
+  `components/stats-utils.ts:50` (`sliceRange`)
+- **Evidence:** Fill-ups are filtered by **timestamp**
+  (`d.timestamp >= now - days * MS_PER_DAY`); maintenance records by **date
+  string** (`r.date >= new Date(now - days * MS_PER_DAY).toISOString().slice(0, 10)`).
+  Executed probe at 15 Apr 2026 14:00 local, 30-day range:
+
+  ```
+  timestamp cutoff = Mon Mar 16 2026 14:00 local
+  string cutoff    = "2026-03-16"
+  ```
+
+  A fill-up dated 2026-03-16 is *excluded* (local midnight < 14:00 cutoff)
+  while a service record dated 2026-03-16 is *included*. Both are labelled
+  "Last 30 days".
+- **Problem:** The ownership card divides fuel spend (one population) by
+  maintenance cost (a different population) over a claimed-shared range.
+- **Impact:** "What does the car really cost me?" — the app's strongest
+  analytical claim — is computed over a range that does not mean one thing.
+  The discrepancy is at most one day, so it is not catastrophic, but it is a
+  genuine internal inconsistency in a financial figure.
+- **Recommended fix:** Use one filter, day-granular, for both, since the
+  domain is calendar dates. This also fixes F-17, which is the same class of
+  bug the codebase already fixed elsewhere (`utils/analytics.ts` `todayIso`).
+- **Verification:** Test asserting a boundary-day record is treated
+  identically by both filters.
+
+---
+
+#### F-04 — Deleting a vehicle orphans its fill-ups with no in-app recovery
+
+- **Category:** Bug / data integrity · **Severity:** Critical · **Confidence:** Confirmed
+- **Location:** `context/SettingsContext.tsx:247-249` (`deleteVehicle`);
+  `context/FuelContext.tsx:101-102` (`vehicleFillUps` filter)
+- **Evidence:** `deleteVehicle` filters `prev.vehicles` only. Fill-ups live in
+  a *separate* store that `SettingsContext` cannot reach.
+  `FuelContext.vehicleFillUps` filters `f.vehicleId === activeVehicleId`, so
+  orphaned records are in `allFillUps` but in no `chain` — invisible in the
+  dashboard, history, stats and trips.
+- **Problem:** The app *does* count them
+  (`app/(tabs)/settings.tsx:1256`, `orphanedFillUps`) and shows a warning at
+  `app/(tabs)/settings.tsx:1653` whose own accessibility label reads *"Import
+  a backup to reconnect them."* But importing a backup **replaces** the whole
+  history — it does not merge. The stated recovery path does not restore
+  orphaned records; it overwrites everything else.
+- **Impact:** Unrecoverable data loss from the user's point of view. The
+  confirm dialog is honest about the consequence — *"The records are not
+  erased, but they can only be reached again by restoring a backup"* — but the
+  stated recovery is not actually a recovery.
+- **Root cause:** Cross-store referential integrity with no cascade, no
+  soft-delete, and no merge on import.
+- **Recommended fix (smallest safe change):** Make vehicle deletion move the
+  fill-ups to a recoverable state or cascade-delete them with a second
+  explicit confirmation. Recommended: offer "Archive" (the default, keeps
+  everything visible) and "Delete vehicle and its N fill-ups" (explicit
+  cascade, with a count). Do **not** silently orphan. Separately, add an
+  in-app "orphaned records" view that lists them with their vehicle id and
+  offers re-assignment to an existing vehicle.
+- **Verification:** Test: create vehicle + 3 fill-ups → delete vehicle →
+  assert 0 fill-ups remain orphaned, or assert they are reachable via a
+  recovery screen.
+
+---
+
+#### F-05 — One invalid vehicle field silently deletes that vehicle and orphans its history
+
+- **Category:** Bug / data integrity · **Severity:** High · **Confidence:** Confirmed
+- **Location:** `utils/dataValidation.ts:125-136` (`vehicleSchema`, with
+  `tankSize` at line 132); `utils/dataValidation.ts:287-299` (`pickArray`)
+- **Evidence:** `vehicleSchema` has `tankSize: z.number().finite().positive().optional()`.
+  `pickArray` drops elements that fail the whole schema. Executed probe:
+
+  ```
+  vehicles: [ {id:"v1", name:"Good"}, {id:"v2", name:"Bad", tankSize:-5} ]
+  → kept: [ 'v1' ]      ← v2 rejected wholesale
+  ```
+
+- **Problem:** `pickArray` protects the *array* from a bad element, which is
+  right, but it protects it by **discarding the whole element**. A negative
+  tank size — a value the vehicle form can produce, and which
+  `app/vehicle.tsx:435-442` validates but `utils/dataValidation.ts` does not
+  re-validate against on write — removes the vehicle record entirely. Its
+  fill-ups then become orphaned (F-04).
+- **Impact:** On import, one malformed field removes a vehicle and silently
+  strands its fill-ups. The import summary reports only *fill-up* rejections
+  (`summary.rejectedCount`), so the user is told "12 fill-ups rejected" and is
+  **never told a vehicle was dropped**. This is precisely the failure mode the
+  file's own header comment says it exists to prevent: *"Losing one bad field
+  is recoverable; losing the vehicle list is not."*
+- **Recommended fix:** Make the vehicle schema tolerant of a bad *optional*
+  field — coerce an invalid `tankSize` to `undefined` rather than rejecting
+  the vehicle — and report dropped vehicles in `ParsedBackup.summary`
+  alongside `rejectedCount`.
+- **Verification:** Test: import a backup with one vehicle having
+  `tankSize: -5`; assert the vehicle survives and the fill-up count is
+  unchanged.
+
+---
+
+#### F-06 — Odometer rollover and reset produce plausible-looking wrong economy, undetected
+
+- **Category:** Logic · **Severity:** High · **Confidence:** Confirmed
+- **Location:** `utils/analytics.ts:177-183` (the interval measurement and its
+  guard); `utils/analytics.ts:221-236` (`markAnomalies`)
+- **Evidence:** Executed probe — rollover:
+
+  ```
+  fill-ups: 999,900 (01-01) → 100,200 (01-15) → 100,800 (02-01)
+  efficiencies: [ null, null, 60 ]     ← 100,900 miles on 10 gallons = 60 mpg
+  ```
+
+  The `span >= MIN_MEASURABLE_DISTANCE` guard at line 183 rejects the
+  *negative* rollover span, but the *next* interval then spans the entire
+  rollover (100,900 mi) and is accepted. Executed probe — reset:
+
+  ```
+  50000 → 50200 → 100 → 300
+  efficiencies: [ null, 20, null, 20 ]   anomalies: [ false, false, false, false ]
+  ```
+
+  A reset to 0 makes every subsequent reading look like a 50-mile journey,
+  and the anomaly detector never fires because it needs at least five prior
+  readings and compares against a median that the reset itself has corrupted.
+- **Problem:** `markAnomalies` only detects a reading that is *inconsistent
+  with the vehicle's own recent history*. A rollover or reset is inconsistent
+  with history in a way the detector's median-based rule cannot express, and
+  the guard that was added to suppress noise actively suppresses the signal.
+- **Impact:** Silently wrong fuel economy, cost-per-mile and CO₂ for every
+  subsequent interval, with no warning. The dashboard's
+  `trustedAverageEfficiency` filters on `isAnomaly` — so a corrupt reading is
+  trusted and averaged in.
+- **Recommended fix:** Detect a non-monotonic odometer explicitly in
+  `deriveChain`: if a full tank's odometer is *lower* than the previous full
+  tank's by more than a tolerance (say 1%), treat it as a **reset/rollover
+  boundary**, end the current interval without charging fuel to it, and flag
+  the record `isAnomaly = true` with a distinct reason. A rollover
+  additionally needs the user to declare the new base, or the app to accept
+  the ~1,000,000 wrap.
+- **Verification:** Tests for rollover and reset, asserting the affected
+  interval yields `efficiency === null` and `isAnomaly === true`.
+
+---
+
+#### F-07 — Two forms bypass the shared locale-number parser the codebase established as an invariant
+
+- **Category:** Bug / logic · **Severity:** High · **Confidence:** Confirmed
+  (by simulation) — **needs a real comma-decimal device to observe**
+- **Location:** `app/trip.tsx:325` (`String(seedStart)`), `:328`
+  (`String(seedEnd)`), `:331` (`String(trip.cost)`);
+  `app/(tabs)/settings.tsx:357` (`String(monthlyBudget)`), `:373`
+  (`Number(raw)`)
+- **Evidence:** `utils/localeNumber.ts` states the invariant explicitly:
+
+  > *"This is the only way a number reaches a numeric input in this app, seeded
+  > or written. `String(value)` would be wrong: it always emits a period, and
+  > parseLocalizedNumber reads that period as a group separator in every
+  > comma-decimal locale, so a seed of "47.312" comes back as 47312."*
+
+  The trip form and the budget control both use `String(value)`. Simulated on
+  a comma-decimal locale:
+
+  ```
+  String(12.5) = "12.5" → normalised "125" → value 125
+  ```
+
+  A trip cost of 12.50 is re-read as 125.00 on save — a **10× inflation**. The
+  budget control uses raw `Number(raw)`, so a user typing "120,50" gets `NaN`
+  and the error *"Enter an amount greater than zero"*.
+- **Impact:** Silent money corruption on the trip cost — the field explicitly
+  covers "Tolls, parking, and anything else the trip cost you"
+  (`app/trip.tsx:641`). Affects every user in a comma-decimal locale:
+  roughly most of Europe outside the UK and Ireland, plus Latin America. The
+  fill-up form in `app/log.tsx` does this correctly via `formatNumber`, so the
+  bug is inconsistent *within* the same app.
+- **Root cause:** The `formatNumber` helper was introduced in commit
+  `99ee040` ("one locale number parser, shared by both forms") but the trip
+  and budget forms were not migrated.
+- **Recommended fix:** Replace `String(...)` with `formatNumber(...)` in
+  `app/trip.tsx` and `app/(tabs)/settings.tsx`; replace `Number(raw)` in
+  `BudgetControl.commit` with `parseLocalizedNumber(raw)`.
+- **Verification:** Set the device locale to `de-DE`, log a trip with a cost of
+  12.50, save, reopen, confirm it still reads 12.50.
+
+---
+
+#### F-08 — Twelve destructive confirmations silently do nothing on web
+
+- **Category:** UX / bug · **Severity:** Medium · **Confidence:** Confirmed
+- **Location:** `app/log.tsx:1490` and `:1575`; `app/trip.tsx:398` and `:491`;
+  `app/(tabs)/trips.tsx:404`, `:420` and `:452`;
+  `components/FillUpCard.tsx:226`; `components/MaintenanceDueCard.tsx:188`
+  and `:204`
+- **Evidence:** `Alert.alert` is a no-op on React Native Web. The codebase
+  *knows this* — `app/(tabs)/settings.tsx:492` says so and uses a themed
+  `ConfirmDialog` modal instead, and `app/(tabs)/history.tsx:277` has a
+  `confirmDestructive` helper with an explicit `globalThis.confirm` fallback
+  for web. Every other screen was not migrated.
+- **Impact:** In the web build, "Delete fill-up", "Delete trip", "End trip",
+  "Discard changes" and the maintenance-log confirmations do nothing at all
+  when tapped. The user gets no feedback and no deletion. This also means the
+  *unsaved-changes guard* on the log and trip forms is inert on web — a
+  half-typed fill-up is lost to navigation with no prompt.
+- **Recommended fix:** Extract the existing `ConfirmDialog` from
+  `app/(tabs)/settings.tsx` into `components/ConfirmDialog.tsx` and use it in
+  the other three screens; extract the `confirmDestructive` helper from
+  history into `utils/confirm.ts` for the card-level deletes.
+- **Verification:** Run the web build, delete a fill-up, confirm the dialog
+  appears and the record is removed.
+
+### P1 — High
+
+---
+
+#### F-09 — Fill-up notifications accumulate on every cold start
+
+- **Category:** Reliability · **Severity:** Medium · **Confidence:** Confirmed
+- **Location:** `hooks/useReminders.ts:111` (`scheduledRef`), `:132-136`
+  (the cancellation), `:188` (where the new id is stored)
+- **Evidence:** `scheduledRef` is a `useRef` holding the last scheduled
+  notification id. On a fresh launch the ref is `null`, so the cancellation at
+  line 132 is skipped and a new notification is scheduled.
+  `getAllScheduledNotificationsAsync` and
+  `cancelAllScheduledNotificationsAsync` both exist in
+  `expo-notifications@57.0.21` (verified in `node_modules`) and are imported
+  **nowhere** in the codebase (verified by grep).
+- **Impact:** After N cold starts the user has N armed "Fill-up due"
+  notifications firing at the same moment. The app explicitly avoids the
+  push-token stack to keep the bundle small, so this is the wrong trade — the
+  scheduling surface is already eight deep imports.
+- **Recommended fix:** On each scheduling run, call
+  `getAllScheduledNotificationsAsync()` and cancel any whose identifier is
+  not the one about to be scheduled; or cancel by channel/tag. Keep the
+  deep-import discipline.
+- **Verification:** Cold-start the app three times, then read the scheduled
+  list on device and assert exactly one notification.
+
+---
+
+#### F-10 — The "missed a fill-up?" warning uses a different average than the dashboard's "your usual"
+
+- **Category:** Logic / UX · **Severity:** Low–Medium · **Confidence:** Confirmed
+- **Location:** `app/log.tsx:1379-1391` (`averageGap`) vs
+  `app/(tabs)/index.tsx:120-147` (`trustedAverageEfficiency`)
+- **Evidence:** `averageGap` is the mean odometer gap between consecutive full
+  tanks, computed over *all* full tanks including anomalies, with no
+  minimum-sample guard. `trustedAverageEfficiency` excludes anomalies and
+  requires at least three intervals. Both describe "your usual tank" in
+  different ways.
+- **Impact:** The warning "…against an average tank of 412 mi. Did you miss
+  one?" can fire on a history the dashboard would consider too short to have a
+  "usual" at all.
+- **Recommended fix:** Reuse one baseline. Extract the trusted-average logic
+  into `utils/analytics.ts` and use it in both places.
+
+---
+
+#### F-11 — The station price range is computed from `pricePerUnit` but the displayed average is from `totalCost`
+
+- **Category:** Logic · **Severity:** Medium · **Confidence:** Confirmed
+- **Location:** `utils/analytics.ts:528` (`entry.prices.push(d.pricePerUnit)`)
+  vs `utils/analytics.ts:542` (`avgPricePerUnit`)
+- **Evidence:** `lowestPrice` and `highestPrice` are populated from
+  `pricePerUnit`; `avgPricePerUnit` is `totalCost / totalVolume`. The two
+  come from different numbers for the same record when the user overrides the
+  total.
+- **Impact:** The station card shows *"average $3.00/gal, range $4.00–$4.00"*
+  — an average outside its own stated range. `components/stats-Stations.tsx:129`
+  prints exactly that pair. The range line is a documented user-facing
+  feature.
+- **Recommended fix:** Fix as part of F-01 by introducing a single
+  `effectivePricePerUnit` on `DerivedFillUp` and deriving all three from it.
+
+---
+
+#### F-12 — Import does not merge; it replaces the entire history
+
+- **Category:** Product gap / data integrity · **Severity:** Medium · **Confidence:** Confirmed
+- **Location:** `app/(tabs)/settings.tsx:1444-1452` (`runImport`, with the two
+  `replaceAll` calls at lines 1448-1449)
+- **Evidence:** `replaceAllSettings(found.settings)` then
+  `replaceAllFillUps(found.fillUps)` — both replace, not merge. The import
+  sheet reports a `currentCounts` prop and an `unknownVehicleCount`,
+  implying a comparison, but there is no merge option.
+- **Impact:** A user with two devices, or one device and a backup from last
+  month, cannot combine them. The only workflow is destructive replace. This
+  is the gap that makes F-04's stated recovery path — "import a backup to
+  reconnect them" — false.
+- **Recommended fix:** Offer "Replace" (current) and "Merge" (union by
+  fill-up id, new records win on conflict). Merge is a small change on top of
+  the existing `replaceAll` shape.
+
+---
+
+#### F-13 — A fill-up can be attached to a vehicle that does not exist
+
+- **Category:** Data integrity · **Severity:** Medium · **Confidence:** Confirmed
+- **Location:** `utils/dataValidation.ts:61` (`vehicleId: z.string()` inside
+  `FillUpSchema`, which begins at line 59); `utils/dataValidation.ts:287-299`
+  (`pickArray`)
+- **Evidence:** `vehicleId: z.string()` accepts any non-empty string.
+  Executed probe: a fill-up with `vehicleId: "GHOST"` is accepted into
+  storage.
+- **Impact:** The root cause of F-04's orphan state. The app can hold a
+  record it cannot show and cannot reconnect.
+- **Recommended fix:** Validate `vehicleId` against the vehicle set during
+  import — in `parseBackup`, where both are available — and report
+  non-matching fill-ups in `summary.rejected` rather than storing them
+  silently.
+
+### P2 — Medium
+
+---
+
+#### F-14 — `vehicle.tankSize` is captured, validated, stored, exported — and never read
+
+- **Category:** Maintainability / product gap · **Severity:** Medium · **Confidence:** Confirmed
+- **Location:** `types/index.ts:70-73`; `app/vehicle.tsx:412-469` and `:712`
+  (the form field); `utils/dataValidation.ts:132-134`
+- **Evidence:** Grep for `tankSize` outside the vehicle form and the schema
+  returns **nothing**. No screen, card or computation consumes it.
+- **Impact:** The user is asked for a tank capacity and given no benefit. It
+  is also the natural input for several valuable missing features — "you are
+  3 gallons from empty", tank-size-relative fuel level, and detecting
+  implausible fill-ups that exceed tank capacity. Meanwhile a *negative* tank
+  size is a schema rejection that removes the vehicle (F-05).
+- **Recommended fix:** Either consume it — show remaining range from the last
+  fill-up, and warn when a fill-up exceeds tank capacity — or remove the field
+  and the form section. Leaving it is the worst of the three.
+
+---
+
+#### F-15 — `app.json` has an invalid `ios.category` field
+
+- **Category:** Config · **Severity:** Low · **Confidence:** Confirmed
+- **Location:** `artifacts/mobile/app.json:28`
+- **Evidence:** `npx expo-doctor` reports *"Field: ios.category - Additional
+  property "category" is not allowed."* `category` is an Android field; the
+  Android block has no `category`.
+- **Impact:** A schema violation that both `expo-doctor` and EAS config
+  validation flag. It is silently ignored today.
+- **Recommended fix:** Move it to `android.category`, or delete it.
+
+---
+
+#### F-16 — Seven Expo packages are behind the SDK 57 required version
+
+- **Category:** Config / dependency · **Severity:** Low · **Confidence:** Confirmed
+- **Location:** `artifacts/mobile/package.json`
+- **Evidence:** `npx expo-doctor`:
+
+  ```
+  expo-notifications  expected ~57.0.23  found 57.0.21
+  expo-sharing        expected ~57.0.23  found 57.0.22
+  expo                expected ~57.0.30  found 57.0.25
+  expo-constants      expected ~57.0.22  found 57.0.19
+  expo-linking        expected ~57.0.13  found 57.0.11
+  expo-router         expected ~57.0.28  found 57.0.23
+  expo-splash-screen  expected ~57.0.10  found 57.0.9
+  ```
+
+- **Impact:** The app uses `expo-notifications` for its only user-facing
+  reminder and `expo-router` for navigation, including a **deep import** at
+  `app/log.tsx:7` and `app/trip.tsx:3`:
+  `expo-router/build/react-navigation/core/usePreventRemove`. A patch bump
+  could move or remove that path. It resolves today — `expo-router`'s
+  `package.json` has no `exports` field, so deep paths are not gated — but it
+  is unguarded against an upstream restructure.
+- **Recommended fix:** Run `npx expo install --fix` to align all seven.
+  Separately, replace the `usePreventRemove` deep import with a supported
+  alternative if one exists in the target version, or pin it explicitly with a
+  comment explaining the pin.
+
+---
+
+#### F-17 — Range filtering in Stats uses a UTC-derived date string
+
+- **Category:** Logic · **Severity:** Low · **Confidence:** Confirmed
+- **Location:** `app/(tabs)/stats.tsx:179`
+- **Evidence:** `new Date(now - days * MS_PER_DAY).toISOString().slice(0, 10)`
+  — UTC. The rest of the codebase was migrated off exactly this pattern
+  (commit `4de8317`, "one todayIso, beside the parseIsoDate it mirrors";
+  `utils/analytics.ts` `todayIso` exists for this reason). A maintenance
+  record dated "2026-03-16" is compared against a string derived from a UTC
+  instant.
+- **Impact:** Off-by-one-day at the range boundary for users whose local date
+  differs from the UTC date. Same family as F-03.
+- **Recommended fix:** Derive the cutoff from local date components.
+
+---
+
+#### F-18 — `onboarding` reads `unitSystem` from settings that may not be loaded yet
+
+- **Category:** UX · **Severity:** Low · **Confidence:** Unverified
+  (needs a cold-start device run)
+- **Location:** `app/onboarding.tsx:44` (`useState(() => unitSystem)`)
+- **Evidence:** `unitSystem` is captured into state at first render as the
+  initial value. The `OnboardingGate` in `app/_layout.tsx:44-66` blocks
+  rendering until `loading` is false, which should make the settings read
+  complete — so this is likely safe. But `SettingsContext`'s fresh-install
+  path seeds `unitSystem` from `guessUnitSystem()` *after* the read resolves,
+  and `guessUnitSystem()` is the value the onboarding screen should be
+  showing.
+- **Impact:** If the gate ever renders onboarding before the settings read
+  lands, the "units" step opens on the default `imperial` rather than the
+  locale-guessed value — the exact bug the commit history says was fixed in
+  the settings path but not necessarily here.
+- **Recommended fix:** Read `unitSystem` directly at render rather than
+  capturing it in initial state, and confirm on a cold start in a metric
+  locale.
+
+---
+
+#### F-19 — `components/StatCard.tsx` is dead code carrying a second, divergent colour palette
+
+- **Category:** Maintainability · **Severity:** Low · **Confidence:** Confirmed
+- **Location:** `components/StatCard.tsx` (58 lines); `hooks/useColors.ts`;
+  `constants/colors.ts`
+- **Evidence:** `StatCard` is imported by **nothing** — a grep across all
+  `.ts`/`.tsx` returns only its own definition. It is the sole consumer of
+  `useColors`, which is the sole consumer of `constants/colors.ts` — a second
+  palette with different values (`constants/colors.ts` light
+  `primary: "#d97706"` against `theme/tokens.ts`
+  `primary: palette.amber[600]`), plus a `radius: 14` that conflicts with the
+  theme's radius scale.
+- **Impact:** Three files of dead code with a conflicting design system. A
+  future contributor who imports `StatCard` gets visibly different colours
+  from every other screen.
+- **Recommended fix:** Delete `components/StatCard.tsx`,
+  `hooks/useColors.ts` and `constants/colors.ts`. The `+not-found.tsx`
+  comment at line 11 confirms this palette was already migrated away from
+  once.
+
+---
+
+#### F-20 — `utils/units.ts` and `utils/co2.ts` contain unused exported helpers
+
+- **Category:** Maintainability · **Severity:** Low · **Confidence:** Confirmed
+- **Location:** `utils/units.ts:58` (`convertEfficiency`), `:67`
+  (`fromMpg`); `utils/co2.ts:80` (`fillUpCo2Kg`), `:84` (`totalCo2Kg`)
+- **Evidence:** `convertEfficiency` and `fromMpg` are exported but never
+  imported anywhere. `fillUpCo2Kg` and `totalCo2Kg` are exported but never
+  imported — the app computes CO₂ inline in `utils/analytics.ts` and
+  `app/(tabs)/stats.tsx:157` instead.
+- **Impact:** Minor. The unused `convertEfficiency` in particular is a trap:
+  it returns `mpgToL100km` for imperial→metric, an approximation of the
+  correct 235.215 factor's inverse, and would produce a subtly wrong number
+  if someone used it.
+- **Recommended fix:** Delete, or — better for `totalCo2Kg` — route CO₂
+  through it from `utils/analytics.ts` and `app/(tabs)/stats.tsx` so there is one CO₂
+  path.
+
+---
+
+#### F-21 — `react-native-screens` and `expo-linking` are declared but never imported
+
+- **Category:** Maintainability · **Severity:** Low · **Confidence:** Confirmed
+- **Location:** `artifacts/mobile/package.json` (`devDependencies`)
+- **Evidence:** Grep for `from "react-native-screens"` and
+  `from "expo-linking"` returns zero imports. `expo-linking` is present
+  because `expo-router` peer-depends on it, and `react-native-screens` is an
+  `expo-router` peer — both are legitimately required at runtime by the
+  navigator even though app code does not import them. They are correctly
+  placed in `devDependencies` for an Expo app, since Metro resolves from the
+  app package. **This is a non-issue**, recorded for completeness so it is
+  not re-flagged as dead code.
+
+### P3 — Low / informational
+
+- **F-22 — All runtime packages live in `devDependencies`.** Verified: 14
+  runtime-imported packages are in `devDependencies` (`@tanstack/react-query`,
+  `expo-constants`, `@react-native-async-storage/async-storage`,
+  `react-native-reanimated`, `react-native-svg`,
+  `react-native-safe-area-context`, `zod`, and others). This is **correct for
+  Expo** — Metro bundles from the app package, and `expo install` puts
+  everything in `devDependencies` by default. Not a defect; recorded because
+  it looks alarming and will be re-flagged by any auditor.
+- **F-23 — `movingAverage` and `summariseGrades` are only used by tests.**
+  `utils/analytics.ts:485` and `:551`. `summariseGrades` is a
+  fully-implemented fuel-grade rollup that **no screen displays** — a
+  graded-price comparison is a real, competitor-verified feature sitting one
+  component away (§H). `movingAverage` is unused by the app despite the Stats
+  screen plotting a raw series.
+- **F-24 — `QueryClientProvider` wraps the app but no query is ever made.**
+  `app/_layout.tsx:27-38` configures a `QueryClient` with defensive defaults
+  and a comment explaining it is there to stop a *future* feature introducing
+  refetch storms. Grep for `useQuery`/`useMutation` returns nothing. This is
+  forward-looking scaffolding rather than a defect, but it does add a
+  dependency and a provider for zero current value.
+- **F-25 — The `api-server` and `lib/*` workspaces are unused by the
+  product.** Verified by grep: `artifacts/mobile` imports nothing from
+  `lib/`. `lib/db/src/schema/index.ts` is `export {}` with only comments. The
+  `api-client-react` dependency and the tsconfig project reference in
+  `artifacts/mobile` are both unused. The `api-server` is a separate artifact
+  with a health route. This is template scaffolding that should be removed or
+  explicitly marked, so a contributor does not think a backend exists.
+- **F-26 — The CO₂ "equivalent" line hardcodes `km` for an imperial user.**
+  `components/stats-Ownership.tsx:199`: *"… km in an average car."* — while
+  the sentence above it uses `distLabel`. A US user is told their emissions
+  equal "the same as driving 4,200 km in an average car" when their unit
+  system is miles. `co2ToEquivKm` (`utils/co2.ts:96`) uses a flat 0.17 kg/km
+  for "an average car" and is not adjusted for the display unit.
+- **F-27 — No CI, no README, no pre-commit hooks.** Verified: no `.github/`
+  directory, no `README` anywhere in the repo, `git status` clean. The root
+  `package.json` has `verify` (typecheck + test) and `build`, but nothing
+  runs them automatically. The 52-commit history shows a real habit of fixing
+  defects with regression tests — that habit deserves a CI gate to preserve
+  it.
+- **F-28 — `expo-notifications` deep imports bypass the public API.**
+  `hooks/useReminders.ts:19-25` imports seven paths under
+  `expo-notifications/build/`. The file's own comment explains the reason —
+  avoiding the push-token barrel — and the reasoning is sound and measured.
+  But these paths are not covered by semver, and the same file must change
+  whenever the package restructures. This is an accepted trade-off, but it
+  should be pinned and documented in a comment at each import.
+- **F-29 — `pnpm audit` reports 2 high vulnerabilities in `braces`.** Both are
+  in `metro-file-map` via `micromatch`, reached through `@expo/cli` → `expo`
+  → `react-native`. These are **dev-time build-tool dependencies, not shipped
+  in the app binary** — the exported iOS bundle is 5.2 MB of app code, and the
+  Metro toolchain is not in it. No patched version exists upstream. Not
+  exploitable by an end user.
+
+---
+
+## D. Critical business logic review
+
+### The intended rules, as implemented
+
+The domain model (`types/index.ts`) makes several deliberate, well-reasoned
+decisions:
+
+1. **Numbers are stored exactly as entered, tagged with the unit system they
+   were entered in.** Nothing is normalised on write. This is correct and
+   unusual — most fuel apps store a canonical unit and lose the user's
+   original.
+2. **Efficiency is derived, never stored.** It is a property of the *gap
+   between* two fill-ups, not of one record. Storing it is what allows it to
+   drift. This is the single best architectural decision in the codebase.
+3. **Tank-to-tank accounting.** Economy is measurable only across an interval
+   that starts and ends with a full tank. Partials accumulate and are charged
+   to the next full tank.
+4. **`unitSystem` is per-record, and per-reading for trips.** A trip can
+   straddle a unit change, and subtracting a kilometre reading from a mile
+   reading "produces a number small enough to look real".
+5. **Dates are calendar dates, not instants.** `parseIsoDate` builds local
+   midnight; `todayIso` is its mirror.
+
+### What is correct — verified by execution
+
+| Rule | Verification |
+| --- | --- |
+| Full→full distance ÷ fuel | `deriveChain` with 1000/1300/1600 mi @ 10 gal → 30 mpg at each interval |
+| First full tank has no reading | `efficiency === null` |
+| Partial accumulates into the next full tank | 400 mi on 5 + 12 = 17 gal → 23.5 mpg; the partial's own efficiency is `null` |
+| Distance-weighted, not mean-of-ratios | 2005 mi / 30 gal = 66.8 mpg, not 75.1 |
+| Mixed-unit records convert into one chain | 1609.34 km == exactly 1000 mi → `efficiency === null` |
+| Sub-threshold span is noise, not a journey | 0.2 mi delta → `efficiency === null` |
+| Non-increasing odometer → no reading, never negative | Confirmed |
+| Out-of-order entry is sorted before measuring | Confirmed |
+| Deleting a record re-derives the rest | 600 mi on 10 gal → 60 mpg |
+| Backdating moves the interval it belongs to | Confirmed |
+| Calendar dates read in local time | `parseIsoDate("2026-01-01").getHours() === 0`; `monthKeyOf` correct |
+| A gallon converts to litres exactly once | `litres = 37.8541` for 10 gal; `co2Kg = 87.4` |
+| Impossible calendar dates are rejected | "2026-13-45", "2026-02-30", "2026-00-10" all rejected |
+| Leap day accepted | "2024-02-29" accepted |
+| One bad settings field does not empty the vehicle list | Confirmed by test |
+| CSV formula injection neutralised, cells not corrupted | Three distinct cases tested, including "-12.50" as text against a real negative number |
+| One maintenance due-status implementation | `getMaintenanceStatus` and `evaluateReminders` agree at three odometer readings |
+| Trip economy excludes the leg that started before the trip | Confirmed by three tests |
+| 5,000 records derive + aggregate | Under 400 ms; the test asserts this |
+
+### Rules that are wrong, missing, or ambiguous
+
+**Ambiguous — a product decision is needed before a code change:**
+
+- **What happens to the fuel in a trailing partial?** A partial after the last
+  full tank accumulates `fuelSinceFull` and is then **never charged to any
+  interval** — confirmed: 3 gal in a trailing partial appears in
+  `totalVolume` but not in `measuredFuel`. The money is counted in
+  `totalSpent` and the fuel in `totalVolume`, but the economy ignores it. Is
+  that correct? Standard tank-to-tank says yes, because the interval is
+  incomplete. But `totalVolume` (all fuel bought) and `measuredFuel` (fuel
+  charged to intervals) are different quantities and only one is named
+  clearly. **Recommend:** expose `measuredVolume` alongside `totalVolume`, and
+  state which the UI shows.
+- **What is the canonical "average price per unit"?** F-01 makes this
+  ambiguous. Recommend `totalCost / totalVolume` — the money actually spent.
+- **Should `totalSpent` include fuel bought but not yet burned?** It does.
+  And `costPerDistance = totalSpent / totalDistance`, so cost per distance
+  includes fuel bought but not yet burned. For a vehicle with a large tank and
+  frequent top-ups, `costPerDistance` is systematically understated at the
+  start and overstated at the end of a tank cycle. This is a real, if subtle,
+  correctness issue in a headline metric. **Recommend:** document it
+  explicitly, or compute cost-per-distance over *charged* fuel instead.
+
+**Missing — no rule exists at all:**
+
+- **Odometer rollover.** No handling (F-06).
+- **Odometer reset or a replacement odometer.** No handling (F-06).
+- **Duplicate fill-ups.** There is no de-duplication. Two identical records on
+  the same day produce a 0-mile interval (correctly ignored by the
+  threshold), but they both count in `totalSpent` and `totalVolume`. A user
+  who double-taps "save" — or imports a backup that was merged twice —
+  inflates their spend. **Recommend:** a soft duplicate detector (same
+  vehicle, same date, same odometer, same volume, within a small window)
+  surfaced as a warning, not an automatic deletion.
+- **A fill-up whose volume exceeds the tank capacity.** Not detected. F-14
+  means the app has the data to do this and does not.
+- **Future-dated fill-ups.** The calendar disables future days in the picker,
+  but an *imported* backup can contain a future date and it is accepted.
+  `computeStats.daysSinceLastFillUp` guards with `first.timestamp <= now`, so
+  a future last record yields `null` — correct — but `avgFillIntervalDays` and
+  the forecast would be skewed.
+- **Partial fills with no preceding full tank.** A partial before the
+  vehicle's first full tank accumulates `fuelSinceFull` and is then
+  **discarded** when the first full tank arrives (`fuelSinceFull = 0` at
+  `utils/analytics.ts:190`). Those gallons vanish from the economy
+  accounting. That is arguably right — there is no baseline — but it is
+  silent.
+
+---
+
+## E. Architecture and technical debt assessment
+
+### What is right
+
+**The dependency direction is correct and deliberate.** `types/index.ts` states
+it explicitly and `utils/analytics.ts` honours it — no React, no storage, no
+context. `utils/co2.ts` was migrated off importing `FuelContext` for exactly
+this reason; the comment records that it used to point the wrong way.
+
+**The test suite is possible because of this.** 41 tests run in plain Node via
+`tsx`, with no React Native runtime. The CSV module is split from the
+file-writing module *specifically* so it can be tested — `utils/csv.ts` says
+so. That is architectural intent paid off.
+
+**One rule, one implementation.** The maintenance due-status existed as two
+hand-written copies that had drifted — the dashboard said "ok" while the
+service screen reported a distance. It was consolidated into
+`evaluateReminders`, and `utils/maintenance.ts` was reduced to a thin
+adapter. A test now asserts the two agree at three odometer readings. This
+is the right pattern and it was applied.
+
+**Performance work is measured, not asserted.** The comments cite real
+numbers: `Intl.DateTimeFormat` construction at 0.816 ms against 0.015 ms for
+30 dates; `sortFillUps` at 2.7 ms against 0.5 ms at 5,000 records; the
+`deriveChain` waste at 1.9 ms / 1,272 records and 3.9 ms / 5,000; the history
+list at 31.5 ms / 1,000 rows. Module-scope formatters, precomputed row
+models, `useDeferredValue`, memoised row components and `selectIndices`
+striding to at most 60 points are all direct consequences.
+
+**The React Compiler is enabled and configured to fail loudly.**
+`babel.config.js` sets `panicThreshold: "all_errors"` because the preset
+ships `panicThreshold: "NONE"`, which "silently skips Rules-of-React
+violations". This is a real, well-understood Expo trap and it is handled
+correctly.
+
+**The static server is properly hardened.** `server/serve.js` validates the
+`Host` header against a DNS/IPv6 pattern *and* escapes HTML — the comment
+explains that escaping is the fix and validation is a second layer, not a
+substitute. Path traversal is blocked. `artifacts/api-server/src/app.ts`
+reflects no CORS origin it was not told to.
+
+### Structural problems
+
+**1. Screens are too large, and the size is concentrated in the forms.**
+`app/log.tsx` is 2,115 lines, `app/(tabs)/settings.tsx` 2,105,
+`app/(tabs)/history.tsx` 1,745, `app/maintenance.tsx` 1,696,
+`app/(tabs)/index.tsx` 1,428. The five largest files are 9,086 lines — 39% of
+the app. `app/log.tsx` alone contains a date-picker calendar grid, a locale
+number parser wrapper, a live economy preview engine, a personal-best modal, a
+fuel-grade chip group, a `SheetBar`, a `Field` primitive, and the form state
+machine. The `Field` / `FieldGroup` / `FieldRow` / `FieldLabel` primitives are
+*local to `app/log.tsx`* — `app/trip.tsx` reimplements them.
+
+*Concrete problem solved by splitting:* `app/trip.tsx` and `app/vehicle.tsx`
+both need a form field with a label, a suffix unit, a hint and an error, and
+both reimplement it. Every locale, keyboard-type and accessibility fix must
+be applied in N places. That is precisely how F-07 happened.
+
+*Smallest sufficient change:* extract `Field`, `FieldGroup`, `FieldRow`,
+`FieldLabel`, `Note`, `Checkbox` and `Chip` from `app/log.tsx` into
+`components/form.tsx`; adopt in `app/trip.tsx` and `app/vehicle.tsx`. This is a
+**move, not a rewrite** — no logic changes, and it makes the F-07 fix a
+one-line change in one place.
+
+**2. Duplicated date handling.** `todayIso` lives in `utils/analytics.ts`.
+`app/log.tsx` has its own `toISODate`. `app/trip.tsx` has `localIso`.
+`app/maintenance.tsx` has `addMonths` and `localIso`. The commit `4de8317`
+("one todayIso, beside the parseIsoDate it mirrors") fixed this in
+`utils/analytics.ts` but did not propagate it to the screens.
+`app/log.tsx:toISODate` and `utils/analytics.ts:todayIso` are the same
+function written twice, one used for "now" and the other for "a date the
+user picked" — they agree today, and nothing enforces that.
+
+**3. The `Alert` / confirm-dialog split is unresolved (F-08).** The codebase
+has *two* good solutions — a themed modal in settings, a `globalThis.confirm`
+shim in history — and *no* shared one. Four screens use a third approach that
+is a no-op on web.
+
+**4. Two colour systems (F-19).** `theme/tokens.ts` is the live one.
+`constants/colors.ts` + `hooks/useColors.ts` + `components/StatCard.tsx` is a
+dead parallel.
+
+**5. The unused workspace tree (F-25).** `lib/db` is `export {}`.
+`lib/api-zod`, `lib/api-client-react` and `lib/api-spec` are generated
+scaffolding. `artifacts/mobile` depends on `@workspace/api-client-react` and
+references it from `tsconfig.json`, but imports nothing from it.
+`artifacts/api-server` is a health-check server for a product that has no
+backend. A contributor reading `pnpm-workspace.yaml` would reasonably
+conclude a backend exists.
+
+**6. The domain is under-typed at the boundary.** `PersistedSettings` is a
+flat interface whose `vehicles`, `maintenanceReminders`, `maintenanceRecords`
+and `trips` members each carry a `vehicleId` foreign key with no referential
+integrity at the type level and no runtime constraint beyond `z.string()`. The
+orphan problem (F-04, F-05, F-13) is a direct consequence: the type system
+cannot express "a fill-up must belong to a vehicle", and the storage layer
+does not enforce it either.
+
+### What should **not** change
+
+- **Do not replace AsyncStorage with SQLite.** The current design is correct
+  for this data volume — 5,000 records is well under 1 MB, and the app
+  already measures and displays its storage usage. SQLite would add a native
+  dependency, a migration burden and a build-config surface for no
+  demonstrated benefit.
+- **Do not add a state-management library.** Two contexts with
+  `useMemo`-stable values and narrow selectors (`useUnitSystem`,
+  `useFuelChain`, `useFuelStats`) are adequate. The context values are
+  correctly memoised, and the comment at `context/FuelContext.tsx:186-189`
+  documents a real fix — stable identity preventing a re-render per
+  keystroke.
+- **Do not rewrite the fuel-economy engine.** It is correct, pure, well-tested
+  and well-commented. F-01 and F-02 are small changes *inside* it.
+- **Do not add a backend.** The privacy posture is a genuine competitive
+  advantage and is verifiably true — there is no `fetch` in the entire mobile
+  app.
+
+---
+
+## F. Security, performance, and reliability review
+
+### Confirmed: no exploitable vulnerability in the mobile app
+
+- **No network calls.** Grep for `fetch(`, `XMLHttpRequest`, `axios`,
+  `http://` and `https://` across all mobile source returns exactly one hit —
+  a documentation URL in an error-boundary comment. The `QueryClient` is
+  configured but no query is ever made.
+- **No credentials, no API keys, no secrets** anywhere in the repo or in
+  `app.json` / `eas.json`.
+- **No `any` in TypeScript.** Grep for `: any`, `as any`, `<any>` and `any[]`
+  returns **zero matches** across the entire mobile app. `strict: true` is on.
+  This is exceptional.
+- **No `@ts-ignore` / `@ts-expect-error`.** Zero matches.
+- **No `console.log` in app code.** Only in the test runner and the legal-doc
+  build script.
+- **No TODO / FIXME / HACK.** Zero matches.
+- **Storage is in the OS private sandbox** via `AsyncStorage`. `app.json`
+  declares `"permissions": []` for Android — no broad permissions. The only
+  permission requested is notifications, and only when the user turns
+  reminders on; `useReminders.readPermission` re-reads it on every scheduling
+  run rather than trusting a cached copy.
+- **CSV formula injection is handled correctly** and covered by three tests.
+  This is the classic mobile-app export vulnerability and it is closed.
+- **Import is validated at the boundary** with zod, rejects impossible dates,
+  and reports rejections to the user rather than silently dropping.
+- **The static server** validates the Host header and escapes HTML; path
+  traversal is blocked.
+- **The API server** has a CORS allowlist that reflects no origin it was not
+  given, and a 100 kB body limit.
+
+### Confirmed data-integrity weaknesses
+
+Not security vulnerabilities, but data-loss risk:
+
+- F-04: vehicle deletion orphans fill-ups irrecoverably.
+- F-05: one invalid field removes a vehicle and silently strands its history.
+- F-13: a fill-up can reference a non-existent vehicle.
+- F-12: import replaces rather than merges, so there is no non-destructive path
+  back from F-04.
+
+### The privacy claim is accurate, with one caveat
+
+`docs/PRIVACY.md` says *"We collect nothing. We do not run analytics, we do
+not track you, we do not use advertising or third-party SDKs."* **Verified
+true.** It also says *"Deleting the app removes all of the above. There is
+nothing on a server to delete, and nothing to recover afterwards."* —
+accurate, and honestly stated as a limitation.
+
+One caveat: the policy's data table lists *"Vehicles (name, make, model, year,
+fuel type, tank size)"* as stored data. It does not mention **notes** on
+fill-ups and service records, or **station names** — free-text fields a user
+may put anything into. The policy says data is local-only, which is true, but
+if the app ever gains a share or backup path, those fields are the sensitive
+ones. **Recommend:** add notes and station to the table for completeness.
+
+### Dependency advisories
+
+- `pnpm audit --prod --filter @workspace/mobile`: **2 high**, both
+  `braces <= 3.0.3` (GHSA-vfj7-8cjw-p6xm) via
+  `metro-file-map > micromatch`. These are reached through
+  `@expo/cli` → `react-native` and are **build-time only** — not in the
+  shipped 5.2 MB bundle. No patched version exists upstream. **Not
+  exploitable by an end user; no action needed beyond awareness.**
+- F-16: seven Expo packages behind their SDK 57 required versions.
+  Actionable via `npx expo install --fix`.
+
+### Performance — measured, not theoretical
+
+| Claim | Evidence | Status |
+| --- | --- | --- |
+| 5,000-record derive + aggregate | Asserted < 400 ms in the test suite; the test passes | **Measured** |
+| `Intl` formatter hoisting | 0.816 ms → 0.015 ms for 30 dates (cited in `app/log.tsx:104-113`) | **Measured by the author** |
+| History list at 1,000 rows | 31.5 ms → module-scope formatters (cited in `app/(tabs)/history.tsx:38-47`) | **Measured by the author** |
+| Chart series capped at 60 points | `MAX_SERIES_POINTS = 60` plus `selectIndices` striding, with anomalies preserved as a priority set | **Enforced in code** |
+| `deriveChain` waste on the Settings screen | 1.9 ms at 1,272 records, 3.9 ms at 5,000 — removed by using `sortFillUps` directly | **Measured by the author** |
+| `sortFillUps` allocation | 2.7 ms → 0.5 ms at 5,000 records (precomputed timestamp) | **Measured by the author** |
+| iOS bundle size | 5.2 MB Hermes bundle from `expo export` | **Measured during this audit** |
+| Device scroll performance | — | **Not measured.** Requires a device. The 5,000-row `SectionList` and the 60-point charts are the areas to profile. |
+| Low-memory behaviour | — | **Not measured.** The `allFillUps` array is held in memory in full; at 5,000 records this is small, but there is no paging. |
+
+**Assessment: performance engineering is genuinely ahead of the norm for this
+app.** The one measured regression risk is the `allFillUps`-in-memory model,
+which is acceptable at the scale the app targets.
+
+### Reliability risks
+
+- F-09: notification accumulation on every cold start.
+- The 400 ms write debounce is defended well: `flushWrites()` is called on
+  every `AppState` transition away from `active`, and the module-scope
+  subscription is documented as belonging to the persistence layer rather than
+  to whichever component happens to be mounted. **Good.** The residual risk is
+  a hard process kill within 400 ms of an edit, which is a deliberate,
+  documented trade-off.
+- `loadJSONWithStatus` distinguishes "the key has never held anything"
+  (`found: false`) from "there was a payload", which is what lets a fresh
+  install be told apart from a corrupt one. `reportReadError` reports per key
+  so a corrupt history cannot be masked by a healthy settings read. **Good.**
+
+---
+
+## G. UX and product audit
+
+### Strengths
+
+- **Onboarding is a genuine three-step flow** — welcome with the value
+  proposition, unit selection, first vehicle — and every step is skippable.
+  It sets the unit system from the locale and uses the user's own currency
+  symbol rather than a hardcoded `$`.
+- **The dashboard has one hero number.** Fuel economy is the hero; everything
+  else is footnote-sized. The comment explains the previous version's failure
+  — *"stacked five figures in coloured boxes under a solid amber slab, which
+  left nothing outranking anything else"*. The rule *"No card appears unless
+  it has something to say"* is well applied — the budget row exists only with
+  a budget, the service card only when something is due.
+- **Nothing renders a bare zero.** "Not enough data yet" is distinguished from
+  "0.0 mpg". A good instinct, well applied throughout.
+- **The live economy preview** in the log form is a standout feature. It
+  names *which* guard stopped it — "A partial fill has no economy reading of
+  its own" versus "Enter the odometer and the volume…" — and shows a signed
+  comparison against the user's own baseline with the correct sign for the
+  unit system (mpg up is better, L/100km down is better).
+- **The unsaved-changes guard** is implemented on both the log and trip forms
+  with `usePreventRemove` and a `settledRef`, so a same-tick `setState` does
+  not deadlock the navigation.
+- **Accessibility is thorough, not decorative.** `Decorative` wrappers hide
+  glyphs from screen readers; multi-number groups are announced as one
+  sentence — "3 fill-ups, 240 miles, $84.20 total, 28.7 mpg"; the range
+  control announces "Last 30 days" rather than "30D"; the anomaly card
+  explains itself in words; the station card states the cheapest and dearest
+  in text with the glyph as reinforcement; the notes warn that colour alone
+  fails for roughly one man in twelve.
+- **Destructive actions are well handled.** Archive is offered as the default
+  path; deleting the only vehicle takes two explicit steps; deleting a trip
+  clears the `tripId` from its fill-ups so no record points at a trip that
+  cannot be opened; the delete-fill-up dialog explains that removing it
+  changes the figures around it.
+- **The anomaly system is the right idea** — flag rather than hide, explain in
+  words, and exclude flagged readings from the dashboard's "your usual"
+  baseline.
+
+### UX problems
+
+- **F-08: the web build's destructive actions silently do nothing.** This is
+  a functional defect, not a style issue — and it was caused by solving the
+  same problem twice in two screens while leaving nine call sites on the third
+  approach. That is why the fix (T-05) is a shared component rather than nine
+  patches.
+- **F-01 / F-11: the app contradicts itself on price.** The dashboard says
+  $4.00/gal average; the station table says $3.00/gal for the same records,
+  and the station card can show an average outside its own stated range. For
+  a financial app, self-contradiction is worse than a missing feature.
+- **F-02: "Between tanks" understates the tank range** when partials are in
+  the history, so the fill-up due-date forecast is optimistic.
+- **F-14: the user is asked for a tank capacity and gets nothing.** A form
+  field that does nothing is worse than no field.
+- **F-10: the "missed a fill-up?" warning** uses a different baseline from the
+  dashboard's "your usual", so the two can disagree about what normal is.
+- **F-26: "the same as driving 4,200 km in an average car"** is shown to US
+  users, who think in miles. Small, but it sits inside a sentence about their
+  own car's cost.
+- **Deleting a vehicle is a trap.** The dialog is honest, but the user is led
+  to "restore a backup", which does not do what they will expect (F-12). The
+  honest framing is "these records become unreachable", and the product
+  should not offer the path that does not work.
+- **The import sheet's `currentCounts` comparison is not actionable.** It
+  shows what is in the backup against what is on the device, but the only
+  outcome is destructive replace.
+- **No empty-state guidance toward the first fill-up.** The dashboard's empty
+  state points to "add a vehicle", and the log form's preview says "This is
+  the first full tank on record. Economy starts from the next one." That is
+  honest. But a first-time user has no idea how long to wait, or what a
+  "partial fill-up" is until they have filled twice. The log form's partial
+  checkbox carries no explanation of *when* to use it — the explanation
+  appears only in the preview card, which is a poor place for it.
+- **Import is paste-only.** `docs/PRIVACY.md` describes it accurately — "you
+  open the .json file yourself, in any text editor, and paste its contents
+  into the app" — but it is a high-friction path for a phone user and a hard
+  blocker for anyone with 500 records. There is no file picker and no CSV
+  import.
+
+### Localisation gaps
+
+- F-07: the trip-cost and budget forms are locale-broken.
+- No localisation of *strings* — every user-facing string is hardcoded
+  English. The app is otherwise genuinely international (22 currencies,
+  metric/imperial, a 21-column CSV with explicit unit columns), which makes
+  the English-only UI a notable inconsistency.
+- `guessUnitSystemFromLocale` treats the UK as metric — correct for fuel,
+  which is sold by the litre — but the app never explains this to a UK user,
+  who may expect miles.
+
+---
+
+## H. Competitive gap analysis
+
+The market was researched for this audit. **Verified** means confirmed from
+the vendor's own store listing or site; no feature is inferred.
+
+### Verified competitor capabilities
+
+| App | Verified capabilities |
+| --- | --- |
+| **Fuelio** | Multi-vehicle; charts and statistics (MPG, fuel cost, fill-up history); customisable charts; CSV/backup export; **GPS-enabled station map with live prices**; cost-per-mile; fuel price comparison |
+| **Drivvo** | Per-vehicle fuel tracking; consumption statistics; **service and insurance reminders**; tax and expense logging; OBD-II dongle support; gas-station search with prices; refuelling history |
+| **aCar** | Fuel cost; per-litre price; statistics with charts; multiple cars; export to CSV/JSON; **GPS distance tracking**; vehicle service reminders |
+| **Mileage Tracker** | Automatic odometer logging; **tax deduction reports**; categorised expense tracking; CSV export; multiple vehicles; reminders |
+| **Fuelio, Drivvo, aCar, Mileage Tracker** (all) | **Cloud sync with a web dashboard** |
+| **Samsung Digital Vehicle** | Odometer, fuel efficiency, driving history, maintenance alerts — **hardware-integrated, single-vehicle** |
+| **CarDash** | OBD-II dongle; automatic fuel logging, cost, efficiency, service reminders |
+
+**Every leading competitor has multi-vehicle support and cloud or web sync.
+Every one has fuel-station price data, and two have a live price map with
+GPS. Not one of them has per-unit pricing for *the user's own* vehicle
+history.**
+
+### Where Fuel Logger is demonstrably better
+
+- **Privacy.** No account, no server, no analytics, no ad SDKs, no third-party
+  SDKs at all. **Verified true** by grep — there is no `fetch` in the app.
+  Every competitor above has cloud sync and a web dashboard, i.e. a server
+  that holds your odometer history, your station names and your notes. For a
+  privacy-conscious user this is genuinely differentiated, and it is *enforced
+  by the architecture*, not promised by a policy.
+- **The fuel-economy mathematics.** Distance-weighted aggregation, an anomaly
+  detector that flags implausible readings without discarding them, the
+  derived-never-stored design, per-record unit-system tagging, and the "do
+  not compare an anomaly" discipline are more careful than a typical fuel
+  logger's.
+- **Honest statistics.** The Stats screen excludes anomalies from the "your
+  usual" baseline, labels low-confidence projections as such, backfills empty
+  months so a chart never lies about a gap, and states its own sample-size
+  floor. Trend comparisons are expressed in words, with the sign correct for
+  the unit system.
+- **Station price comparison from your own history** — the "Where do I fill
+  up?" card with a per-unit gap expressed in money. This is *your* price
+  history, not a national price feed.
+- **Total cost of ownership** — fuel *and* maintenance over the same distance
+  denominator. Drivvo and aCar have service reminders; Fuel Logger puts
+  service cost on the same per-mile axis as fuel cost.
+- **The anomaly UX.** Naming the problem — "A dropped digit or a missed
+  fill-up does this" — and pointing the user at the exact record to fix is a
+  level of care not found in any competitor's description.
+- **Import that reports what it rejected** instead of silently dropping
+  records.
+
+### Where competitors demonstrably outperform Fuel Logger
+
+1. **Cloud sync / multi-device continuity — absent.** Fuel Logger has JSON
+   export/import (paste-only) and no sync. Every competitor has it. This is
+   the **single largest competitive gap**, and the direct cause of F-12's
+   replace-not-merge limitation.
+2. **Live fuel prices / station map — absent.** Fuelio has a GPS station map
+   with live prices; Drivvo has station search with prices. Fuel Logger only
+   knows prices *you* paid. A user who wants "is this station cheap today?"
+   gets nothing.
+3. **Odometer-based distance and tax-deduction reporting — absent.** Mileage
+   Tracker does automatic odometer logging and tax reports; aCar does GPS
+   distance tracking. Fuel Logger requires manual odometer entry on every
+   fill-up. **For a business user this is disqualifying.**
+4. **Categorised expenses beyond fuel and service — absent.** Mileage Tracker
+   logs categorised expenses; Drivvo logs tax and expenses. Fuel Logger's
+   `OwnershipCost` is fuel plus maintenance only.
+5. **Import from CSV — absent.** All three competitors export to CSV; the
+   question is whether they import it. Fuel Logger exports CSV well, with
+   explicit unit and currency columns, but can only import its own JSON. **An
+   import CSV path is the cheapest high-value gap to close.**
+6. **Widgets / home-screen shortcuts / quick actions — absent.** Fuel Logger
+   has no widget, no Shortcuts integration and no home-screen quick-add.
+7. **Fill-up reminders via the OS — partially absent.** Fuel Logger *has*
+   local notifications (F-09 notwithstanding) but no service-notification
+   integration and no Android app shortcuts. Competitors that are "fuel log
+   plus reminders" apps treat reminders as table stakes.
+
+### Feature classification
+
+| Gap | Classification | Rationale |
+| --- | --- | --- |
+| Cloud sync / multi-device | **Missing core capability** | Every competitor has it; it is the primary churn driver. But it needs a backend and a privacy-policy rewrite, so it is a *product decision*, not a bug. |
+| CSV import | **Missing core capability** | Symmetry with the existing CSV export; the parsing and validation infrastructure already exists in `utils/dataValidation.ts`. Highest value per unit of effort. |
+| Fill-up quick entry from a widget or Shortcut | **Competitive differentiator** | The app's own thesis is "log a fill-up in seconds". A widget is the only way to deliver that at the pump. |
+| Station price history from own data | **Competitive differentiator** | Already 80% built — `summariseStations` and `components/stats-Stations.tsx` exist. Finish the price *history* per station, not just the average, and add a per-station time series. |
+| Per-station price trend chart | **Competitive differentiator** | Cheap: the data is already collected. |
+| Trip cost categories / tax-deduction report | **Convenience improvement** | High value for a specific audience — business drivers. Not core to the consumer thesis. |
+| OBD-II integration | **Niche feature** | Requires a Bluetooth dependency and hardware pairing; a large native surface. Not worth it for this app's scope. |
+| Live fuel-price API / station map | **Unnecessary feature** | Needs a commercial data feed and a third-party SDK, which directly contradicts the privacy positioning. **Recommend against.** |
+| More charts | **Unnecessary feature** | The Stats screen is already rich. More charts without new data adds noise, not insight. |
+| In-app quick-add widget | **Competitive differentiator** | See above. |
+
+---
+
+## I. Test and verification plan
+
+### Current coverage
+
+41 tests, all passing, in `tests/analytics.test.ts`. They cover the areas
+that historically broke: economy calculation, unit conversion, full and
+partial sequences, out-of-order readings, empty datasets, calendar dates,
+settings import, CSV export.
+
+**They are good tests.** Each one names the bug it pins down — "the historical
+NaN bug", "a gallon is converted to litres exactly once, not twice" — and
+several assert the *reason* alongside the value. That is the right style.
+
+### Gaps
+
+**No test covers any of the following confirmed defects.** That is the
+highest-value work in this section — each missing test corresponds to a live
+bug:
+
+1. `computeStats.avgPricePerUnit` against `summariseStations.avgPricePerUnit`
+   agreement (F-01).
+2. `avgFillIntervalDays` with a partial in the history (F-02).
+3. A fill-up with an overridden receipt total (F-01 / F-11).
+4. Odometer rollover (F-06).
+5. Odometer reset (F-06).
+6. A trailing partial's fuel (§D).
+7. A partial before the first full tank (§D).
+8. Vehicle deletion and orphaning (F-04).
+9. Import with an invalid vehicle field (F-05).
+10. Import with a `vehicleId` that does not exist (F-13).
+11. Merge semantics on import (F-12).
+12. Duplicate fill-ups (§D).
+13. Range-filter boundary consistency between fill-ups and maintenance (F-03).
+14. The locale parser on the trip and budget forms (F-07).
+
+### Recommended new test cases — concrete inputs and expected outputs
+
+**F-01 — price aggregation agreement**
+
+```
+Input:  2 records, volume 10, pricePerUnit 4.00, totalCost 30 (overridden),
+        station "Shell"
+Expect: computeStats(...).avgPricePerUnit
+      === summariseStations(...)[0].avgPricePerUnit
+```
+
+**F-02 — fill interval population**
+
+```
+Input:  full(01-01), partial(01-08, 2 gal), full(01-15), full(01-29)
+Expect: stats.avgFillIntervalDays === 14
+```
+
+**F-06 — odometer rollover**
+
+```
+Input:  999,900 (01-01), 100,200 (01-15), 100,800 (02-01)
+Expect: the rollover interval yields efficiency === null and isAnomaly === true
+Expect: the following interval measures 600 mi, not 100,900 mi
+```
+
+**F-06 — odometer reset**
+
+```
+Input:  50,000 (01-01), 50,200 (01-05), 100 (01-10), 300 (01-15)
+Expect: the post-reset interval yields efficiency === null and isAnomaly === true
+```
+
+**F-04 — vehicle deletion**
+
+```
+Input:  vehicle v1 + 3 fill-ups; delete v1
+Expect: 0 fill-ups remain unreachable
+        (or: all 3 are reachable in a recovery view)
+```
+
+**F-05 — invalid optional vehicle field**
+
+```
+Input:  normalizeSettings({vehicles:[
+          {id:"v1",name:"Good"},
+          {id:"v2",name:"Bad",tankSize:-5}]})
+Expect: both vehicles survive; v2.tankSize === undefined
+```
+
+**F-03 — range boundary**
+
+```
+Input:  now = 2026-04-15T14:00 local, range 30d,
+        one fill-up dated 2026-03-16, one maintenance record dated 2026-03-16
+Expect: both are treated identically
+```
+
+**F-07 — locale parity**
+
+```
+Expect: every numeric seed in app/trip.tsx and app/(tabs)/settings.tsx uses
+        formatNumber() — asserted by extracting the seed logic to a pure
+        function and testing it under a forced comma-decimal separator
+```
+
+**§D — trailing partial**
+
+```
+Input:  full(0, 10 gal), full(300, 10 gal), partial(310, 3 gal)
+Expect: totalVolume === 23; averageEfficiency === 30; and the reported volume
+        is explicitly documented as "all fuel added" against "fuel charged to
+        intervals"
+```
+
+**§D — duplicate detection**
+
+```
+Input:  two records, same vehicle, same date, same odometer, same volume
+Expect: a duplicateWarning is raised — not a silent double-count of spend
+```
+
+### Structural test recommendations
+
+- **Extract the `Field` seed logic** into a pure function so F-07 is
+  unit-testable without a device. This is the same extraction that fixes the
+  duplication problem (§E, item 1) — one change, two benefits.
+- **Add a test asserting that no two exported functions compute the same
+  named statistic differently.** A cheap invariant: a table of
+  `(statisticName, functionsThatProvideIt)`, asserted to agree on a shared
+  fixture. This would have caught F-01 and F-02 at the point of creation, and
+  is the single highest-leverage test to add.
+- **Component and navigation tests are entirely absent.** No render test, no
+  navigation test, no E2E. At minimum, add a smoke test that mounts the root
+  layout and asserts the onboarding gate routes correctly for both
+  `hasCompletedOnboarding` states — the gate at `app/_layout.tsx:44-66` is a
+  redirect-loop risk and is untested.
+- **Add `pnpm run verify` to CI.** The repo has 52 commits of test-first
+  defect fixes and no automation to keep them passing.
+
+### Manual verification — device-required
+
+| Check | Device |
+| --- | --- |
+| Fill-up form, comma-decimal locale (F-07) | Android, `de-DE` |
+| Trip cost round-trip (F-07) | Android, `de-DE` |
+| Delete fill-up on web (F-08) | Browser |
+| Notification accumulation (F-09) | iOS and Android, three cold starts |
+| Liquid Glass tab bar | iOS 26+ |
+| Android Material tab bar | Android |
+| Permission grant from Settings, then arm reminders without a cold restart | Both |
+| Odometer rollover (F-06) | Manual entry on either |
+| 5,000-record scroll performance | Low-end Android |
+
+---
+
+## J. Prioritized remediation roadmap
+
+Effort estimates are XS (under an hour), S (half a day), M (one to two days),
+L (three to five days), XL (more than a week).
+
+### Immediate fixes and release blockers
+
+| ID | Task | Effort | Depends on | Benefit |
+| --- | --- | --- | --- | --- |
+| **T-01** | **F-01 + F-11:** introduce `effectivePricePerUnit` on `DerivedFillUp`; make `computeStats.avgPricePerUnit` and `summariseStations.avgPricePerUnit` both read it. Add the agreement test. | **S** (2h) | — | Eliminates the app contradicting itself on its core financial metric. **Highest value per unit of effort in the roadmap.** |
+| **T-02** | **F-04:** vehicle deletion must not orphan fill-ups. Add a cascading "Delete vehicle and its N fill-ups" option with an explicit count, and make the default path archive. | **M** (1d) | — | Closes the only unrecoverable data-loss path. |
+| **T-03** | **F-05 + F-13:** make `vehicleSchema` tolerant of a bad *optional* field; validate `vehicleId` against the vehicle set during import; report dropped vehicles in the import summary. | **S** (4h) | T-02 | Stops one bad field from silently deleting a vehicle and stranding its history. |
+| **T-04** | **F-07:** replace `String(...)` with `formatNumber(...)` in `app/trip.tsx` and `app/(tabs)/settings.tsx`; replace `Number(raw)` with `parseLocalizedNumber(raw)` in `BudgetControl`. | **XS** (1h) | — | Stops silent 10× money corruption for most of Europe. |
+| **T-05** | **F-08:** extract `ConfirmDialog` from settings into `components/ConfirmDialog.tsx`; adopt in `app/log.tsx`, `app/trip.tsx`, `app/(tabs)/trips.tsx`, `components/FillUpCard` and `components/MaintenanceDueCard`. | **M** (1d) | — | Makes every destructive action work in the web build. |
+
+**Release gate:** T-01 through T-05 must land before any store submission.
+T-02 and T-03 are the only ones that can lose a user's data; T-01 is the
+only one that shows a wrong number as fact.
+
+### Core correctness and reliability
+
+| ID | Task | Effort | Depends on | Benefit |
+| --- | --- | --- | --- | --- |
+| **T-06** | **F-02:** change `computeStats` to track `previousFullTank`; rename or fix `avgFillIntervalDays`; reconcile with `forecast.avgFillUpIntervalDays`. | **XS** (1h) | — | Corrects the fill-up due-date forecast input. |
+| **T-07** | **F-06:** detect odometer rollover and reset in `deriveChain`; mark the boundary record `isAnomaly`; end the interval without charging fuel to it. Add rollover and reset tests. | **M** (1–2d) | — | Stops silently wrong economy from corrupting every subsequent interval. |
+| **T-08** | **F-09:** on each scheduling run, enumerate scheduled notifications and cancel any that are not the one being scheduled. | **S** (3h) | — | Stops duplicate reminders accumulating on every cold start. |
+| **T-09** | **F-03 + F-17:** one range filter for fill-ups and maintenance, using local calendar dates. | **S** (3h) | T-06 | Makes the ownership card's range mean one thing. |
+| **T-10** | **F-10:** extract `trustedAverageEfficiency` into `utils/analytics.ts`; use it in both the dashboard and the log form's "missed a fill-up?" warning. | **XS** (1h) | T-01 | One definition of "your usual". |
+
+### Architectural and maintainability improvements
+
+| ID | Task | Effort | Depends on | Benefit |
+| --- | --- | --- | --- | --- |
+| **T-11** | **F-07 enabler + §E.1:** extract `Field`, `FieldGroup`, `FieldRow`, `FieldLabel`, `Note`, `Checkbox` and `Chip` from `app/log.tsx` into `components/form.tsx`; adopt in `app/trip.tsx` and `app/vehicle.tsx`. | **M** (1–2d) | — | Removes roughly 400 duplicated lines and makes the form primitives testable — a prerequisite for testing F-07 properly. **A move, not a rewrite.** |
+| **T-12** | **F-19 + F-20:** delete `components/StatCard.tsx`, `hooks/useColors.ts` and `constants/colors.ts`; delete `convertEfficiency`, `fromMpg`, `fillUpCo2Kg` and `totalCo2Kg`, or route CO₂ through `totalCo2Kg`. | **XS** (1h) | — | Removes a second, conflicting design system. |
+| **T-13** | **F-25:** remove the unused `@workspace/api-client-react` dependency and tsconfig reference from `artifacts/mobile`; either remove the empty `lib/*` workspaces or add a README stating they are unused scaffolding. | **S** (2h) | — | Stops a contributor thinking a backend exists. |
+| **T-14** | **F-27:** add CI (`.github/workflows/ci.yml`) running `pnpm run verify` — typecheck plus tests — and `expo lint` on every push; add a root `README.md` covering the architecture, the domain rules and how to run the tests. | **S** (3h) | — | Preserves the repo's demonstrated habit of regression-testing every fix. |
+| **T-15** | **F-28:** add a comment at each `expo-notifications` deep import stating the pin and why; add a test that asserts the imported paths exist. | **XS** (30m) | — | Makes the deliberate trade-off legible and breaks loudly if upstream restructures. |
+
+### UX and product-completeness improvements
+
+| ID | Task | Effort | Depends on | Benefit |
+| --- | --- | --- | --- | --- |
+| **T-16** | **F-14:** consume `tankSize` — show estimated range remaining from the last fill-up, and warn when a fill-up exceeds tank capacity. | **M** (1d) | T-11 | Makes an existing form field meaningful; adds a plausibility check. |
+| **T-17** | **F-12 + §H:** add **merge** on import alongside replace, unioning by fill-up id. | **M** (1–2d) | T-03 | The only non-destructive path back from orphaned records, and it unblocks the CSV-import feature. |
+| **T-18** | **§H:** add **CSV import** alongside the existing JSON path, reusing `utils/dataValidation.ts` and the CSV column contract `utils/csv.ts` already defines. | **M** (2d) | T-17 | Closes the largest competitive gap that does not require a backend. |
+| **T-19** | **F-26:** replace the hardcoded `km` in the CO₂ equivalent line with `distLabel`; make `co2ToEquivKm` unit-aware. | **XS** (30m) | — | Removes a wrong-unit statement for imperial users. |
+| **T-20** | **§G:** explain the "partial fill-up" concept *at the point of use* — a one-line helper under the checkbox — not only in the preview card. | **S** (2h) | — | First-time users do not know when a partial applies. |
+| **T-21** | **§G:** add a lightweight "what happens next" line on the first full tank — "log your next fill-up and your economy appears here". | **XS** (1h) | — | Reduces the dead-feeling first week. |
+
+### Competitive differentiation and longer-term opportunities
+
+| ID | Task | Effort | Depends on | Benefit |
+| --- | --- | --- | --- | --- |
+| **T-22** | **§H:** per-station **price history** — a time series, not just an average — and a "cheapest station this month" insight. The data is already collected and `summariseStations` already computes it. | **M** (2d) | T-01 | A genuine differentiator no competitor has in this form — *your* price history per station. |
+| **T-23** | **§H:** a **home-screen widget** for quick fill-up entry. | **L** (3–5d) | T-16, native build config | The only way to deliver the app's own thesis — "log in seconds" — at the pump. |
+| **T-24** | **§H:** surface the fuel-grade price comparison. `summariseGrades` is **already implemented and tested but displayed nowhere** (F-23). This is a one-component feature. | **S** (4h) | T-01 | Cheap differentiator; the data path is done. |
+| **T-25** | **§H:** decide the cloud-sync question explicitly. Either build it — and rewrite the privacy policy — or state the local-only, export/import model as a permanent positioning. **This is a product decision, not an engineering task.** | **Decision** | — | Avoids the roadmap drifting toward a backend by accident. |
+| **T-26** | **§G:** string localisation infrastructure (`i18n`) if international reach matters. The app is already international in units and currency; the UI is English-only. | **L** (1–2w) | — | Consistency with the existing internationalisation. **Defer until after T-01…T-18.** |
+
+### Deferred — explicitly not recommended now
+
+- **Live fuel-price API / station map** — requires a commercial feed and a
+  third-party SDK, directly contradicting the privacy positioning.
+  **Recommend against.**
+- **OBD-II integration** — large native surface, hardware pairing, a very
+  different product. Not for this scope.
+- **SQLite migration** — no demonstrated need; 5,000 records is well within
+  AsyncStorage's envelope, and the app already measures and displays its
+  storage usage.
+- **More charts** — the Stats screen is already rich; more charts over the
+  same data adds noise.
+- **A rewrite** — the evidence does not support one. The domain layer is
+  correct, the architecture is right, the tests exist. Every confirmed defect
+  above is a small, local change to code that is already well-factored.
+
+### Quick wins against risky refactors
+
+**Quick wins — do first, all at or under a day:** T-01, T-04, T-06, T-10,
+T-12, T-15, T-19, T-24. Eight of these are XS or S, and together they close
+the majority of the *confirmed* defects.
+
+**Highest-impact changes:** T-01 (self-contradicting prices), T-02 and T-03
+(data loss), T-07 (silent economy corruption), T-18 (the largest competitive
+gap that needs no backend).
+
+**Risky refactors — sequence carefully, do not batch:** T-11 (form extraction
+touches four large files; do it in one commit with no logic changes), and
+T-17 / T-18 (import semantics is the highest-risk data path in the app).
+
+---
+
+## K. Overall assessment
+
+### Technical quality — strong
+
+Strict TypeScript with **zero `any`** and **zero unsafe assertions** across
+23,142 lines. `expo lint` and `tsc --noEmit` both pass clean. The dependency
+direction is correct and explicitly documented. The domain layer is genuinely
+pure. The React Compiler is enabled with a configuration that fails loudly
+rather than silently skipping violations. This is a codebase written by someone
+who understands the failure modes, not one that merely type-checks.
+
+**The deduction:** the measure of a codebase is not how many `any`s it has, but
+whether its hard parts are isolated and testable. Here they are —
+`utils/analytics.ts` imports no React and runs in plain Node under `tsx`. The
+41 passing tests are the proof. The defects in §C are *arithmetic* defects
+inside a well-structured module, and they are the cheapest kind of bug to
+fix. F-01 is a two-line change in a file that already has a test suite. The
+alternative codebase, where the same defect lived in a screen component,
+would be a much larger problem. That the finding is cheap is itself evidence
+of the architecture working.
+
+### Business logic correctness — strong, with two real exceptions
+
+The fuel-economy engine is correct: full and partial accounting, mixed units,
+local-timezone dates, distance-weighted aggregation and the anomaly detector
+are all verified by execution. The CO₂ double-conversion bug, the UTC-date bug
+and the settings-wipes-vehicles bug are all already fixed and covered.
+
+But **F-01 and F-02 mean the app can show two contradictory numbers for the
+same concept, and can misstate what "between tanks" means.** A fuel-logging
+app whose numbers disagree with each other loses the trust that is the entire
+basis of its value. These are not cosmetic. This is the weakest dimension of
+the codebase, and it is a meaningful weakness given it is otherwise the
+strongest.
+
+### Data integrity — adequate, with a known gap
+
+Excellent foundations: derived-never-stored economy, zod validation at every
+import boundary, per-key read-error reporting, per-record unit tags,
+impossible-date rejection, versioned storage envelopes with a migration seam,
+and a debounced serialised write queue that flushes on backgrounding.
+
+But **F-04 (orphaned fill-ups with no recovery), F-05 (a bad optional field
+deletes a vehicle) and F-13 (no referential integrity)** are real. The type
+system cannot express "a fill-up must belong to a vehicle" — `vehicleId` is a
+bare `z.string()` — and nothing enforces it at runtime. The app is *aware* of
+the orphan state: it counts and displays it, but offers no way out, and the
+recovery it names does not work.
+
+### Security and privacy — excellent
+
+No exploitable vulnerability found. No network calls, no credentials, no `any`,
+no `console.log`, no TODOs, no broad permissions, and notifications requested
+only on opt-in. The privacy policy is **verifiably true** rather than
+aspirational — it was checked. CSV formula injection, the classic mobile
+export vulnerability, is handled correctly and tested three ways. The static
+server validates the Host header *and* escapes HTML. The API server's CORS
+reflects no origin it was not configured with. The two `pnpm audit` highs are
+build-time-only, in the Metro toolchain, with no patched version upstream —
+not a user-facing risk.
+
+**This is a genuine and defensible competitive advantage, and it is enforced
+by architecture, not by policy text.**
+
+### UX quality — good, with one embarrassing gap
+
+The information hierarchy, honesty about uncertainty, accessibility labelling
+and destructive-action design are all above the norm for a mobile utility. The
+live economy preview is a genuinely good idea executed well.
+
+**F-08 — destructive actions silently doing nothing on web — is a functional
+defect, not a style issue**, and it was caused by solving the same problem
+twice in two screens while leaving nine call sites on the third approach.
+That is a maintainability finding with a UX consequence, which is why the fix
+(T-05) is a shared component rather than nine patches.
+
+### Testability and maintainability — good, with a coverage gap
+
+The pure-domain split is exemplary and the tests are unusually good — each
+names the bug it pins down. But **no test covers any of the 14 confirmed
+defects**, and the coverage concentrates entirely on the domain layer. There
+are no component, navigation or E2E tests, and the onboarding redirect gate is
+untested. The largest files hold 39% of the code, and two screens reimplement
+a form field that a third screen already has. There is no CI to keep any of
+this green.
+
+### Production readiness — not yet, but close
+
+The blocker is not architectural. It is four things: F-01/F-02 (wrong numbers
+shown as fact), F-04 (unrecoverable data loss), F-08 (broken destructive
+actions in a shipped build), and the absence of CI plus a README. **None of
+these requires a redesign.** The roadmap's first five tasks (T-01…T-05)
+total roughly three days of work and close every release-blocking defect. The
+Expo Doctor version drift (F-16) and the `app.json` schema error (F-15) are
+30-minute fixes that should also land before submission.
+
+One caveat on this audit's own verification: device testing, comma-decimal
+locale testing and real-notification testing were not possible. **F-07, F-08,
+F-09 and F-18 are the findings most likely to change with device testing**,
+and F-18 in particular is flagged as unverified because the code reading
+suggests it is safe.
+
+### Competitive positioning — defensible, with one structural gap
+
+Against Fuelio, Drivvo, aCar and Mileage Tracker, Fuel Logger wins on
+**privacy** (verifiably better — no server, no account, no SDKs), on
+**statistical honesty** (anomaly detection, confidence labelling, correct
+distance-weighted aggregation — none of which was found described in a
+competitor), and on **total cost of ownership** (fuel and service on one
+per-mile axis).
+
+It loses on the three things that drive retention: **cloud sync**, **fuel
+price data**, and **automatic or tax-deductible distance tracking**. And it is
+behind on the cheap, high-value table stakes: CSV import, widgets, and
+per-station price history — the last of which is 80% built and sitting in
+`summariseStations`.
+
+**The most valuable competitive work is therefore the cheapest:** CSV import
+(T-18, using infrastructure that already exists), per-station price history
+(T-22, data already collected), and the fuel-grade rollup that is already
+implemented and tested but displayed nowhere (T-24, roughly four hours).
+Cloud sync is the one gap that requires a real decision — a backend would
+reverse the app's strongest competitive advantage, so T-25 is a product
+decision that should be made deliberately rather than by drift.
+
+### Most important next steps
+
+1. **T-01** — make the app's price statistics agree with each other.
+   Smallest change, largest trust impact.
+2. **T-02 + T-03** — stop losing user data. The only P0 in the report.
+3. **T-04 + T-05** — fix the locale money bug and the web destructive
+   actions.
+4. **T-07** — detect odometer rollover and reset.
+5. **T-14** — put `pnpm run verify` in CI and write the README, so the
+   52-commit habit of regression-testing every fix survives.
+6. **T-17 + T-18** — merge-on-import and CSV import, which closes the largest
+   competitive gap without a backend and simultaneously provides the recovery
+   path F-04 needs.
+7. **T-25** — decide, deliberately, whether cloud sync is in or out. It is the
+   only remaining decision that changes the product's shape.

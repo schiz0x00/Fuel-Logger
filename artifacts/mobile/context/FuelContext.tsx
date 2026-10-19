@@ -50,6 +50,19 @@ interface FuelContextValue {
   addFillUp: (data: NewFillUp) => FillUp;
   updateFillUp: (id: string, patch: Partial<FillUp>) => void;
   deleteFillUp: (id: string) => void;
+  /** Deletes every fill-up belonging to a vehicle. The cascade a vehicle
+   *  deletion needs, so no record is left pointing at nothing. */
+  deleteFillUpsForVehicle: (vehicleId: string) => void;
+  /**
+   * Moves every fill-up that references a missing vehicle onto another one.
+   *
+   * The recovery path for records stranded by an earlier version of the app,
+   * which could delete a vehicle without touching its history. They were
+   * stored, uncounted by every screen, and the only thing the app ever said
+   * about them was "import a backup to reconnect them" — which replaced the
+   * whole history and reconnected nothing.
+   */
+  reassignFillUps: (fromVehicleId: string, toVehicleId: string) => number;
   replaceAll: (fillUps: FillUp[]) => Promise<void>;
   getById: (id: string) => FillUp | undefined;
   loading: boolean;
@@ -160,6 +173,41 @@ export function FuelProvider({ children }: { children: React.ReactNode }) {
   );
 
   /**
+   * Deletes every fill-up belonging to a vehicle.
+   *
+   * A vehicle and its fill-ups live in two different stores, and a vehicle
+   * is the foreign key for its history — so deleting one without the other
+   * leaves records that exist in storage, cannot be shown by any screen, and
+   * cannot be reached from inside the app. That was the app's only
+   * unrecoverable data-loss path, and the recovery it advertised ("import a
+   * backup to reconnect them") replaced the whole history rather than
+   * reconnecting anything.
+   *
+   * This is the cascade that makes deleting a vehicle mean what it says.
+   */
+  const deleteFillUpsForVehicle = useCallback(
+    (vehicleId: string) => {
+      commit((prev) => prev.filter((f) => f.vehicleId !== vehicleId));
+    },
+    [commit],
+  );
+
+  const reassignFillUps = useCallback(
+    (fromVehicleId: string, toVehicleId: string) => {
+      let moved = 0;
+      commit((prev) =>
+        prev.map((f) => {
+          if (f.vehicleId !== fromVehicleId) return f;
+          moved += 1;
+          return { ...f, vehicleId: toVehicleId };
+        }),
+      );
+      return moved;
+    },
+    [commit],
+  );
+
+  /**
    * Replaces the entire history.
    *
    * The array must already be normalised — every field present, every default
@@ -193,6 +241,8 @@ export function FuelProvider({ children }: { children: React.ReactNode }) {
       addFillUp,
       updateFillUp,
       deleteFillUp,
+      deleteFillUpsForVehicle,
+      reassignFillUps,
       replaceAll,
       getById,
       loading,
@@ -205,6 +255,8 @@ export function FuelProvider({ children }: { children: React.ReactNode }) {
       addFillUp,
       updateFillUp,
       deleteFillUp,
+      deleteFillUpsForVehicle,
+      reassignFillUps,
       replaceAll,
       getById,
       loading,

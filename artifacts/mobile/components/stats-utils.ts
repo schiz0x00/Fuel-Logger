@@ -11,8 +11,6 @@ import { type DerivedFillUp, parseIsoDate } from "@/utils/analytics";
  * from the library.
  */
 
-const MS_PER_DAY = 86_400_000;
-
 export type RangeKey = "30d" | "3m" | "6m" | "1y" | "all";
 
 export interface RangeOption {
@@ -46,6 +44,13 @@ export function rangeOption(key: RangeKey): RangeOption {
  * is that the first fill-up in a window has no economy figure — there is no
  * tank in range to measure it against — and the chart shows that as a gap
  * rather than inventing a number.
+ *
+ * The cutoff is a CALENDAR DAY, not an instant. A fill-up is a date the user
+ * typed, and a range of "the last 30 days" has to mean the same 30 days for
+ * the fill-ups and for the maintenance records it is compared against.
+ * Filtering on the timestamp put the boundary day in one population and not
+ * the other, so the ownership card divided fuel spend by maintenance cost
+ * over a range that did not mean one thing.
  */
 export function sliceRange(
   chain: DerivedFillUp[],
@@ -54,8 +59,25 @@ export function sliceRange(
 ): DerivedFillUp[] {
   const days = rangeOption(key).days;
   if (days === null) return chain;
-  const cutoff = now - days * MS_PER_DAY;
-  return chain.filter((d) => d.timestamp >= cutoff);
+  const cutoff = rangeCutoffDate(days, now);
+  return chain.filter((d) => d.fillUp.date >= cutoff);
+}
+
+/**
+ * The first calendar date still inside the range, as YYYY-MM-DD.
+ *
+ * Derived from LOCAL date components. `new Date(now - days * MS_PER_DAY)
+ * .toISOString().slice(0, 10)` is a UTC instant turned into a date, so for
+ * anyone whose local date differs from the UTC one the boundary was off by a
+ * day — and the codebase had already migrated the rest of itself off exactly
+ * that pattern.
+ */
+export function rangeCutoffDate(days: number, now: number): string {
+  const d = new Date(now);
+  d.setDate(d.getDate() - days);
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${month}-${day}`;
 }
 
 /** How many months the data actually spans, for choosing a bucket width. */

@@ -180,7 +180,11 @@ function FillUpCardComponent({
   const dateText = formatDate(fillUp.date);
   const volumeText = `${oneDp.format(entry.volume)} ${volumeLabel(unitSystem)}`;
   const odometerText = `${whole.format(entry.odometer)} ${distanceLabel(unitSystem)}`;
-  const priceText = `${money.formatUnit(entry.pricePerUnit)}${priceLabel(unitSystem)}`;
+  // The price actually paid, not the keypad's unit price — the same figure
+  // the dashboard's average and the station table use. Showing one record's
+  // keypad price next to an average built from what was paid is how the two
+  // stop meaning the same thing.
+  const priceText = `${money.formatUnit(entry.effectivePricePerUnit)}${priceLabel(unitSystem)}`;
   const totalText = money.format(fillUp.totalCost);
 
   const hasEconomy = efficiency !== null && Number.isFinite(efficiency);

@@ -21,6 +21,21 @@ import {
 const L_PER_GAL = 3.78541;
 const MS_PER_DAY = 86_400_000;
 
+/**
+ * How far the odometer has to go BACKWARDS before it is called a reset.
+ *
+ * A reset is not always a drop to zero: a replaced odometer starts at
+ * whatever the replacement happened to read, and a user who logs in miles
+ * after logging in kilometres produces a large apparent drop. A fixed
+ * threshold in miles would call one of those a typo and the other a reset.
+ *
+ * So the test is RELATIVE: a reading that is more than this fraction below
+ * the previous one is a reset, and anything smaller is noise — a mistyped
+ * digit, a unit slip, an odometer that moved backwards by a mile because it
+ * was replaced and re-rolled.
+ */
+const ODOMETER_RESET_TOLERANCE = 0.01;
+
 /** A reading this far from the running median is a typo or a missed fill-up. */
 const ANOMALY_LOW = 0.55;
 const ANOMALY_HIGH = 1.9;
@@ -49,6 +64,25 @@ export interface DerivedFillUp {
   /** Price per unit converted to the display unit system. */
   pricePerUnit: number;
   /**
+   * The price per unit the user ACTUALLY paid, in display units.
+   *
+   * `pricePerUnit` is what the keypad said; `totalCost / volume` is what
+   * left the account. The app supports a receipt total that disagrees with
+   * volume x price — that is the whole point of the "use the receipt total"
+   * flow — so the two genuinely differ, and every price statistic in the app
+   * has to pick one.
+   *
+   * It picks this one: the money actually spent. A user who got a discount,
+   * paid a cash price, or was charged a service fee is reporting what they
+   * paid, and the app's job is to report that number back to them
+   * consistently. The key price is a secondary fact, not a competing
+   * definition of the same thing.
+   *
+   * Computed once, here, so that no two screens can compute "the average
+   * price per unit" by different routes and disagree.
+   */
+  effectivePricePerUnit: number;
+  /**
    * Economy over the interval that ENDED at this fill-up, in display units.
    * Null for the first full tank of a vehicle, and for partial fills.
    */
@@ -58,8 +92,21 @@ export interface DerivedFillUp {
   /** Fuel consumed over that interval (this fill plus any partials), display units. */
   consumed: number | null;
   isFullTank: boolean;
-  /** Plausible-looking but inconsistent with this vehicle's own history. */
+  /**
+   * Plausible-looking but inconsistent with this vehicle's own history, OR
+   * the reading that closed an odometer reset or rollover.
+   */
   isAnomaly: boolean;
+  /**
+   * Why this record is an anomaly. Null when it is not one.
+   *
+   * The distinction matters: a reading that disagrees with the vehicle's
+   * recent history is probably a typo, and the user can fix it. A reading
+   * that closes an odometer reset is CORRECT — the odometer really did go
+   * backwards — and flagging it as wrong would be a lie. The UI shows this
+   * reason so the user is not asked to "fix" something that is not broken.
+   */
+  anomalyReason: "history" | "odometer_reset" | null;
   timestamp: number;
 }
 
@@ -162,9 +209,31 @@ export function deriveChain(
     const litres = convertVolume(fillUp.volume, fillUp.unitSystem, "metric");
     const isFullTank = !fillUp.isPartial;
 
+    // The price the user actually paid per unit, in display units.
+    //
+    // `totalCost` is the money that left their account and `volume` is what
+    // went in the tank, so their ratio is the real unit price — including any
+    // discount, cash price or service fee they were actually charged. The
+    // keypad's pricePerUnit is a different number whenever the user accepted
+    // a receipt total instead of the multiplication.
+    //
+    // The cost is stored in the currency the user paid in and the volume in
+    // the record's own unit system, so the ratio has to be built in the
+    // record's own units and only then converted to the display system.
+    const effectivePricePerUnit = convertPricePerUnit(
+      effectivePricePerUnitIn(
+        fillUp.totalCost,
+        fillUp.volume,
+        fillUp.pricePerUnit,
+      ),
+      fillUp.unitSystem,
+      displayUnit,
+    );
+
     let efficiency: number | null = null;
     let distance: number | null = null;
     let consumed: number | null = null;
+    let odometerReset = false;
 
     if (!isFullTank) {
       // A partial only accumulates; it neither starts nor ends an interval.
@@ -174,20 +243,38 @@ export function deriveChain(
       lastFullOdo = odometer;
       fuelSinceFull = 0;
     } else {
-      const span = odometer - lastFullOdo;
-      const burn = fuelSinceFull + volume;
-      // A span below half a display unit is a float-conversion artefact or a
-      // mistyped odometer, not a journey. Reporting it would produce an
-      // efficiency thousands of times worse than the vehicle is capable of,
-      // and with no history yet the anomaly detector cannot catch it.
-      if (span >= MIN_MEASURABLE_DISTANCE[displayUnit] && burn > 0) {
-        distance = span;
-        consumed = burn;
-        efficiency =
-          displayUnit === "imperial" ? span / burn : (burn / span) * 100;
+      // A reading that went BACKWARDS by more than the tolerance is an
+      // odometer reset or a rollover, not a journey. Measuring across it
+      // produces an economy figure that is wrong in a way no anomaly
+      // detector can catch: after a rollover from 999,900 to 100,200 the
+      // NEXT interval spans the entire 100,900-mile wrap and reports a
+      // perfectly plausible 60 mpg, and after a reset to zero every
+      // subsequent reading looks like a 50-mile trip.
+      //
+      // So the interval is ended here, without charging fuel to it, and the
+      // record that closed it is flagged. The odometer reading is taken as
+      // the new baseline, so the history after the reset is measured from
+      // the reset rather than from the old base.
+      if (odometer - lastFullOdo < 0 && isOdometerReset(odometer, lastFullOdo)) {
+        odometerReset = true;
+        lastFullOdo = odometer;
+        fuelSinceFull = 0;
+      } else {
+        const span = odometer - lastFullOdo;
+        const burn = fuelSinceFull + volume;
+        // A span below half a display unit is a float-conversion artefact or
+        // a mistyped odometer, not a journey. Reporting it would produce an
+        // efficiency thousands of times worse than the vehicle is capable
+        // of, and with no history yet the anomaly detector cannot catch it.
+        if (span >= MIN_MEASURABLE_DISTANCE[displayUnit] && burn > 0) {
+          distance = span;
+          consumed = burn;
+          efficiency =
+            displayUnit === "imperial" ? span / burn : (burn / span) * 100;
+        }
+        lastFullOdo = odometer;
+        fuelSinceFull = 0;
       }
-      lastFullOdo = odometer;
-      fuelSinceFull = 0;
     }
 
     derived.push({
@@ -200,11 +287,13 @@ export function deriveChain(
         fillUp.unitSystem,
         displayUnit,
       ),
+      effectivePricePerUnit,
       efficiency,
       distance,
       consumed,
       isFullTank,
-      isAnomaly: false,
+      isAnomaly: odometerReset,
+      anomalyReason: odometerReset ? "odometer_reset" : null,
       timestamp: timeOf(fillUp.date),
     });
   }
@@ -225,19 +314,133 @@ function markAnomalies(derived: DerivedFillUp[], displayUnit: UnitSystem): void 
   const seen: number[] = [];
   for (const d of derived) {
     if (d.efficiency === null) continue;
+    // An odometer reset was already flagged in deriveChain, and it carries a
+    // different reason: the record is not wrong, the odometer really did go
+    // backwards. Re-classifying it as a history anomaly would tell the user
+    // to fix something that is not broken.
+    if (d.anomalyReason === "odometer_reset") continue;
     if (seen.length >= 5) {
       const baseline = median(seen.slice(-12));
       if (baseline > 0) {
         const ratio = toMpg(d.efficiency, displayUnit) / baseline;
         d.isAnomaly = ratio < ANOMALY_LOW || ratio > ANOMALY_HIGH;
+        if (d.isAnomaly) d.anomalyReason = "history";
       }
     }
     seen.push(toMpg(d.efficiency, displayUnit));
   }
 }
 
+/**
+ * Whether an odometer that went backwards is a reset rather than noise.
+ *
+ * Relative, so it works in either unit system and at any magnitude: a
+ * reading more than 1% below the previous one is a reset, anything less is a
+ * typo or a small correction. A fixed distance threshold would misclassify
+ * one of those two cases.
+ */
+function isOdometerReset(current: number, previous: number): boolean {
+  if (previous <= 0) return true;
+  return (previous - current) / previous > ODOMETER_RESET_TOLERANCE;
+}
+
+/**
+ * The price per unit actually paid, in the record's own unit system.
+ *
+ * `totalCost / volume` — the money that left the account over what went in
+ * the tank. Falls back to the keypad's unit price when the record has no
+ * usable total, so a record with a zero volume does not produce a price of
+ * zero or a division by zero.
+ */
+function effectivePricePerUnitIn(
+  totalCost: number,
+  volume: number,
+  fallback: number,
+): number {
+  if (Number.isFinite(totalCost) && volume > 0) {
+    return totalCost / volume;
+  }
+  return fallback;
+}
+
 function toMpg(value: number, unit: UnitSystem): number {
   return unit === "imperial" ? value : l100kmToMpg(value);
+}
+
+/**
+ * How many trustworthy readings make a history rather than a coincidence.
+ *
+ * Below this the app says "not enough data yet" rather than printing a
+ * number, because a mean of two readings is a coincidence wearing a
+ * decimal point.
+ */
+export const MIN_INTERVALS_FOR_AN_AVERAGE = 3;
+
+/**
+ * The baseline every comparison in the app is measured against.
+ *
+ * `computeStats.averageEfficiency` is a distance-weighted mean over every
+ * entry that has a reading — including the ones `markAnomalies` flagged. A
+ * dropped odometer digit produces an economy figure that is computable,
+ * completely wrong, and heavy enough to drag the mean down with it. The
+ * dashboard refuses to rank an anomaly and the history card refuses to
+ * compare one, so averaging those same readings in here would quietly undo
+ * both cautions and present the result as "your usual".
+ *
+ * Hence: the same aggregation, over the trustworthy subset, and null until
+ * that subset is a history rather than a coincidence.
+ *
+ * This lives here, in the pure domain layer, because two screens were
+ * answering "what is this vehicle's usual tank?" with two different
+ * definitions — the dashboard excluded anomalies and demanded three
+ * readings, while the log form's "did you miss a fill-up?" warning included
+ * anomalies and demanded two. The warning could therefore fire on a history
+ * the dashboard considered too short to have a "usual" at all.
+ */
+export function trustedAverageEfficiency(
+  chain: DerivedFillUp[],
+  unitSystem: UnitSystem,
+): number | null {
+  let measured = 0;
+  let distance = 0;
+  let fuel = 0;
+  for (const d of chain) {
+    if (d.efficiency === null || d.isAnomaly) continue;
+    if (d.distance === null || d.consumed === null) continue;
+    measured += 1;
+    distance += d.distance;
+    fuel += d.consumed;
+  }
+  if (measured < MIN_INTERVALS_FOR_AN_AVERAGE) return null;
+  if (distance <= 0 || fuel <= 0) return null;
+  return unitSystem === "imperial" ? distance / fuel : (fuel / distance) * 100;
+}
+
+/**
+ * The typical distance between full tanks, over the readings worth trusting.
+ *
+ * Used by the log form to notice a possible missed fill-up. It shares the
+ * trustworthiness rules of `trustedAverageEfficiency` — anomalies excluded,
+ * a minimum sample size — so the warning and the dashboard's "your usual"
+ * are measured against the same history and cannot disagree about what
+ * normal is.
+ */
+export function trustedAverageFillDistance(
+  chain: DerivedFillUp[],
+): number | null {
+  const gaps: number[] = [];
+  let previousOdometer: number | null = null;
+  for (const d of chain) {
+    if (!d.isFullTank || d.isAnomaly) continue;
+    if (d.distance === null) continue;
+    if (previousOdometer !== null) {
+      const gap = d.odometer - previousOdometer;
+      if (gap > 1) gaps.push(gap);
+    }
+    previousOdometer = d.odometer;
+  }
+  if (gaps.length < MIN_INTERVALS_FOR_AN_AVERAGE) return null;
+  return gaps.reduce((a, b) => a + b, 0) / gaps.length;
 }
 
 function median(values: number[]): number {
@@ -339,7 +542,14 @@ export function computeStats(
   let priceWeighted = 0;
   let priceWeight = 0;
 
-  let previous: DerivedFillUp | null = null;
+  // The previous FULL TANK, not the previous record.
+  //
+  // A partial fill-up is not a tank, so it cannot define a fill interval —
+  // but this used to track the previous record of any kind, which meant a
+  // top-up in the middle of a tank cycle halved the measured interval and
+  // understated the tank range. That number feeds the fill-up due-date
+  // forecast, so the user was told to refuel sooner than they needed to.
+  let previousFullTank: DerivedFillUp | null = null;
 
   for (const d of derived) {
     const f = d.fillUp;
@@ -349,7 +559,10 @@ export function computeStats(
     // display-unit volume by it would count a metric user's litres as gallons.
     co2Kg += d.litres * kgPerLitre;
     if (d.isFullTank) {
-      priceWeighted += d.pricePerUnit * d.volume;
+      // The price actually paid, not the keypad's unit price. This is the
+      // same number the station table and the ownership card use, so the app
+      // cannot show two different averages for the same records.
+      priceWeighted += d.effectivePricePerUnit * d.volume;
       priceWeight += d.volume;
     } else {
       partialCount++;
@@ -362,13 +575,13 @@ export function computeStats(
         measuredFuel += d.consumed;
         fillDistances.push(d.distance);
       }
-      if (previous) {
-        const days = (d.timestamp - previous.timestamp) / MS_PER_DAY;
+      if (previousFullTank) {
+        const days = (d.timestamp - previousFullTank.timestamp) / MS_PER_DAY;
         if (days > 0) fillIntervals.push(days);
       }
     }
 
-    previous = d;
+    if (d.isFullTank) previousFullTank = d;
   }
 
   const totalDistance =
@@ -503,10 +716,15 @@ export interface StationSummary {
   count: number;
   totalVolume: number;
   totalCost: number;
+  /**
+   * The price per unit the user paid here, on the same basis as
+   * `computeStats.avgPricePerUnit`: the volume-weighted mean of the price
+   * actually paid, over full-tank fills.
+   */
   avgPricePerUnit: number;
-  /** The cheapest unit price paid at this station. */
+  /** The cheapest unit price paid at this station, on the same basis. */
   lowestPrice: number;
-  /** The dearest unit price paid at this station. */
+  /** The dearest unit price paid at this station, on the same basis. */
   highestPrice: number;
 }
 
@@ -514,34 +732,63 @@ export function summariseStations(
   derived: DerivedFillUp[],
   limit = 8,
 ): StationSummary[] {
-  const map = new Map<string, { vols: number[]; costs: number[]; prices: number[] }>();
+  const map = new Map<
+    string,
+    { vols: number[]; costs: number[]; prices: number[]; fullVols: number[]; fullPrices: number[] }
+  >();
 
   for (const d of derived) {
     const name = d.fillUp.station?.trim();
     if (!name) continue;
-    const entry = map.get(name) ?? { vols: [], costs: [], prices: [] };
+    const entry = map.get(name) ?? {
+      vols: [],
+      costs: [],
+      prices: [],
+      fullVols: [],
+      fullPrices: [],
+    };
     entry.vols.push(d.volume);
     entry.costs.push(Number.isFinite(d.fillUp.totalCost) ? d.fillUp.totalCost : 0);
-    // The unit price is the record's own price per unit, converted to the
-    // display system — not the average, which is what this list is ranked by.
-    // It is the price the user actually paid on that day.
-    entry.prices.push(d.pricePerUnit);
+    // The unit price the user actually paid on that day, in display units —
+    // the same source the average is computed from.
+    //
+    // These used to be different numbers: the range came from the keypad's
+    // price per unit and the average from totalCost / volume, so a station
+    // card could read "average $3.00/gal, range $4.00-$4.00" — an average
+    // outside its own stated range.
+    entry.prices.push(d.effectivePricePerUnit);
+    if (d.isFullTank) {
+      entry.fullVols.push(d.volume);
+      entry.fullPrices.push(d.effectivePricePerUnit);
+    }
     map.set(name, entry);
   }
 
   const out: StationSummary[] = [];
-  for (const [station, { vols, costs, prices }] of map) {
+  for (const [station, { vols, costs, prices, fullVols, fullPrices }] of map) {
     const totalVolume = vols.reduce((a, b) => a + b, 0);
     const totalCost = costs.reduce((a, b) => a + b, 0);
     if (totalVolume <= 0) continue;
+    // The price statistics are taken over full-tank fills, which is the same
+    // population `computeStats.avgPricePerUnit` uses. A station where the
+    // user only ever topped up would otherwise report no price at all, so
+    // those fall back to every fill at that station.
+    const priceVols = fullVols.length > 0 ? fullVols : vols;
+    const priceList = fullPrices.length > 0 ? fullPrices : prices;
+    const priceWeight = priceVols.reduce((a, b) => a + b, 0);
+    const avgPrice =
+      priceWeight > 0
+        ? priceList.reduce((sum, price, i) => sum + price * priceVols[i], 0) /
+          priceWeight
+        : 0;
     out.push({
       station,
       count: vols.length,
       totalVolume: round(totalVolume, 2),
       totalCost: round(totalCost, 2),
-      avgPricePerUnit: round(totalCost / totalVolume, 3),
-      lowestPrice: round(Math.min(...prices), 3),
-      highestPrice: round(Math.max(...prices), 3),
+      avgPricePerUnit: round(avgPrice, 3),
+      lowestPrice: round(Math.min(...priceList), 3),
+      highestPrice: round(Math.max(...priceList), 3),
     });
   }
 

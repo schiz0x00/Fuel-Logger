@@ -39,6 +39,7 @@ import {
   convertPricePerUnit,
   summariseStations,
   todayIso,
+  trustedAverageFillDistance,
 } from "@/utils/analytics";
 import { moneyLabel } from "@/utils/currency";
 import {
@@ -1252,23 +1253,18 @@ function LogForm({ record }: { record: FillUp | null }) {
   }, [chain, record, dateISO, higher, unitSystem]);
 
   // The average gap between full tanks, used only to notice a missed fill-up.
+  //
+  // It comes from the shared helper rather than a local copy, because the
+  // dashboard's "your usual" is measured the same way. The local version
+  // counted every full tank INCLUDING the ones the pipeline flagged as
+  // implausible, needed only two readings, and ignored the record being
+  // edited — so the warning could fire on a history the dashboard considered
+  // too short to have a "usual" at all, and the two screens could disagree
+  // about what normal is.
   const averageGap = useMemo(() => {
-    const fulls: number[] = [];
-    for (const entry of chain) {
-      if (record !== null && entry.fillUp.id === record.id) continue;
-      if (entry.isFullTank) fulls.push(entry.odometer);
-    }
-    if (fulls.length < 2) return null;
-    let total = 0;
-    let counted = 0;
-    for (let i = 1; i < fulls.length; i += 1) {
-      const gap = fulls[i] - fulls[i - 1];
-      if (gap > 1) {
-        total += gap;
-        counted += 1;
-      }
-    }
-    return counted > 0 ? total / counted : null;
+    const others =
+      record === null ? chain : chain.filter((d) => d.fillUp.id !== record.id);
+    return trustedAverageFillDistance(others);
   }, [chain, record]);
 
   const stations = useMemo(() => summariseStations(chain, 6), [chain]);

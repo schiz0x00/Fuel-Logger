@@ -39,7 +39,7 @@ import {
   subscribeToStorageStatus,
   type StorageStatus,
 } from "@/utils/storage";
-import { todayIso } from "@/utils/analytics";
+import { todayIso, trustedAverageEfficiency } from "@/utils/analytics";
 import type { DerivedFillUp } from "@/utils/analytics";
 import { useMoney } from "@/hooks/useMoney";
 import { useSettings } from "@/context/SettingsContext";
@@ -93,12 +93,6 @@ const TAB_BAR_HEIGHT = 84;
  */
 const HIDE_NAVIGATOR_HEADER = { headerShown: false } as const;
 
-/**
- * Two full tanks give a number; three give something a fourth reading can be
- * compared against. Below that, "your usual" is not a usual, it is a
- * coincidence, and saying so would be inventing confidence.
- */
-const MIN_INTERVALS_FOR_AN_AVERAGE = 3;
 /** Closer than this to the average, a reading is not above or below it. */
 const MEANINGFUL_DELTA = 0.05;
 /** Scroll distance over which the large title collapses. */
@@ -128,42 +122,6 @@ const alertGlyph = Platform.select({
   ios: "exclamationmark.triangle",
   default: "alert-triangle",
 });
-
-/**
- * The baseline every comparison on this screen is measured against, derived
- * from the readings worth trusting and nothing else.
- *
- * `stats.averageEfficiency` is a distance-weighted mean over every entry that
- * has a reading — including the ones `markAnomalies` flagged. A dropped
- * odometer digit produces an economy figure that is computable, completely
- * wrong, and heavy enough to drag the mean down with it. The Hero below
- * refuses to rank an anomaly and FillUpCard refuses to compare one, so
- * averaging those same readings in here would quietly undo both cautions and
- * present the result as "your usual". Hence: the same aggregation, over the
- * trustworthy subset, and null until that subset is a history rather than a
- * coincidence.
- *
- * Fuel economy is derived, never stored, so this is a pure read of the chain —
- * no record is trusted for a number `deriveChain` has not produced.
- */
-function trustedAverageEfficiency(
-  chain: DerivedFillUp[],
-  unitSystem: UnitSystem,
-): number | null {
-  let measured = 0;
-  let distance = 0;
-  let fuel = 0;
-  for (const d of chain) {
-    if (d.efficiency === null || d.isAnomaly) continue;
-    if (d.distance === null || d.consumed === null) continue;
-    measured += 1;
-    distance += d.distance;
-    fuel += d.consumed;
-  }
-  if (measured < MIN_INTERVALS_FOR_AN_AVERAGE) return null;
-  if (distance <= 0 || fuel <= 0) return null;
-  return unitSystem === "imperial" ? distance / fuel : (fuel / distance) * 100;
-}
 
 /** Newest entry carrying an economy reading, plus whether the pipeline flagged it. */
 function latestMeasured(chain: DerivedFillUp[]) {

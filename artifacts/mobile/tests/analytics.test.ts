@@ -240,10 +240,22 @@ test("stats on no data are all null rather than zero", () => {
 });
 
 test("partials are counted and excluded from the price average", () => {
+  // The third record's total used to be $87 for 10 gallons at $3/gal, which
+  // is not a state the app can produce: the log form writes volume x price
+  // unless the user explicitly overrides the total with the receipt figure.
+  // The old code read the keypad's unit price, so the impossible total was
+  // never exercised and the inconsistency went unnoticed.
+  //
+  // Now the price actually PAID is the source of truth, so that record would
+  // correctly mean $8.70/gal and pull the average up. The total is made
+  // consistent with the volume and price so this test measures what it says
+  // it measures — that a partial is excluded — rather than also testing what
+  // an inconsistent total does to the average. That case is covered by the
+  // receipt-total test in tests/regressions.test.ts.
   const d = deriveChain(
     [f({ odometer: 0, pricePerUnit: 3, totalCost: 30, date: "2026-01-01" }),
      f({ odometer: 10, pricePerUnit: 99, totalCost: 99, isPartial: true, date: "2026-01-02" }),
-     f({ odometer: 300, pricePerUnit: 3, totalCost: 87, date: "2026-02-01" })],
+     f({ odometer: 300, pricePerUnit: 3, totalCost: 30, date: "2026-02-01" })],
     "imperial",
   );
   const s = computeStats(d, "imperial", 2.31, Date.parse("2026-02-02"));

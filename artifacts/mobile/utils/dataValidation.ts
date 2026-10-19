@@ -129,7 +129,14 @@ const vehicleSchema = z.object({
   model: z.string().default(""),
   year: z.string().default(""),
   fuelType: z.enum(FUEL_TYPES).optional(),
-  tankSize: z.number().finite().positive().optional(),
+  // A tank size is an OPTIONAL, informational field. A negative or
+  // non-numeric one is a typo in a field nobody has to fill in — and it used
+  // to reject the whole vehicle, which removed it from the app AND stranded
+  // every fill-up that referenced it, with nothing on screen saying so.
+  //
+  // So the bad value is dropped and the vehicle is kept. A missing tank size
+  // costs the user a feature; a missing vehicle costs them their history.
+  tankSize: z.number().finite().positive().nullish().catch(undefined),
   tankSizeUnit: z.enum(UNIT_SYSTEMS).optional(),
   archived: z.boolean().optional(),
   colorIndex: z.number().int().optional(),
@@ -218,6 +225,26 @@ export const DEFAULT_SETTINGS: PersistedSettings = {
  * mode this function has.
  */
 export function normalizeSettings(raw: unknown): PersistedSettings {
+  return normalizeSettingsWithReport(raw).settings;
+}
+
+export interface SettingsNormalizeResult {
+  settings: PersistedSettings;
+  /** Vehicles that could not be parsed and were dropped. */
+  droppedVehicles: { index: number; reason: string }[];
+}
+
+/**
+ * The same normalisation, but it reports what it dropped.
+ *
+ * A vehicle is the foreign key for every fill-up in the other store, so a
+ * dropped vehicle is not a minor loss — it is the loss of a whole vehicle's
+ * history, which becomes invisible. The import path needs to be able to say
+ * so, because the user is the only one who can fix it.
+ */
+export function normalizeSettingsWithReport(
+  raw: unknown,
+): SettingsNormalizeResult {
   const obj: Record<string, unknown> =
     raw !== null && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
 
@@ -233,7 +260,8 @@ export function normalizeSettings(raw: unknown): PersistedSettings {
     odometerReminderEnabled: z.boolean(),
   }) as Partial<PersistedSettings>;
 
-  const vehicles = pickArray(obj, "vehicles", vehicleSchema).map((v) => ({
+  const pickedVehicles = pickArray(obj, "vehicles", vehicleSchema);
+  const vehicles = pickedVehicles.items.map((v) => ({
     archived: false,
     ...v,
     fuelType: v.fuelType ?? "gasoline",
@@ -248,21 +276,24 @@ export function normalizeSettings(raw: unknown): PersistedSettings {
       : DEFAULT_SETTINGS.currency;
 
   return {
-    ...DEFAULT_SETTINGS,
-    ...scalar,
-    currency,
-    vehicles,
-    maintenanceReminders: pickArray(
-      obj,
-      "maintenanceReminders",
-      reminderSchema,
-    ) as MaintenanceReminder[],
-    maintenanceRecords: pickArray(
-      obj,
-      "maintenanceRecords",
-      recordSchema,
-    ) as MaintenanceRecord[],
-    trips: pickArray(obj, "trips", tripSchema) as Trip[],
+    settings: {
+      ...DEFAULT_SETTINGS,
+      ...scalar,
+      currency,
+      vehicles,
+      maintenanceReminders: pickArray(
+        obj,
+        "maintenanceReminders",
+        reminderSchema,
+      ).items as MaintenanceReminder[],
+      maintenanceRecords: pickArray(
+        obj,
+        "maintenanceRecords",
+        recordSchema,
+      ).items as MaintenanceRecord[],
+      trips: pickArray(obj, "trips", tripSchema).items as Trip[],
+    },
+    droppedVehicles: pickedVehicles.rejected,
   };
 }
 
@@ -288,15 +319,25 @@ function pickArray<T>(
   obj: Record<string, unknown>,
   key: string,
   schema: z.ZodType<T>,
-): T[] {
+): { items: T[]; rejected: { index: number; reason: string }[] } {
   const raw = obj[key];
-  if (!Array.isArray(raw)) return [];
+  if (!Array.isArray(raw)) return { items: [], rejected: [] };
   const out: T[] = [];
-  for (const item of raw) {
+  const rejected: { index: number; reason: string }[] = [];
+  for (let index = 0; index < raw.length; index += 1) {
+    const item = raw[index];
     const parsed = schema.safeParse(item);
-    if (parsed.success) out.push(parsed.data);
+    if (parsed.success) {
+      out.push(parsed.data);
+    } else {
+      const issue = parsed.error.issues[0];
+      rejected.push({
+        index,
+        reason: issue ? `${issue.path.join(".")}: ${issue.message}` : "invalid",
+      });
+    }
   }
-  return out;
+  return { items: out, rejected };
 }
 
 export interface ParsedBackup {
@@ -307,6 +348,10 @@ export interface ParsedBackup {
     fillUpCount: number;
     rejectedCount: number;
     vehicleCount: number;
+    /** Fill-ups that referenced a vehicle the backup did not contain. */
+    unknownVehicleCount: number;
+    /** Vehicles that were dropped because their record was unusable. */
+    droppedVehicleCount: number;
     hasSettings: boolean;
   };
   rejected: { index: number; reason: string }[];
@@ -333,18 +378,52 @@ export function parseBackup(rawText: string): ParsedBackup | null {
     obj.settings !== null &&
     typeof obj.settings === "object";
 
+  const normalized = hasSettings
+    ? normalizeSettingsWithReport(obj.settings)
+    : undefined;
+  const settings = normalized?.settings;
+
+  // A fill-up that points at a vehicle the backup does not contain can never
+  // be shown: every screen filters by vehicle, so the record exists in
+  // storage and is invisible everywhere. It is also the state the app got
+  // into when a vehicle was deleted or dropped, and the app had no way to
+  // reconnect those.
+  //
+  // So the reference is checked here, where both sides are known. A fill-up
+  // whose vehicle is missing is reported rather than stored silently.
+  //
+  // The check only applies when the backup actually carries vehicles: a
+  // fill-up-only backup has nothing to check against, and rejecting every
+  // record in it would destroy the data it exists to recover.
+  const knownVehicleIds = new Set((settings?.vehicles ?? []).map((v) => v.id));
+  const checkVehicles = settings !== undefined && knownVehicleIds.size > 0;
+  const keptFillUps: FillUp[] = [];
+  const unknownVehicleRejections: { index: number; reason: string }[] = [];
+  items.forEach((item, index) => {
+    if (checkVehicles && !knownVehicleIds.has(item.vehicleId)) {
+      unknownVehicleRejections.push({
+        index,
+        reason: `vehicleId: no vehicle with id "${item.vehicleId}" in this backup`,
+      });
+      return;
+    }
+    keptFillUps.push(item);
+  });
+
+  const allRejected = [...rejected, ...unknownVehicleRejections];
+
   return {
-    fillUps: items,
-    settings: hasSettings ? normalizeSettings(obj.settings) : undefined,
+    fillUps: keptFillUps,
+    settings,
     summary: {
-      fillUpCount: items.length,
-      rejectedCount: rejected.length,
-      vehicleCount: hasSettings
-        ? normalizeSettings(obj.settings).vehicles.length
-        : 0,
+      fillUpCount: keptFillUps.length,
+      rejectedCount: allRejected.length,
+      vehicleCount: settings?.vehicles.length ?? 0,
+      unknownVehicleCount: unknownVehicleRejections.length,
+      droppedVehicleCount: normalized?.droppedVehicles.length ?? 0,
       hasSettings,
     },
-    rejected,
+    rejected: allRejected,
   };
 }
 

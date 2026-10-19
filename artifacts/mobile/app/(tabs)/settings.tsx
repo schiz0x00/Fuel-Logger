@@ -39,6 +39,7 @@ import type { ColorSchemePreference, PersistedSettings, Vehicle } from "@/types"
 import { getFuelTypeOption } from "@/utils/co2";
 import { CURRENCY_OPTIONS, currencySymbol } from "@/utils/currency";
 import { parseBackup, type ParsedBackup } from "@/utils/dataValidation";
+import { ReattachDialog } from "@/components/ReattachDialog";
 import { makeBackup, shareBackup, shareCsv } from "@/utils/exportCsv";
 import {
   getStorageStatus,
@@ -1213,12 +1214,20 @@ export default function SettingsScreen() {
     chain,
     loading: fuelLoading,
     replaceAll: replaceAllFillUps,
+    deleteFillUpsForVehicle,
+    reassignFillUps,
   } = useFuel();
   const { state: permissionState, request: requestPermission } =
     useNotificationPermission();
   const { status: storageStatus, usage } = useStorageHealth();
 
   const [confirm, setConfirm] = useState<ConfirmSpec | null>(null);
+  // The orphaned vehicle id whose fill-ups the user is reattaching, and the
+  // vehicle they are being attached to.
+  const [reattach, setReattach] = useState<{
+    orphanId: string;
+    targetId: string | null;
+  } | null>(null);
   const [importVisible, setImportVisible] = useState(false);
   const [currencyVisible, setCurrencyVisible] = useState(false);
   const [importStage, setImportStage] = useState<ImportStage>("paste");
@@ -1260,6 +1269,32 @@ export default function SettingsScreen() {
     return n;
   }, [allFillUps, vehicles]);
 
+  /**
+   * The distinct vehicle ids that orphaned fill-ups still point at.
+   *
+   * Older versions of the app could delete a vehicle without touching its
+   * history, so these records exist in storage with nothing pointing at
+   * them. They are not lost — they are unreachable — and the fix is to point
+   * them at a vehicle that does exist.
+   */
+  const orphanedVehicleIds = useMemo(() => {
+    const known = new Set(vehicles.map((v) => v.id));
+    const orphans = new Set<string>();
+    for (const f of allFillUps) {
+      if (!known.has(f.vehicleId)) orphans.add(f.vehicleId);
+    }
+    return [...orphans];
+  }, [allFillUps, vehicles]);
+
+  /** How many orphaned fill-ups point at one specific missing vehicle. */
+  const orphanedCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const f of allFillUps) {
+      counts.set(f.vehicleId, (counts.get(f.vehicleId) ?? 0) + 1);
+    }
+    return counts;
+  }, [allFillUps]);
+
   const unknownVehicleCount = useMemo(() => {
     if (!parsed) return 0;
     const known = new Set(
@@ -1277,19 +1312,23 @@ export default function SettingsScreen() {
   const requestDelete = useCallback(
     (vehicle: Vehicle) => {
       const count = fillUpCounts.get(vehicle.id) ?? 0;
-      const isLast = vehicles.length === 1;
       const fillUps = `${count} ${count === 1 ? "fill-up" : "fill-ups"}`;
 
       const performDelete = () => {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+        // The cascade. A vehicle and its history live in two different
+        // stores, and the vehicle is the foreign key for the history — so
+        // deleting one without the other left records in storage that no
+        // screen could show and that nothing in the app could reach.
+        deleteFillUpsForVehicle(vehicle.id);
         deleteVehicle(vehicle.id);
         setConfirm(null);
       };
 
-      if (!isLast) {
+      if (count > 0) {
         setConfirm({
           title: `Delete “${vehicle.name}”?`,
-          message: `${fillUps[0].toUpperCase()}${fillUps.slice(1)} recorded against this vehicle will stop being shown. The records are not erased, but they can only be reached again by restoring a backup. Archiving keeps everything and hides the vehicle from the picker.`,
+          message: `This deletes the vehicle and the ${fillUps} recorded against it. There is no way back from inside Fuel Logger. Archiving keeps everything and just hides the vehicle from the picker.`,
           confirmLabel: "Delete",
           destructive: true,
           onConfirm: performDelete,
@@ -1304,25 +1343,16 @@ export default function SettingsScreen() {
         return;
       }
 
-      // The only vehicle: the consequence is indistinguishable from total
-      // data loss from the user's side, so it gets a second, explicit step.
+      // No fill-ups: nothing can be stranded, so one step is enough.
       setConfirm({
-        title: "This is your only vehicle",
-        message: `Deleting “${vehicle.name}” leaves its ${fillUps} in storage with nothing pointing at them. Every screen will read as empty, and the only way back is restoring a backup. Archiving does the same job without any of that.`,
-        confirmLabel: "Continue",
+        title: `Delete “${vehicle.name}”?`,
+        message: "This vehicle has no fill-ups recorded against it, so nothing else is affected.",
+        confirmLabel: "Delete",
         destructive: true,
-        onConfirm: () => {
-          setConfirm({
-            title: `Permanently delete “${vehicle.name}”?`,
-            message: `${fillUps[0].toUpperCase()}${fillUps.slice(1)} will become unreachable from the app. This cannot be undone from inside Fuel Logger.`,
-            confirmLabel: "Delete",
-            destructive: true,
-            onConfirm: performDelete,
-          });
-        },
+        onConfirm: performDelete,
       });
     },
-    [fillUpCounts, vehicles.length, deleteVehicle, setVehicleArchived],
+    [fillUpCounts, deleteFillUpsForVehicle, deleteVehicle, setVehicleArchived],
   );
 
   const toggleArchive = useCallback(
@@ -1331,6 +1361,25 @@ export default function SettingsScreen() {
       setVehicleArchived(vehicle.id, vehicle.archived !== true);
     },
     [setVehicleArchived],
+  );
+
+  /**
+   * Moves stranded fill-ups onto a vehicle that exists.
+   *
+   * This is the recovery the app always claimed it had and never had. The
+   * old banner said "import a backup to reconnect them", and importing
+   * REPLACES the whole history — so it reconnected nothing while destroying
+   * everything else.
+   */
+  const performReattach = useCallback(
+    (orphanId: string, targetId: string) => {
+      const moved = reassignFillUps(orphanId, targetId);
+      setReattach(null);
+      if (moved > 0) {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      }
+    },
+    [reassignFillUps],
   );
 
   /**
@@ -1661,7 +1710,7 @@ export default function SettingsScreen() {
             ]}
             accessible
             accessibilityRole="alert"
-            accessibilityLabel={`${orphanedFillUps} fill-ups are stored on this device but are not linked to any vehicle, so no screen can show them. Import a backup to reconnect them.`}
+            accessibilityLabel={`${orphanedFillUps} fill-ups are stored on this device but are not linked to any vehicle, so no screen can show them. Reattach them to a vehicle to make them visible again.`}
           >
             <Glyph
               name={sym("exclamationmark.triangle.fill", "alert-triangle")}
@@ -1674,9 +1723,27 @@ export default function SettingsScreen() {
               </Txt>
               <Txt variant="footnote" color="textSecondary">
                 They are still on this device, but nothing can display them.
-                Import a backup to reconnect them to a vehicle.
+                Reattach them to a vehicle to make them visible again.
               </Txt>
             </View>
+          </View>
+        ) : null}
+
+        {orphanedVehicleIds.length > 0 && vehicles.length > 0 ? (
+          <View style={styles.orphanActions}>
+            {orphanedVehicleIds.map((orphanId) => (
+              <Button
+                key={orphanId}
+                label={`Reattach ${orphanedCounts.get(orphanId) ?? 0} fill-up${
+                  (orphanedCounts.get(orphanId) ?? 0) === 1 ? "" : "s"
+                }`}
+                variant="secondary"
+                onPress={() => setReattach({ orphanId, targetId: null })}
+                fullWidth={false}
+                style={styles.orphanButton}
+                accessibilityHint="Choose which vehicle these fill-ups belong to"
+              />
+            ))}
           </View>
         ) : null}
 
@@ -2009,6 +2076,16 @@ export default function SettingsScreen() {
 
       <ConfirmDialog spec={confirm} onCancel={() => setConfirm(null)} />
 
+      <ReattachDialog
+        visible={reattach !== null}
+        count={reattach ? (orphanedCounts.get(reattach.orphanId) ?? 0) : 0}
+        vehicles={vehicles}
+        onPick={(targetId) => {
+          if (reattach) performReattach(reattach.orphanId, targetId);
+        }}
+        onCancel={() => setReattach(null)}
+      />
+
       <CurrencySheet
         visible={currencyVisible}
         value={currency}
@@ -2063,6 +2140,14 @@ const styles = StyleSheet.create({
     gap: 8,
     borderWidth: 1,
     padding: 12,
+  },
+  orphanActions: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  orphanButton: {
+    minHeight: 40,
   },
   inlineError: { flexDirection: "row", alignItems: "center", gap: 8 },
   flex: { flex: 1 },

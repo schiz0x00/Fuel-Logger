@@ -106,7 +106,8 @@ verified to fail when the cascade is removed.
 
 §J listed twenty-six tasks. Every confirmed defect is fixed, every rule §D
 said was missing now has an explicit definition, and the cheap
-differentiators shipped. **Six tasks were deliberately not built.**
+differentiators shipped. **Five of §J's tasks were deliberately not built**,
+along with one §G UX gap that was never on the roadmap at all.
 
 An earlier version of this section said three. That was wrong, and it was
 wrong in the direction that flatters: **T-18 (CSV import) and the real
@@ -157,7 +158,9 @@ positions and three are scope decisions that a person should confirm.
   codebase, and doing it inside a defect-fixing pass would have mixed a
   structural move with behavioural changes — which is exactly how a
   "no logic changes" refactor starts producing logic changes.
-- **The file picker for import.** The import sheet says so in the app: *"This
+- **The file picker for import** — a §G finding rather than a §J task, and
+  so the one item here that was never on the roadmap at all. The import
+  sheet says so in the app: *"This
   build cannot open the system file picker, so a backup has to be pasted
   in."* It is paste-only, which `docs/PRIVACY.md` describes accurately, but
   it is high friction on a phone and a hard blocker for anyone with 500

@@ -487,6 +487,18 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         next.monthlyBudget = incoming.monthlyBudget;
       }
 
+      // The active vehicle has to still exist after the merge, and there
+      // has to BE one. Merging into a device that had no vehicles would
+      // otherwise leave the app showing "no vehicle selected" while a
+      // vehicle sat in the list, which the user would have to notice and
+      // fix themselves.
+      const activeStillExists = next.vehicles.some(
+        (v) => v.id === next.activeVehicleId,
+      );
+      if (!activeStillExists) {
+        next.activeVehicleId = next.vehicles[0]?.id ?? null;
+      }
+
       queueWrite(StorageKeys.settings, next);
       return next;
     });

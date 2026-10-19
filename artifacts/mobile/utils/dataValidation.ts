@@ -136,7 +136,13 @@ const vehicleSchema = z.object({
   //
   // So the bad value is dropped and the vehicle is kept. A missing tank size
   // costs the user a feature; a missing vehicle costs them their history.
-  tankSize: z.number().finite().positive().nullish().catch(undefined),
+  tankSize: z
+    .number()
+    .finite()
+    .positive()
+    .nullish()
+    .catch(undefined)
+    .transform((v) => (v === null ? undefined : v)),
   tankSizeUnit: z.enum(UNIT_SYSTEMS).optional(),
   archived: z.boolean().optional(),
   colorIndex: z.number().int().optional(),

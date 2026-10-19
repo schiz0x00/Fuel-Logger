@@ -356,15 +356,20 @@ function isOdometerReset(current: number, previous: number): boolean {
  *
  * `totalCost / volume` — the money that left the account over what went in
  * the tank. Falls back to the keypad's unit price when the record has no
- * usable total, so a record with a zero volume does not produce a price of
- * zero or a division by zero.
+ * usable total.
+ *
+ * A total of ZERO is not a usable total: a fill-up that cost nothing has no
+ * price to report, and dividing zero by the volume would report a price of
+ * zero, which would then drag the average price down for the whole history.
+ * So a zero total falls back to the keypad's unit price, which is at least
+ * the number the user typed for the price.
  */
 function effectivePricePerUnitIn(
   totalCost: number,
   volume: number,
   fallback: number,
 ): number {
-  if (Number.isFinite(totalCost) && volume > 0) {
+  if (Number.isFinite(totalCost) && totalCost > 0 && volume > 0) {
     return totalCost / volume;
   }
   return fallback;
@@ -746,9 +751,21 @@ export function isFutureDated(
 ): boolean {
   const parsed = parseIsoDate(date);
   if (!parsed) return false;
-  // The whole day counts as "today", so a record dated today is never
-  // "in the future" however late the user logs it.
-  return parsed.getTime() > now + 86_400_000 - 1;
+  // A fill-up is dated with a CALENDAR DAY, so the comparison is between
+  // calendar days, not between instants.
+  //
+  // Today is never "in the future" — however late the user logs it, and
+  // however early in the day it is. Tomorrow always is. Comparing the
+  // record's day against the current instant gets both of those wrong: a
+  // record dated today reads as future until midnight, and a record dated
+  // tomorrow reads as past for the first second of the day.
+  const today = new Date(now);
+  const startOfToday = new Date(
+    today.getFullYear(),
+    today.getMonth(),
+    today.getDate(),
+  ).getTime();
+  return parsed.getTime() > startOfToday;
 }
 
 export interface StationPricePoint {

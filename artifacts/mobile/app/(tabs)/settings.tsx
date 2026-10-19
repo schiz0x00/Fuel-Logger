@@ -691,6 +691,17 @@ function useStorageHealth() {
 
 type ImportStage = "paste" | "review" | "done";
 
+/**
+ * How an import is applied.
+ *
+ * "merge" adds the backup to what is already here; "replace" throws the
+ * device's own data away. Replace is the only way to undo a bad import, so
+ * it stays available -- but it is no longer the ONLY option, because a
+ * destructive-only import is what made the app's advertised recovery from
+ * stranded records a lie.
+ */
+type ImportMode = "merge" | "replace";
+
 interface ImportSheetProps {
   visible: boolean;
   stage: ImportStage;
@@ -698,7 +709,7 @@ interface ImportSheetProps {
   parsed: ParsedBackup | null;
   onParsed: (parsed: ParsedBackup) => void;
   onClose: () => void;
-  onRun: (parsed: ParsedBackup) => Promise<void>;
+  onRun: (parsed: ParsedBackup, mode: ImportMode) => Promise<void>;
   currentCounts: { fillUps: number; vehicles: number };
   unknownVehicleCount: number;
   importError: string | null;
@@ -743,23 +754,26 @@ function ImportSheet({
     onStage("review");
   }, [text, onParsed, onStage]);
 
-  const confirm = useCallback(() => {
-    if (!parsed) return;
-    setBusy(true);
-    onRun(parsed).then(
-      () => {
-        setBusy(false);
-        onStage("done");
-      },
-      (e: unknown) => {
-        // The screen owns the error so the banner above the sheet survives a
-        // failed restore; swallowing it here would re-enable the button with
-        // no explanation of why nothing happened.
-        setBusy(false);
-        onError(e instanceof Error ? e.message : "The restore did not finish.");
-      },
-    );
-  }, [parsed, onRun, onStage, onError]);
+  const confirm = useCallback(
+    (mode: ImportMode) => {
+      if (!parsed) return;
+      setBusy(true);
+      onRun(parsed, mode).then(
+        () => {
+          setBusy(false);
+          onStage("done");
+        },
+        (e: unknown) => {
+          // The screen owns the error so the banner above the sheet survives a
+          // failed restore; swallowing it here would re-enable the button with
+          // no explanation of why nothing happened.
+          setBusy(false);
+          onError(e instanceof Error ? e.message : "The restore did not finish.");
+        },
+      );
+    },
+    [parsed, onRun, onStage, onError],
+  );
 
   const summary = parsed?.summary ?? null;
 
@@ -878,13 +892,13 @@ function ImportSheet({
               </Card>
 
               <Txt variant="subhead" color="textSecondary">
-                Restoring replaces everything on this device. Right now you have{" "}
-                {currentCounts.fillUps} fill-ups and {currentCounts.vehicles}{" "}
-                {currentCounts.vehicles === 1 ? "vehicle" : "vehicles"}; after
-                the restore you will have {summary.fillUpCount}
+                Right now you have {currentCounts.fillUps} fill-ups and{" "}
+                {currentCounts.vehicles}{" "}
+                {currentCounts.vehicles === 1 ? "vehicle" : "vehicles"}. This
+                backup holds {summary.fillUpCount}
                 {summary.hasSettings
                   ? ` fill-ups and ${summary.vehicleCount} vehicles.`
-                  : " fill-ups, and your current settings are kept."}
+                  : " fill-ups."}
               </Txt>
 
               {!summary.hasSettings ? (
@@ -917,11 +931,19 @@ function ImportSheet({
               ) : null}
 
               <Button
-                label="Replace My Data"
+                label="Merge Into My Data"
                 icon="download"
+                variant="primary"
+                loading={busy}
+                onPress={() => confirm("merge")}
+                accessibilityHint="Adds the backup to what is already here, keeping both"
+              />
+              <Button
+                label="Replace Everything"
+                icon="trash"
                 variant="destructive"
                 loading={busy}
-                onPress={confirm}
+                onPress={() => confirm("replace")}
                 accessibilityHint="Overwrites the data on this device with the backup"
               />
               <Button label="Keep What I Have" variant="ghost" onPress={onClose} />
@@ -1138,6 +1160,7 @@ export default function SettingsScreen() {
     trips,
     loading,
     replaceAll: replaceAllSettings,
+    mergeAll: mergeAllSettings,
   } = settings;
 
   const {
@@ -1145,6 +1168,7 @@ export default function SettingsScreen() {
     chain,
     loading: fuelLoading,
     replaceAll: replaceAllFillUps,
+    mergeFillUps,
     deleteFillUpsForVehicle,
     reassignFillUps,
   } = useFuel();
@@ -1420,15 +1444,29 @@ export default function SettingsScreen() {
   }, [backupRows, backupSettings, reportFailure]);
 
   const runImport = useCallback(
-    async (found: ParsedBackup) => {
+    async (found: ParsedBackup, mode: ImportMode) => {
       setImportError(null);
+      if (mode === "merge") {
+        // Settings first, for the same reason as replace: a fill-up whose
+        // vehicle has not been created yet is worse than a vehicle with no
+        // fill-ups, and a failed settings write would leave orphaned records
+        // behind.
+        if (found.settings) await mergeAllSettings(found.settings);
+        await mergeFillUps(found.fillUps);
+        return;
+      }
       // Settings first: a fill-up whose vehicle has not been created yet is
       // worse than a vehicle with no fill-ups, and a failed settings write
       // would leave orphaned records behind.
       if (found.settings) await replaceAllSettings(found.settings);
       await replaceAllFillUps(found.fillUps);
     },
-    [replaceAllSettings, replaceAllFillUps],
+    [
+      mergeAllSettings,
+      mergeFillUps,
+      replaceAllSettings,
+      replaceAllFillUps,
+    ],
   );
 
   const closeImport = useCallback(() => {

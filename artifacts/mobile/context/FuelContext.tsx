@@ -64,6 +64,15 @@ interface FuelContextValue {
    */
   reassignFillUps: (fromVehicleId: string, toVehicleId: string) => number;
   replaceAll: (fillUps: FillUp[]) => Promise<void>;
+  /**
+   * Adds records that are not already here, and updates the ones that are.
+   *
+   * The counterpart to `replaceAll`, which is destructive by design. Merge
+   * is what a user with two devices, or a backup from last month, actually
+   * wants: it is the only way to combine two histories, and it is the only
+   * non-destructive path back from records stranded by a deleted vehicle.
+   */
+  mergeFillUps: (fillUps: FillUp[]) => Promise<void>;
   getById: (id: string) => FillUp | undefined;
   loading: boolean;
   /** Re-reads history from storage. The way back from a failed read. */
@@ -224,6 +233,30 @@ export function FuelProvider({ children }: { children: React.ReactNode }) {
     setAllFillUps(fillUps);
   }, []);
 
+  /**
+   * Merges records into the history.
+   *
+   * Union by fill-up id, with the incoming record winning on a conflict: a
+   * user importing a backup expects the backup's version of a record they
+   * also have to be the one that survives, since the backup is the thing
+   * they deliberately chose to restore.
+   *
+   * The order of the result is not significant — `deriveChain` sorts before
+   * measuring — but it is kept stable so the history list does not reshuffle
+   * under the user after an import.
+   */
+  const mergeFillUps = useCallback(async (fillUps: FillUp[]) => {
+    setAllFillUps((prev) => {
+      const byId = new Map(prev.map((f) => [f.id, f]));
+      for (const incoming of fillUps) {
+        byId.set(incoming.id, incoming);
+      }
+      const next = [...byId.values()];
+      queueWrite(StorageKeys.fillUps, next);
+      return next;
+    });
+  }, []);
+
   const getById = useCallback(
     (id: string) => allFillUps.find((f) => f.id === id),
     [allFillUps],
@@ -244,6 +277,7 @@ export function FuelProvider({ children }: { children: React.ReactNode }) {
       deleteFillUpsForVehicle,
       reassignFillUps,
       replaceAll,
+      mergeFillUps,
       getById,
       loading,
       reload,
@@ -258,6 +292,7 @@ export function FuelProvider({ children }: { children: React.ReactNode }) {
       deleteFillUpsForVehicle,
       reassignFillUps,
       replaceAll,
+      mergeFillUps,
       getById,
       loading,
       reload,

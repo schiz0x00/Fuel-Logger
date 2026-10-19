@@ -41,10 +41,25 @@ export default function OnboardingScreen() {
   const { formatUnit, code } = useMoney();
 
   const [step, setStep] = useState<Step>("welcome");
-  const [units, setUnits] = useState<UnitSystem>(unitSystem);
   const [name, setName] = useState("");
   const makeRef = useRef<TextInput>(null);
   const [make, setMake] = useState("");
+
+  // The units step follows the SETTING, not the value that happened to be
+  // there at the first render.
+  //
+  // `useState(unitSystem)` captures the value once. The onboarding gate
+  // blocks rendering until the settings read resolves, so the captured value
+  // is normally right -- but the fresh-install path seeds the unit system
+  // from the device locale as part of that same read, and any later change
+  // to the setting would leave this screen showing a stale choice that the
+  // rest of the app disagreed with.
+  //
+  // So the choice is stored as "unset" until the user makes one, and the
+  // setting is read live until then. A unit picked here is never
+  // overwritten, because a picked unit is no longer "unset".
+  const [chosenUnits, setChosenUnits] = useState<UnitSystem | null>(null);
+  const units = chosenUnits ?? unitSystem;
 
   const sampleEfficiency =
     units === "imperial"
@@ -134,7 +149,7 @@ export default function OnboardingScreen() {
                   selected={u === units}
                   onPress={() => {
                     Haptics.selectionAsync();
-                    setUnits(u);
+                    setChosenUnits(u);
                   }}
                 />
               ))}

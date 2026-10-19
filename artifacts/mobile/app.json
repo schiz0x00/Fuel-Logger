@@ -9,23 +9,10 @@
     "userInterfaceStyle": "automatic",
     "primaryColor": "#ea6a08",
     "description": "Track fuel, cost and maintenance for every vehicle you own. Log a fill-up in seconds, see real fuel economy over time, and get reminded before you run dry. Works entirely offline; your data never leaves your device.",
-    "keywords": [
-      "fuel",
-      "gas",
-      "mileage",
-      "mpg",
-      "odometer",
-      "petrol",
-      "car",
-      "vehicle",
-      "maintenance",
-      "cost"
-    ],
     "ios": {
       "bundleIdentifier": "app.fuellogger.mobile",
       "buildNumber": "1",
       "supportsTablet": false,
-      "category": "UTILITIES",
       "config": {
         "usesNonExemptEncryption": false
       },
@@ -63,7 +50,8 @@
           "color": "#ea6a08",
           "sounds": []
         }
-      ]
+      ],
+      "expo-sharing"
     ],
     "experiments": {
       "typedRoutes": true,

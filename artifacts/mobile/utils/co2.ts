@@ -81,6 +81,14 @@ export function fillUpCo2Kg(row: DerivedFillUp, kgPerLitre = 2.31): number {
   return volumeInLitres(row) * kgPerLitre;
 }
 
+/**
+ * The CO2 from a set of fill-ups, in kilograms.
+ *
+ * This is the ONE CO2 path. The Stats screen used to compute its own total
+ * from the display-unit volume, converted to litres at the call site, which
+ * is the same calculation this does -- with a second copy of it, one step
+ * away from the double-conversion bug the litres field exists to prevent.
+ */
 export function totalCo2Kg(rows: DerivedFillUp[], kgPerLitre = 2.31): number {
   return rows.reduce((s, d) => s + volumeInLitres(d) * kgPerLitre, 0);
 }

@@ -55,17 +55,8 @@ export function convertDistance(d: number, from: UnitSystem, to: UnitSystem) {
   return from === "imperial" ? milesToKm(d) : kmToMiles(d);
 }
 
-export function convertEfficiency(e: number, from: UnitSystem, to: UnitSystem) {
-  if (from === to) return e;
-  if (from === "imperial") return mpgToL100km(e);
-  return l100kmToMpg(e);
-}
-
 export function toMpg(val: number, u: UnitSystem) {
   return u === "imperial" ? val : l100kmToMpg(val);
-}
-export function fromMpg(mpg: number, u: UnitSystem) {
-  return u === "imperial" ? mpg : mpgToL100km(mpg);
 }
 
 export function computeEfficiency(

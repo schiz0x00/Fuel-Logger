@@ -77,6 +77,15 @@ interface SettingsContextValue extends PersistedSettings {
   endTrip: (id: string) => void;
   deleteTrip: (id: string) => void;
   replaceAll: (settings: PersistedSettings) => Promise<void>;
+  /**
+   * Adds settings that are not already here.
+   *
+   * The counterpart to `replaceAll`. Merge keeps the user's current vehicles
+   * and adds the imported ones, which is what combining two devices'
+   * histories needs — a replace would throw away whichever side the user
+   * did not import.
+   */
+  mergeAll: (settings: PersistedSettings) => Promise<void>;
   loading: boolean;
   /** Re-reads settings from storage. The way back from a failed read. */
   reload: () => void;
@@ -102,6 +111,19 @@ function guessUnitSystem(): UnitSystem {
   } catch (_) {
     return "metric";
   }
+}
+
+/**
+ * Unions two lists of records by id, with the incoming one winning.
+ *
+ * Used by the merge import, so a record that exists on both sides is not
+ * duplicated -- which would show the user the same fill-up twice and
+ * corrupt the tank-to-tank accounting around it.
+ */
+function unionById<T extends { id: string }>(current: T[], incoming: T[]): T[] {
+  const byId = new Map(current.map((item) => [item.id, item]));
+  for (const item of incoming) byId.set(item.id, item);
+  return [...byId.values()];
 }
 
 export function SettingsProvider({ children }: { children: React.ReactNode }) {
@@ -427,6 +449,49 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     applyColorScheme(next.colorScheme);
   }, []);
 
+  /**
+   * Merges settings into the current ones.
+   *
+   * Vehicles are unioned by id, with the incoming one winning a conflict,
+   * so a user combining two devices' backups keeps both cars. The other
+   * lists -- reminders, service records, trips -- are unioned the same way.
+   *
+   * The active vehicle is NOT taken from the import: the user is looking at
+   * this device, and switching them to a vehicle they did not choose would
+   * be a surprise. The current one stays if it still exists.
+   */
+  const mergeAll = useCallback(async (settings: PersistedSettings) => {
+    setState((prev) => {
+      const next = { ...prev };
+      const incoming = { ...DEFAULT_SETTINGS, ...settings };
+
+      const vehicles = new Map(prev.vehicles.map((v) => [v.id, v]));
+      for (const vehicle of incoming.vehicles) {
+        vehicles.set(vehicle.id, vehicle);
+      }
+      next.vehicles = [...vehicles.values()];
+
+      next.maintenanceReminders = unionById(
+        prev.maintenanceReminders,
+        incoming.maintenanceReminders,
+      );
+      next.maintenanceRecords = unionById(
+        prev.maintenanceRecords,
+        incoming.maintenanceRecords,
+      );
+      next.trips = unionById(prev.trips, incoming.trips);
+
+      // A scalar the import carries is only taken if this device has not
+      // set one. The user's own choice on the device they are using wins.
+      if (next.monthlyBudget === null && incoming.monthlyBudget !== null) {
+        next.monthlyBudget = incoming.monthlyBudget;
+      }
+
+      queueWrite(StorageKeys.settings, next);
+      return next;
+    });
+  }, []);
+
   const activeVehicle = useMemo(
     () => state.vehicles.find((v) => v.id === state.activeVehicleId) ?? null,
     [state.vehicles, state.activeVehicleId],
@@ -476,6 +541,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       endTrip,
       deleteTrip,
       replaceAll,
+      mergeAll,
       loading,
       reload,
     }),
@@ -508,6 +574,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       endTrip,
       deleteTrip,
       replaceAll,
+      mergeAll,
       loading,
       reload,
     ],

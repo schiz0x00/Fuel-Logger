@@ -1177,12 +1177,8 @@ export default function SettingsScreen() {
   const { status: storageStatus, usage } = useStorageHealth();
 
   const [confirm, setConfirm] = useState<ConfirmSpec | null>(null);
-  // The orphaned vehicle id whose fill-ups the user is reattaching, and the
-  // vehicle they are being attached to.
-  const [reattach, setReattach] = useState<{
-    orphanId: string;
-    targetId: string | null;
-  } | null>(null);
+  // The orphaned vehicle id whose fill-ups the user is reattaching.
+  const [reattach, setReattach] = useState<string | null>(null);
   const [importVisible, setImportVisible] = useState(false);
   const [currencyVisible, setCurrencyVisible] = useState(false);
   const [importStage, setImportStage] = useState<ImportStage>("paste");
@@ -1216,39 +1212,28 @@ export default function SettingsScreen() {
     return counts;
   }, [allFillUps]);
 
-  /** Fill-ups whose vehicle no longer exists: invisible, but not gone. */
-  const orphanedFillUps = useMemo(() => {
-    const known = new Set(vehicles.map((v) => v.id));
-    let n = 0;
-    for (const f of allFillUps) if (!known.has(f.vehicleId)) n += 1;
-    return n;
-  }, [allFillUps, vehicles]);
-
   /**
-   * The distinct vehicle ids that orphaned fill-ups still point at.
+   * The fill-ups whose vehicle no longer exists: invisible, but not gone.
    *
    * Older versions of the app could delete a vehicle without touching its
    * history, so these records exist in storage with nothing pointing at
-   * them. They are not lost — they are unreachable — and the fix is to point
-   * them at a vehicle that does exist.
+   * them. They are not lost -- they are unreachable -- and the fix is to
+   * point them at a vehicle that does exist.
+   *
+   * One pass, producing both the total and the per-vehicle breakdown, so
+   * the two can never disagree about how many records are stranded.
    */
-  const orphanedVehicleIds = useMemo(() => {
+  const orphaned = useMemo(() => {
     const known = new Set(vehicles.map((v) => v.id));
-    const orphans = new Set<string>();
-    for (const f of allFillUps) {
-      if (!known.has(f.vehicleId)) orphans.add(f.vehicleId);
-    }
-    return [...orphans];
-  }, [allFillUps, vehicles]);
-
-  /** How many orphaned fill-ups point at one specific missing vehicle. */
-  const orphanedCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const f of allFillUps) {
+      if (known.has(f.vehicleId)) continue;
       counts.set(f.vehicleId, (counts.get(f.vehicleId) ?? 0) + 1);
     }
-    return counts;
-  }, [allFillUps]);
+    let total = 0;
+    for (const n of counts.values()) total += n;
+    return { total, counts };
+  }, [allFillUps, vehicles]);
 
   const unknownVehicleCount = useMemo(() => {
     if (!parsed) return 0;
@@ -1668,7 +1653,7 @@ export default function SettingsScreen() {
           </View>
         ) : null}
 
-        {orphanedFillUps > 0 ? (
+        {orphaned.total > 0 ? (
           <View
             style={[
               styles.banner,
@@ -1679,7 +1664,7 @@ export default function SettingsScreen() {
             ]}
             accessible
             accessibilityRole="alert"
-            accessibilityLabel={`${orphanedFillUps} fill-ups are stored on this device but are not linked to any vehicle, so no screen can show them. Reattach them to a vehicle to make them visible again.`}
+            accessibilityLabel={`${orphaned.total} fill-ups are stored on this device but are not linked to any vehicle, so no screen can show them. Reattach them to a vehicle to make them visible again.`}
           >
             <Glyph
               name={sym("exclamationmark.triangle.fill", "alert-triangle")}
@@ -1688,7 +1673,7 @@ export default function SettingsScreen() {
             />
             <View style={styles.flex}>
               <Txt variant="subhead">
-                {orphanedFillUps} fill-ups are not linked to a vehicle
+                {orphaned.total} fill-ups are not linked to a vehicle
               </Txt>
               <Txt variant="footnote" color="textSecondary">
                 They are still on this device, but nothing can display them.
@@ -1698,16 +1683,16 @@ export default function SettingsScreen() {
           </View>
         ) : null}
 
-        {orphanedVehicleIds.length > 0 && vehicles.length > 0 ? (
+        {orphaned.counts.size > 0 && vehicles.length > 0 ? (
           <View style={styles.orphanActions}>
-            {orphanedVehicleIds.map((orphanId) => (
+            {[...orphaned.counts.keys()].map((orphanId) => (
               <Button
                 key={orphanId}
-                label={`Reattach ${orphanedCounts.get(orphanId) ?? 0} fill-up${
-                  (orphanedCounts.get(orphanId) ?? 0) === 1 ? "" : "s"
+                label={`Reattach ${orphaned.counts.get(orphanId) ?? 0} fill-up${
+                  (orphaned.counts.get(orphanId) ?? 0) === 1 ? "" : "s"
                 }`}
                 variant="secondary"
-                onPress={() => setReattach({ orphanId, targetId: null })}
+                onPress={() => setReattach(orphanId)}
                 fullWidth={false}
                 style={styles.orphanButton}
                 accessibilityHint="Choose which vehicle these fill-ups belong to"
@@ -2047,10 +2032,10 @@ export default function SettingsScreen() {
 
       <ReattachDialog
         visible={reattach !== null}
-        count={reattach ? (orphanedCounts.get(reattach.orphanId) ?? 0) : 0}
+        count={reattach ? (orphaned.counts.get(reattach) ?? 0) : 0}
         vehicles={vehicles}
         onPick={(targetId) => {
-          if (reattach) performReattach(reattach.orphanId, targetId);
+          if (reattach) performReattach(reattach, targetId);
         }}
         onCancel={() => setReattach(null)}
       />

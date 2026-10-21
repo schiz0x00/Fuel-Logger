@@ -1,5 +1,5 @@
 import * as Haptics from "expo-haptics";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams } from "expo-router";
 import React, { useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -10,9 +10,9 @@ import {
   View,
   type TextInput as TextInputType,
 } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { KeyboardAwareScrollViewCompat } from "@/components/KeyboardAwareScrollViewCompat";
+import { useScreenInsets } from "@/components/layout";
 import {
   Button,
   Card,
@@ -29,6 +29,7 @@ import { FUEL_TYPE_OPTIONS } from "@/utils/co2";
 import { DEFAULT_FUEL_TYPE, type FuelType } from "@/types";
 import { volumeFullLabel, type UnitSystem } from "@/utils/units";
 import { formatNumber, parseLocalizedNumber } from "@/utils/localeNumber";
+import { useDismiss } from "@/hooks/useDismiss";
 
 /**
  * The vehicle form, for both adding and editing.
@@ -386,8 +387,8 @@ export default function VehicleScreen() {
 
 function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
-  const router = useRouter();
+  const { bottom: bottomPad } = useScreenInsets();
+  const dismiss = useDismiss();
   const {
     addVehicle,
     updateVehicle,
@@ -430,7 +431,6 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
   const yearRef = useRef<TextInputType>(null);
   const tankRef = useRef<TextInputType>(null);
 
-  const bottomPad = theme.isWeb ? 24 : insets.bottom;
 
   // ── validation ───────────────────────────────────────────────────────────
 
@@ -498,7 +498,7 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
     }
 
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    router.back();
+    dismiss();
   };
 
   // ── vehicle actions ──────────────────────────────────────────────────────
@@ -531,7 +531,7 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
       deleteFillUpsForVehicle(vehicle.id);
       deleteVehicle(vehicle.id);
       setConfirm(null);
-      router.back();
+      dismiss();
     };
 
     if (!isLast) {
@@ -546,7 +546,7 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
           onPress: () => {
             setVehicleArchived(vehicle.id, true);
             setConfirm(null);
-            router.back();
+            dismiss();
           },
         },
       });
@@ -775,7 +775,7 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
               onPress={() => {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                 setActiveVehicleId(vehicle.id);
-                router.back();
+                dismiss();
               }}
             />
             <ActionRow
@@ -789,7 +789,7 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
               onPress={() => {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
                 setVehicleArchived(vehicle.id, !archived);
-                router.back();
+                dismiss();
               }}
             />
             <ActionRow
@@ -814,7 +814,7 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
           <Button
             label="Cancel"
             variant="ghost"
-            onPress={() => router.back()}
+            onPress={() => dismiss()}
           />
         ) : null}
       </KeyboardAwareScrollViewCompat>

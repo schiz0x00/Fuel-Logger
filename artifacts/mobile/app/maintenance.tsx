@@ -1,5 +1,5 @@
 import * as Haptics from "expo-haptics";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams } from "expo-router";
 import React, { memo, useCallback, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -11,9 +11,9 @@ import {
   type TextInput as TextInputType,
 } from "react-native";
 import ReanimatedSwipeable from "react-native-gesture-handler/ReanimatedSwipeable";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { KeyboardAwareScrollViewCompat } from "@/components/KeyboardAwareScrollViewCompat";
+import { useScreenInsets } from "@/components/layout";
 import {
   Button,
   Card,
@@ -38,6 +38,7 @@ import {
   distanceFullLabel,
   type UnitSystem,
 } from "@/utils/units";
+import { useDismiss } from "@/hooks/useDismiss";
 
 /**
  * Maintenance: upcoming reminders AND a real service history.
@@ -828,8 +829,8 @@ function localIso(date: Date): string {
 
 export default function MaintenanceScreen() {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
-  const router = useRouter();
+  const { bottom: bottomPad } = useScreenInsets();
+  const dismiss = useDismiss();
   const { formatCompact, code } = useMoney();
   const params = useLocalSearchParams<{ mode?: string; reminderId?: string }>();
 
@@ -940,7 +941,6 @@ export default function MaintenanceScreen() {
   const costRef = useRef<TextInputType>(null);
   const vendorRef = useRef<TextInputType>(null);
 
-  const bottomPad = theme.isWeb ? 24 : insets.bottom;
   const distLbl = distanceLabel(unitSystem);
   const distFull = distanceFullLabel(unitSystem);
   const swipeEnabled = !theme.isWeb;
@@ -1031,7 +1031,7 @@ export default function MaintenanceScreen() {
     });
 
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    router.back();
+    dismiss();
   };
 
   const handleSaveService = () => {
@@ -1085,7 +1085,7 @@ export default function MaintenanceScreen() {
     }
 
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    router.back();
+    dismiss();
   };
 
   const beginServiceFor = useCallback((reminder: MaintenanceReminder) => {

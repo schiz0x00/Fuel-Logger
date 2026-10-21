@@ -25,6 +25,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Segmented } from "@/components/charts";
 import { KeyboardAwareScrollViewCompat } from "@/components/KeyboardAwareScrollViewCompat";
+import { useScreenInsets } from "@/components/layout";
 import {
   Button,
   Card,
@@ -64,6 +65,7 @@ import {
   volumeLabel,
 } from "@/utils/units";
 import type { UnitSystem } from "@/utils/units";
+import { useDismiss } from "@/hooks/useDismiss";
 
 // ─── Numbers ────────────────────────────────────────────────────────────────
 //
@@ -577,15 +579,15 @@ function SheetBar({
   onSave: () => void;
 }) {
   const theme = useTheme();
-  // headerShown: false, so this bar is the first thing on screen and is
-  // responsible for clearing the status bar itself.
-  const insets = useSafeAreaInsets();
+  // headerShown: false, so this bar owns the top inset — none on an iOS sheet,
+  // which sits below the status bar; the full status bar on Android.
+  const { top } = useScreenInsets({ presentation: "sheet" });
   return (
     <View
       style={[
         styles.sheetBar,
         {
-          paddingTop: insets.top + theme.space.sm,
+          paddingTop: top + theme.space.sm,
           paddingHorizontal: theme.space.lg,
           paddingBottom: theme.space.sm,
           backgroundColor: theme.colors.surface,
@@ -904,7 +906,7 @@ function EconomyPreview({
     <Card style={styles.previewCard}>
       <View style={styles.previewHeader}>
         <Decorative>
-          <Icon name={icon("speedometer", "gauge")} size={15} color={theme.colors.primary} />
+          <Icon name={icon("speedometer", "activity")} size={15} color={theme.colors.primary} />
         </Decorative>
         <Overline style={styles.previewOverline}>
           THIS FILL-UP WILL RECORD
@@ -1063,8 +1065,9 @@ function defaultGrade(fuelType: string | undefined, existing: FuelGrade | undefi
 function LogForm({ record }: { record: FillUp | null }) {
   const theme = useTheme();
   const router = useRouter();
+  const dismiss = useDismiss();
   const navigation = useNavigation();
-  const insets = useSafeAreaInsets();
+  const { bottom } = useScreenInsets({ presentation: "sheet" });
   const icon = useIconName();
 
   const { addFillUp, updateFillUp, chain } = useFuel();
@@ -1158,7 +1161,7 @@ function LogForm({ record }: { record: FillUp | null }) {
 
   // Set the moment the form is saved or explicitly discarded. The
   // unsaved-changes guard is registered from render, so a same-tick
-  // setState would not have reached it by the time router.back() runs; the ref
+  // setState would not have reached it by the time dismiss() runs; the ref
   // is what actually lets the navigation through.
   const settledRef = useRef(false);
 
@@ -1600,7 +1603,7 @@ function LogForm({ record }: { record: FillUp | null }) {
     if (beatPreviousBest && preview.efficiency !== null) {
       setPersonalBest({ value: preview.efficiency, previous: history.bestBefore });
     } else {
-      router.back();
+      dismiss();
     }
   }
 
@@ -1612,7 +1615,7 @@ function LogForm({ record }: { record: FillUp | null }) {
       () => {
         settledRef.current = true;
         setSettled(true);
-        router.back();
+        dismiss();
       },
     );
   }
@@ -1624,7 +1627,7 @@ function LogForm({ record }: { record: FillUp | null }) {
     }
     settledRef.current = true;
     setSettled(true);
-    router.back();
+    dismiss();
   }
 
   function chooseStation(name: string) {
@@ -1651,7 +1654,7 @@ function LogForm({ record }: { record: FillUp | null }) {
               onPress={() => {
                 settledRef.current = true;
                 setSettled(true);
-                router.back();
+                dismiss();
                 router.push("/(tabs)/settings");
               }}
               fullWidth={false}
@@ -1681,7 +1684,7 @@ function LogForm({ record }: { record: FillUp | null }) {
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={[
           styles.scroll,
-          { paddingBottom: insets.bottom + theme.space.xxl },
+          { paddingBottom: bottom + theme.space.xxl },
         ]}
         showsVerticalScrollIndicator={false}
       >
@@ -2036,7 +2039,7 @@ function LogForm({ record }: { record: FillUp | null }) {
             settledRef.current = true;
             setSettled(true);
             setPersonalBest(null);
-            router.back();
+            dismiss();
           }}
         />
       )}
@@ -2046,7 +2049,7 @@ function LogForm({ record }: { record: FillUp | null }) {
 
 export default function LogScreen() {
   const theme = useTheme();
-  const router = useRouter();
+  const dismiss = useDismiss();
   const icon = useIconName();
   const { id } = useLocalSearchParams<{ id?: string }>();
   const { getById, loading } = useFuel();
@@ -2080,7 +2083,7 @@ export default function LogScreen() {
             icon={icon("exclamationmark.circle", "alert-circle")}
             title="Fill-up not found"
             message="It may have been deleted, or belong to a different vehicle."
-            action={<Button label="Close" onPress={() => router.back()} fullWidth={false} />}
+            action={<Button label="Close" onPress={() => dismiss()} fullWidth={false} />}
           />
         </View>
       ) : (

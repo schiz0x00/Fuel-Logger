@@ -1,5 +1,5 @@
 import * as Haptics from "expo-haptics";
-import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
+import { Stack, useLocalSearchParams, useNavigation } from "expo-router";
 // PINNED TO expo-router 57.0.28. Not re-exported from the package root,
 // and expo-router's package.json has no "exports" field, so deep paths are
 // not gated by semver: an upgrade can move or remove this file without a
@@ -8,9 +8,9 @@ import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-rout
 import { usePreventRemove } from "expo-router/build/react-navigation/core/usePreventRemove";
 import React, { useMemo, useRef, useState } from "react";
 import { Platform, StyleSheet, TextInput, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { KeyboardAwareScrollViewCompat } from "@/components/KeyboardAwareScrollViewCompat";
+import { useScreenInsets } from "@/components/layout";
 import {
   Button,
   Card,
@@ -30,6 +30,7 @@ import { moneyLabel } from "@/utils/currency";
 import { convertDistance, distanceLabel, type UnitSystem } from "@/utils/units";
 import { formatNumber, parseLocalizedNumber, sameNumber } from "@/utils/localeNumber";
 import { confirmDestructive } from "@/utils/confirm";
+import { useDismiss } from "@/hooks/useDismiss";
 
 /**
  * A trip is a named run of fill-ups. The record carries its own odometers and
@@ -210,15 +211,15 @@ function SheetBar({
   onSave: () => void;
 }) {
   const theme = useTheme();
-  // headerShown: false, so this bar is the first thing on screen and is
-  // responsible for clearing the status bar itself.
-  const insets = useSafeAreaInsets();
+  // headerShown: false, so this bar owns the top inset — none on an iOS sheet,
+  // which sits below the status bar; the full status bar on Android.
+  const { top } = useScreenInsets({ presentation: "sheet" });
   return (
     <View
       style={[
         styles.sheetBar,
         {
-          paddingTop: insets.top + theme.space.sm,
+          paddingTop: top + theme.space.sm,
           paddingHorizontal: theme.space.lg,
           paddingBottom: theme.space.sm,
           backgroundColor: theme.colors.surface,
@@ -297,9 +298,9 @@ function PresetChip({ label, selected, onPress }: { label: string; selected: boo
 
 function TripForm({ trip }: { trip: Trip | null }) {
   const theme = useTheme();
-  const router = useRouter();
+  const dismiss = useDismiss();
   const navigation = useNavigation();
-  const insets = useSafeAreaInsets();
+  const { bottom } = useScreenInsets({ presentation: "sheet" });
   const icon = useIconName();
 
   const { chain } = useFuel();
@@ -491,14 +492,14 @@ function TripForm({ trip }: { trip: Trip | null }) {
     settledRef.current = true;
     setSettled(true);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    router.back();
+    dismiss();
   }
 
   function handleCancel() {
     if (!dirty) {
       settledRef.current = true;
       setSettled(true);
-      router.back();
+      dismiss();
       return;
     }
     confirmDestructive(
@@ -508,7 +509,7 @@ function TripForm({ trip }: { trip: Trip | null }) {
       () => {
         settledRef.current = true;
         setSettled(true);
-        router.back();
+        dismiss();
       },
     );
   }
@@ -537,7 +538,7 @@ function TripForm({ trip }: { trip: Trip | null }) {
       <KeyboardAwareScrollViewCompat
         bottomOffset={0}
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + theme.space.xxl }]}
+        contentContainerStyle={[styles.scroll, { paddingBottom: bottom + theme.space.xxl }]}
         showsVerticalScrollIndicator={false}
       >
         <SectionHeader title="Trip" />

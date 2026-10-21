@@ -23,6 +23,25 @@ async function persisted(page: Page, text: string) {
     .toBe(true);
 }
 
+/**
+ * React's render-phase warnings ("Cannot update a component while rendering
+ * a different component") only reach the console, so every test fails on
+ * one instead of letting it pass silently.
+ */
+const reactErrors = new WeakMap<Page, string[]>();
+test.beforeEach(({ page }) => {
+  const errors: string[] = [];
+  reactErrors.set(page, errors);
+  page.on("console", (m) => {
+    if (m.type() === "error" && /Cannot update a component|Maximum update depth|Each child in a list/.test(m.text())) {
+      errors.push(m.text().slice(0, 200));
+    }
+  });
+});
+test.afterEach(({ page }) => {
+  expect(reactErrors.get(page)).toEqual([]);
+});
+
 async function onboard(page: Page, nickname = "Daily driver with a long name") {
   await page.goto("/");
   await page.getByRole("button", { name: "Get started" }).click();

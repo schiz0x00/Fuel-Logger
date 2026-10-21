@@ -10,7 +10,10 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "legal:docs": "../../scripts/node_modules/.bin/tsx scripts/build-legal-docs.ts",
     "lint": "expo lint",
-    "e2e": "CI=1 expo export -p web --output-dir e2e/.web && playwright test -c e2e/playwright.config.ts"
+    "e2e": "CI=1 expo export -p web --output-dir e2e/.web && playwright test -c e2e/playwright.config.ts",
+    "start": "expo start --go --port ${PORT:-8082}",
+    "start:usb": "adb reverse tcp:${PORT:-8082} tcp:${PORT:-8082} && expo start --go --localhost --port ${PORT:-8082}",
+    "start:tailscale": "REACT_NATIVE_PACKAGER_HOSTNAME=$(tailscale ip -4) expo start --go --port ${PORT:-8082}"
   },
   "devDependencies": {
     "@babel/core": "^7.25.2",

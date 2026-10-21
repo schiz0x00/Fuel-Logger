@@ -55,8 +55,24 @@ const status: StorageStatus = {
 };
 const listeners = new Set<Listener>();
 
+let emitScheduled = false;
+
+/**
+ * Notifies listeners on a microtask, coalesced.
+ *
+ * The contexts call queueWrite inside setState updaters, which React runs
+ * while rendering the provider. A synchronous emit there set state in every
+ * subscribed screen mid-render ("Cannot update a component while rendering a
+ * different component"). Deferring moves the notification out of render, and
+ * listeners still read the latest status when it fires.
+ */
 function emit() {
-  for (const l of listeners) l({ ...status });
+  if (emitScheduled) return;
+  emitScheduled = true;
+  queueMicrotask(() => {
+    emitScheduled = false;
+    for (const l of listeners) l({ ...status });
+  });
 }
 
 export function subscribeToStorageStatus(listener: Listener): () => void {

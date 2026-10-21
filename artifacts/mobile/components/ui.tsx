@@ -1,7 +1,7 @@
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { SymbolView } from "expo-symbols";
-import React, { useCallback } from "react";
+import React, { useCallback, useState } from "react";
 import {
   ActivityIndicator,
   type ColorValue,
@@ -219,6 +219,7 @@ export function Touchable({
   haptic = "light",
   hitSlop,
   onPressIn,
+  onPressOut,
   onPress,
   children,
   ...rest
@@ -247,8 +248,14 @@ export function Touchable({
   // deprecated runOnUI) is what carries a JS-thread Pressable event across —
   // and it is also what keeps the React Compiler from treating the shared
   // value as a mutation of something it has memoised as immutable.
+  // Press state is tracked here rather than read from a `style` callback:
+  // Reanimated's animated Pressable drops a function `style` on web, which
+  // silently stripped every control's padding, fill and minimum height there.
+  const [pressed, setPressed] = useState(false);
+
   const handlePressIn = useCallback<NonNullable<PressableProps["onPressIn"]>>(
     (e) => {
+      setPressed(true);
       if (haptic !== "none") fireHaptic(haptic);
       if (scaleOnPress) {
         scheduleOnUI(pressInWorklet, scale);
@@ -258,10 +265,14 @@ export function Touchable({
     [haptic, onPressIn, scale, scaleOnPress],
   );
 
-  const handlePressOut = useCallback(() => {
-    if (!scaleOnPress) return;
-    scheduleOnUI(pressOutWorklet, scale);
-  }, [scale, scaleOnPress]);
+  const handlePressOut = useCallback<NonNullable<PressableProps["onPressOut"]>>(
+    (e) => {
+      setPressed(false);
+      if (scaleOnPress) scheduleOnUI(pressOutWorklet, scale);
+      onPressOut?.(e);
+    },
+    [onPressOut, scale, scaleOnPress],
+  );
 
   return (
     <AnimatedPressable
@@ -270,7 +281,8 @@ export function Touchable({
       onPressIn={handlePressIn}
       onPressOut={handlePressOut}
       hitSlop={hitSlop ?? theme.hitSlop}
-      style={({ pressed }: { pressed: boolean }) => [
+      android_ripple={theme.platform.isAndroid ? { color: theme.colors.fill } : undefined}
+      style={[
         // Before `style` on purpose: a background the caller set explicitly
         // outranks the default press fill, so by default a press shows as the
         // dim and never as a repainted control.
@@ -289,9 +301,6 @@ export function Touchable({
           ? { backgroundColor: pressedBackgroundColor }
           : null,
         animatedStyle,
-        theme.platform.isAndroid
-          ? { android_ripple: { color: theme.colors.fill } }
-          : null,
       ]}
     >
       {children}
@@ -648,7 +657,9 @@ export function EmptyState({
           {message}
         </Text>
       ) : null}
-      {action}
+      {/* A row, so a content-width action is centred like the text above it
+          rather than pinned left by its own `alignSelf`. */}
+      {action ? <View style={styles.emptyAction}>{action}</View> : null}
     </View>
   );
 }
@@ -787,6 +798,7 @@ const styles = StyleSheet.create({
     paddingVertical: 44,
     paddingHorizontal: 32,
   },
+  emptyAction: { flexDirection: "row", justifyContent: "center" },
   statValueRow: { flexDirection: "row", alignItems: "baseline" },
   statCenter: { alignItems: "center" },
 });

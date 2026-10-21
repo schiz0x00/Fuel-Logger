@@ -19,6 +19,7 @@ import ReanimatedSwipeable, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Segmented } from "@/components/charts";
+import { FloatingLayer, useScreenInsets } from "@/components/layout";
 import {
   Button,
   Card,
@@ -1132,7 +1133,7 @@ const REMINDER_DAY_OPTIONS = [
 
 export default function SettingsScreen() {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
+  const { scrollTop, scrollBottom, scrollProps } = useScreenInsets();
   const router = useRouter();
   const isWeb = theme.isWeb;
 
@@ -1547,12 +1548,11 @@ export default function SettingsScreen() {
 
   // ── render ───────────────────────────────────────────────────────────────
 
-  // The tab navigator owns the header: a transparent large title on iOS, an
-  // opaque Material top app bar on Android. The bar already insets the scene
-  // on Android, so only iOS needs the safe area added by hand — and there the
-  // large title floats over the content, so it needs clearing too.
-  const topPad = theme.isIOS ? insets.top + 52 : 0;
-  const bottomPad = insets.bottom + (theme.isAndroid ? 96 : theme.space.xxl);
+  // On Android the last group must scroll clear of the pinned Add Vehicle
+  // pill: its height plus the gap under it and one above.
+  const bottomPad =
+    scrollBottom +
+    (theme.isAndroid ? theme.platform.minTouch + theme.space.lg * 3 : theme.space.xxl);
   const swipeEnabled = !isWeb;
 
   const storageTitle =
@@ -1608,10 +1608,11 @@ export default function SettingsScreen() {
       style={[styles.container, { backgroundColor: theme.colors.background }]}
     >
       <ScrollView
+        {...scrollProps}
         contentContainerStyle={[
           styles.scroll,
           {
-            paddingTop: topPad + theme.space.lg,
+            paddingTop: scrollTop + theme.space.lg,
             paddingBottom: bottomPad,
           },
         ]}
@@ -2005,27 +2006,29 @@ export default function SettingsScreen() {
       </ScrollView>
 
       {theme.isAndroid ? (
-        <View
-          pointerEvents="box-none"
-          style={[styles.fabHost, { bottom: insets.bottom + theme.space.lg }]}
-        >
-          <Button
-            label="Add Vehicle"
-            icon="plus"
-            fullWidth={false}
-            onPress={() => router.push("/vehicle")}
-            style={{
-              borderRadius: theme.radius.pill,
-              paddingHorizontal: theme.space.xl,
-              shadowColor: theme.colors.shadow,
-              shadowOpacity: 0.24,
-              shadowRadius: 8,
-              shadowOffset: { width: 0, height: 4 },
-              elevation: 6,
-            }}
-            accessibilityHint="Opens the vehicle form"
-          />
-        </View>
+        <FloatingLayer>
+          <View
+            pointerEvents="box-none"
+            style={[styles.fabHost, { bottom: theme.space.lg }]}
+          >
+            <Button
+              label="Add Vehicle"
+              icon="plus"
+              fullWidth={false}
+              onPress={() => router.push("/vehicle")}
+              style={{
+                borderRadius: theme.radius.pill,
+                paddingHorizontal: theme.space.xl,
+                shadowColor: theme.colors.shadow,
+                shadowOpacity: 0.24,
+                shadowRadius: 8,
+                shadowOffset: { width: 0, height: 4 },
+                elevation: 6,
+              }}
+              accessibilityHint="Opens the vehicle form"
+            />
+          </View>
+        </FloatingLayer>
       ) : null}
 
       <ConfirmDialog spec={confirm} onCancel={() => setConfirm(null)} />

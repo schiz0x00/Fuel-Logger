@@ -7,9 +7,9 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { KeyboardAwareScrollViewCompat } from "@/components/KeyboardAwareScrollViewCompat";
+import { useScreenInsets } from "@/components/layout";
 import { Button, Txt, Touchable } from "@/components/ui";
 import { useSettings } from "@/context/SettingsContext";
 import { useMoney } from "@/hooks/useMoney";
@@ -35,7 +35,7 @@ const SAMPLE = { volume: 11.4, price: 3.42, distance: 320 };
 
 export default function OnboardingScreen() {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
+  const { top, bottom } = useScreenInsets();
   const router = useRouter();
   const { addVehicle, completeOnboarding, unitSystem } = useSettings();
   const { formatUnit, code } = useMoney();
@@ -91,7 +91,8 @@ export default function OnboardingScreen() {
         bottomOffset={theme.platform.minTouch + theme.space.xxl}
         contentContainerStyle={[
           styles.content,
-          { paddingTop: insets.top + theme.space.xxl, paddingBottom: insets.bottom + theme.space.xl },
+          // The footer below owns the bottom inset.
+          { paddingTop: top + theme.space.xxl, paddingBottom: theme.space.xl },
         ]}
         showsVerticalScrollIndicator={false}
       >
@@ -249,7 +250,7 @@ export default function OnboardingScreen() {
         style={[
           styles.footer,
           {
-            paddingBottom: insets.bottom + theme.space.lg,
+            paddingBottom: bottom + theme.space.lg,
             borderTopColor: theme.colors.border,
           },
         ]}

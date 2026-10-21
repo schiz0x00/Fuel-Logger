@@ -26,6 +26,7 @@ import Swipeable, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Segmented } from "@/components/charts";
+import { FloatingLayer, useScreenInsets } from "@/components/layout";
 import {
   Button,
   EmptyState,
@@ -265,7 +266,7 @@ function iconName(sf: string, feather: string): string {
 export default function HistoryScreen() {
   const theme = useTheme();
   const router = useRouter();
-  const insets = useSafeAreaInsets();
+  const { scrollTop, scrollBottom, scrollProps } = useScreenInsets();
   const { chain, deleteFillUp, loading } = useFuel();
   const { activeVehicle, unitSystem } = useSettings();
   const { format: formatMoney, code: currencyCode } = useMoney();
@@ -643,15 +644,13 @@ export default function HistoryScreen() {
 
   // The navigation bar is the navigator's job, so nothing here tracks scroll
   // any more: the screen contributes content, not chrome.
-  const tabBarHeight = IS_WEB ? 84 : 49;
-  const fabBottom = insets.bottom + tabBarHeight + theme.space.lg;
+  // The tab bar owns the bottom inset (see components/layout.tsx), so the
+  // list only reserves room for the FAB where one is drawn: its full height,
+  // not a guess at it, or it covers the trailing column of the last row.
+  const fabBottom = theme.space.lg;
   const listBottomPadding =
-    theme.isAndroid || IS_WEB
-      ? // Reserve the FAB's full height, not a guess at it: a FAB drawn over
-        // the trailing cost/economy column of the last row is the classic
-        // Android list bug, and FAB_HEIGHT is the number the FAB actually uses.
-        fabBottom + FAB_HEIGHT + theme.space.lg
-      : insets.bottom + tabBarHeight + theme.space.lg;
+    scrollBottom +
+    (theme.isAndroid ? fabBottom + FAB_HEIGHT + theme.space.lg : theme.space.lg);
 
   // `SectionList` hands `renderItem` the index RELATIVE to the section, not an
   // index into the flattened list, so the group's own bounds have to come from
@@ -706,7 +705,9 @@ export default function HistoryScreen() {
           never hidden behind an overflow menu.
         */}
         {theme.isIOS ? (
-          <Button label="Log Fill-Up" onPress={openLog} fullWidth />
+          <View style={styles.listHeaderInset}>
+            <Button label="Log Fill-Up" onPress={openLog} fullWidth />
+          </View>
         ) : null}
       </View>
     ),
@@ -812,12 +813,12 @@ export default function HistoryScreen() {
         header is not even a react-navigation screen, so a JS bar here would
         stack a second navigation bar on top of the real one. This screen
         contributes content only; `app/(tabs)/_layout.tsx` configures the
-        header. The top safe-area inset is applied to the list container rather
-        than to a fake bar, so the first row clears the status bar on whichever
-        header the platform is using.
+        header, which owns the top inset; `useScreenInsets` says what is left
+        for the list to clear on whichever tab bar the platform is using.
       */}
-      <View style={[styles.screen, { paddingTop: insets.top }]}>
+      <View style={[styles.screen, { paddingTop: scrollTop }]}>
         <SectionList
+          {...scrollProps}
           sections={sections}
           keyExtractor={keyExtractor}
           renderItem={renderItem}
@@ -841,11 +842,9 @@ export default function HistoryScreen() {
       </View>
 
       {theme.isAndroid ? (
-        <FAB
-          label="Log Fill-Up"
-          onPress={openLog}
-          bottomOffset={fabBottom}
-        />
+        <FloatingLayer>
+          <FAB label="Log Fill-Up" onPress={openLog} bottomOffset={fabBottom} />
+        </FloatingLayer>
       ) : null}
 
       {/*
@@ -1085,7 +1084,7 @@ const Toolbar = React.memo(function Toolbar({
   const gradeLabel = grade === "all" ? null : GRADE_LABELS[grade as FuelGrade];
 
   return (
-    <View style={{ gap: theme.space.md }}>
+    <View style={{ gap: theme.space.md, paddingHorizontal: theme.space.lg }}>
       <View style={styles.toolbarRow}>
         <Txt
           variant="footnote"
@@ -1099,7 +1098,7 @@ const Toolbar = React.memo(function Toolbar({
         </Txt>
         <View style={styles.toolbarActions}>
           <ToolbarButton
-            icon={iconName("arrow.up.arrow.down", "arrow-up-down")}
+            icon={iconName("arrow.up.arrow.down", "list")}
             label={sortLabel}
             hint="Changes the order of the list"
             onPress={onOpenSort}
@@ -1663,6 +1662,7 @@ const styles = StyleSheet.create({
   },
   content: { flexGrow: 1 },
   listHeader: { paddingTop: 8, paddingBottom: 12, gap: 12 },
+  listHeaderInset: { paddingHorizontal: 16 },
   toolbarRow: {
     flexDirection: "row",
     alignItems: "center",

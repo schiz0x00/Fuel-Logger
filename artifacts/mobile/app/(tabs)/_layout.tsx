@@ -2,8 +2,10 @@ import { isLiquidGlassAvailable } from "expo-glass-effect";
 import { Tabs } from "expo-router/js-tabs";
 import { NativeTabs } from "expo-router/unstable-native-tabs";
 import React from "react";
-import { Platform } from "react-native";
+import { Platform, Text, useWindowDimensions } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { TabChromeProvider } from "@/components/layout";
 import { Icon } from "@/components/ui";
 import { useTheme } from "@/theme";
 
@@ -54,77 +56,115 @@ const TABS: TabSpec[] = [
 
 function NativeTabLayout() {
   return (
-    <NativeTabs>
-      {TABS.map((t) => (
-        <NativeTabs.Trigger key={t.name} name={t.name}>
-          <NativeTabs.Trigger.Icon
-            sf={{ default: t.ios as never, selected: (t.iosSelected ?? t.ios) as never }}
-          />
-          <NativeTabs.Trigger.Label>{t.title}</NativeTabs.Trigger.Label>
-        </NativeTabs.Trigger>
-      ))}
-    </NativeTabs>
+    <TabChromeProvider value="native">
+      <NativeTabs>
+        {TABS.map((t) => (
+          <NativeTabs.Trigger key={t.name} name={t.name}>
+            <NativeTabs.Trigger.Icon
+              sf={{ default: t.ios as never, selected: (t.iosSelected ?? t.ios) as never }}
+            />
+            <NativeTabs.Trigger.Label>{t.title}</NativeTabs.Trigger.Label>
+          </NativeTabs.Trigger>
+        ))}
+      </NativeTabs>
+    </TabChromeProvider>
   );
 }
 
+/**
+ * The library's default bar is 49pt, sized for a 10pt system label. An Inter
+ * 11/14 label under the 28pt icon box needs 52 plus the item padding, so the
+ * default clipped every label's descenders. The bar sets its own height and
+ * still owns the bottom inset on top of it. Only the label grows with the
+ * system text size, so only its line scales — a fixed bar cut the labels off
+ * again at the larger accessibility sizes.
+ */
+const TAB_BAR_FIXED_HEIGHT = 42;
+const TAB_LABEL_LINE_HEIGHT = 14;
+const TAB_LABEL_MAX_SCALE = 2;
+
 function ClassicTabLayout() {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
+  const { fontScale } = useWindowDimensions();
   const isIOS = Platform.OS === "ios";
+  const labelScale = Math.min(fontScale, TAB_LABEL_MAX_SCALE);
+  const barHeight = Math.ceil(TAB_BAR_FIXED_HEIGHT + TAB_LABEL_LINE_HEIGHT * labelScale);
 
   return (
-    <Tabs
-      screenOptions={{
-        tabBarActiveTintColor: theme.colors.primary,
-        tabBarInactiveTintColor: theme.colors.textTertiary,
-        tabBarStyle: {
-          backgroundColor: theme.colors.surface,
-          borderTopWidth: theme.platform.hairlineWidth,
-          borderTopColor: theme.colors.border,
-          elevation: 0,
-        },
-        tabBarLabelStyle: { fontFamily: "Inter_500Medium", fontSize: 11 },
-        tabBarItemStyle: { minHeight: theme.platform.minTouch },
-        tabBarHideOnKeyboard: true,
-        // No large title here: bottom tabs have no header of their own, so the
-        // native large-title options are not valid keys for this navigator.
-        // Screens that want a collapsing large title draw it themselves and
-        // hide this header (see `app/(tabs)/index.tsx`); the rest keep the
-        // compact top app bar below, which is the Material convention on
-        // Android and a plain inline title on iOS.
-        headerTransparent: isIOS,
-        headerShadowVisible: !isIOS,
-        headerStyle: {
-          backgroundColor: isIOS ? "transparent" : theme.colors.surface,
-        },
-        headerTitleStyle: {
-          color: theme.colors.text,
-          fontFamily: "Inter_600SemiBold",
-          fontSize: isIOS ? 17 : 20,
-        },
-        headerTitleAlign: "left",
-        sceneStyle: { backgroundColor: theme.colors.background },
-      }}
-    >
-      {TABS.map((t) => (
-        <Tabs.Screen
-          key={t.name}
-          name={t.name}
-          options={{
-            title: t.title,
-            headerTitle: t.title,
-            tabBarIcon: ({ color, focused }) => (
-              <Icon
-                name={isIOS ? (focused ? t.iosSelected ?? t.ios : t.ios) : t.android}
-                size={isIOS ? 25 : 22}
-                color={color}
-                weight={focused ? "semibold" : "regular"}
-              />
-            ),
-            tabBarAccessibilityLabel: t.title,
-          }}
-        />
-      ))}
-    </Tabs>
+    <TabChromeProvider value="js">
+      <Tabs
+        screenOptions={{
+          tabBarActiveTintColor: theme.colors.primary,
+          tabBarInactiveTintColor: theme.colors.textTertiary,
+          tabBarStyle: {
+            backgroundColor: theme.colors.surface,
+            borderTopWidth: theme.platform.hairlineWidth,
+            borderTopColor: theme.colors.border,
+            elevation: 0,
+            height: barHeight + insets.bottom,
+          },
+          // Labels stop growing where the bar stops growing.
+          tabBarLabel: ({ color, children }) => (
+            <Text
+              numberOfLines={1}
+              maxFontSizeMultiplier={TAB_LABEL_MAX_SCALE}
+              style={{
+                color,
+                fontFamily: "Inter_500Medium",
+                fontSize: 11,
+                lineHeight: TAB_LABEL_LINE_HEIGHT,
+              }}
+            >
+              {children}
+            </Text>
+          ),
+          tabBarItemStyle: { minHeight: theme.platform.minTouch },
+          tabBarHideOnKeyboard: true,
+          // No large title here: bottom tabs have no header of their own, so the
+          // native large-title options are not valid keys for this navigator.
+          // Screens that want a collapsing large title draw it themselves and
+          // hide this header (see `app/(tabs)/index.tsx`); the rest keep the
+          // compact top app bar below, which is the Material convention on
+          // Android and a plain inline title on iOS.
+          // Opaque on both platforms, so the header owns the top inset. A
+          // transparent bar left every screen guessing its height, and let
+          // scrolled content run underneath the title. On iOS it takes the
+          // screen's background, so at rest it looks the same.
+          headerShadowVisible: !isIOS,
+          headerStyle: {
+            backgroundColor: isIOS ? theme.colors.background : theme.colors.surface,
+          },
+          headerTitleStyle: {
+            color: theme.colors.text,
+            fontFamily: "Inter_600SemiBold",
+            fontSize: isIOS ? 17 : 20,
+          },
+          headerTitleAlign: "left",
+          sceneStyle: { backgroundColor: theme.colors.background },
+        }}
+      >
+        {TABS.map((t) => (
+          <Tabs.Screen
+            key={t.name}
+            name={t.name}
+            options={{
+              title: t.title,
+              headerTitle: t.title,
+              tabBarIcon: ({ color, focused }) => (
+                <Icon
+                  name={isIOS ? (focused ? t.iosSelected ?? t.ios : t.ios) : t.android}
+                  size={isIOS ? 25 : 22}
+                  color={color}
+                  weight={focused ? "semibold" : "regular"}
+                />
+              ),
+              tabBarAccessibilityLabel: t.title,
+            }}
+          />
+        ))}
+      </Tabs>
+    </TabChromeProvider>
   );
 }
 

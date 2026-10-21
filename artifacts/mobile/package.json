@@ -9,12 +9,14 @@
     "serve": "node server/serve.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "legal:docs": "../../scripts/node_modules/.bin/tsx scripts/build-legal-docs.ts",
-    "lint": "expo lint"
+    "lint": "expo lint",
+    "e2e": "CI=1 expo export -p web --output-dir e2e/.web && playwright test -c e2e/playwright.config.ts"
   },
   "devDependencies": {
     "@babel/core": "^7.25.2",
     "@expo-google-fonts/inter": "^0.4.0",
     "@expo/ngrok": "^4.1.0",
+    "@playwright/test": "^1.64.1",
     "@react-native-async-storage/async-storage": "2.2.0",
     "@react-native/metro-config": "0.86.3",
     "@stardazed/streams-text-encoding": "^1.0.2",

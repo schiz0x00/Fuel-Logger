@@ -42,3 +42,7 @@ yarn-error.*
 .vercel
 
 .env
+
+# End-to-end test build and results.
+e2e/.web/
+e2e/.results/

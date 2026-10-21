@@ -9,7 +9,8 @@
     "typecheck:libs": "tsc --build",
     "typecheck": "pnpm run typecheck:libs && pnpm -r --filter \"./artifacts/**\" --filter \"./scripts\" --if-present run typecheck",
     "test": "cd artifacts/mobile && for f in tests/*.test.ts; do ../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json \"$f\" || exit 1; done",
-    "verify": "pnpm run typecheck && pnpm run test"
+    "verify": "pnpm run typecheck && pnpm run test",
+    "e2e": "pnpm --filter @workspace/mobile run e2e"
   },
   "private": true,
   "devDependencies": {

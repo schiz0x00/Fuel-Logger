@@ -10,7 +10,7 @@
       ]
     }
   },
-  "exclude": ["tests", "scripts"],
+  "exclude": ["tests", "scripts", "e2e"],
   "include": [
     "**/*.ts",
     "**/*.tsx",

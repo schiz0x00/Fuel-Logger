@@ -180,6 +180,37 @@ the CSV it exports, cannot accept a file without a copy-paste, and still
 has four copies of its form field. None of those are correctness defects.
 All three are the cost of having fixed the defects first.
 
+### Layout and safe areas (follow-up pass)
+
+Screens used to guess the height of the chrome around them (`+52` for the
+header, `84`/`49` for the tab bar, `67` on web, `96` on Android), and each
+guess was wrong in at least one of the three tab configurations: iOS 26
+native tabs, the JS tab bar on older iOS, and the JS tab bar on Android and
+web. Inset ownership now lives in `components/layout.tsx`. The header owns
+the top inset, and so does an iOS sheet. The tab bar owns the bottom inset.
+Otherwise the screen owns it and applies it once, through
+`useScreenInsets()`. FABs sit in `FloatingLayer`.
+
+The same pass fixed four other problems:
+
+- **Buttons had no styling on web.** Reanimated drops a function `style`, so
+  every button lost its padding and fill.
+- **Tab labels were cut off.** The bar's height is now derived from the
+  label's line height and the system text size.
+- **Some icons drew as "?" on Android and web.** These were SF Symbol names
+  passed to Feather. `tests/icons.test.ts` now guards against it.
+- **Forms opened from a deep link stayed open after Save.** `router.back()`
+  had nowhere to go back to. `hooks/useDismiss.ts` handles that case.
+
+The web page sets `viewport-fit=cover` (`public/index.html`).
+
+`pnpm run e2e` exports the web build and runs `e2e/app.spec.ts` in Chrome at
+412×839 and 320×568. It checks every screen for controls covered by other
+UI, text running off the screen, clipped tab labels, unknown glyphs, and a
+last row that cannot be reached. It covers the Android/web layout path only.
+iOS native tabs and sheets, real system insets and the on-screen keyboard
+still need a device.
+
 ---
 
 ## Table of contents

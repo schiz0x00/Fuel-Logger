@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="%LANG_ISO_CODE%">
+  <head>
+    <meta charset="utf-8" />
+    <meta httpEquiv="X-UA-Compatible" content="IE=edge" />
+    <!--
+      viewport-fit=cover lets the page draw under the notch and home indicator,
+      which is what makes env(safe-area-inset-*) non-zero; without it the
+      safe-area hooks report 0 on web and the app relies on the browser's own
+      letterboxing, which an installed home-screen app does not get.
+      interactive-widget=resizes-content shrinks the layout viewport when the
+      Android keyboard opens, so a focused field scrolls into view the same
+      way it does in the native app.
+    -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, shrink-to-fit=no, viewport-fit=cover, interactive-widget=resizes-content"
+    />
+    <title>%WEB_TITLE%</title>
+    <style id="expo-reset">
+      html,
+      body {
+        height: 100%;
+      }
+      body {
+        overflow: hidden;
+      }
+      #root {
+        display: flex;
+        height: 100%;
+        flex: 1;
+      }
+    </style>
+  </head>
+
+  <body>
+    <noscript>You need to enable JavaScript to run this app.</noscript>
+    <div id="root"></div>
+  </body>
+</html>

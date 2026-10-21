@@ -1,8 +1,8 @@
 import { useLocalSearchParams } from "expo-router";
 import React from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useScreenInsets } from "@/components/layout";
 import { Txt } from "@/components/ui";
 import { LEGAL_DOCS, LAST_UPDATED, type LegalDoc } from "@/legal/content";
 import { useTheme } from "@/theme";
@@ -18,7 +18,7 @@ import { useTheme } from "@/theme";
 
 export default function LegalScreen() {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
+  const { scrollTop, scrollBottom } = useScreenInsets();
   const { doc } = useLocalSearchParams<{ doc?: string }>();
 
   const key = doc === "terms" ? "terms" : "privacy";
@@ -29,7 +29,7 @@ export default function LegalScreen() {
       style={{ backgroundColor: theme.colors.background }}
       contentContainerStyle={[
         styles.content,
-        { paddingTop: insets.top + theme.space.lg, paddingBottom: insets.bottom + theme.space.xxl },
+        { paddingTop: scrollTop + theme.space.lg, paddingBottom: scrollBottom + theme.space.xxl },
       ]}
       showsVerticalScrollIndicator={false}
     >

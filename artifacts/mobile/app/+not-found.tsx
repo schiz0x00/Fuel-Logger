@@ -1,7 +1,7 @@
 import { Stack, useRouter } from "expo-router";
 import { StyleSheet, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useScreenInsets } from "@/components/layout";
 import { Button, EmptyState } from "@/components/ui";
 import { useTheme } from "@/theme";
 
@@ -16,7 +16,7 @@ import { useTheme } from "@/theme";
  */
 export default function NotFoundScreen() {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
+  const { top, bottom } = useScreenInsets();
   const router = useRouter();
 
   return (
@@ -27,8 +27,8 @@ export default function NotFoundScreen() {
           styles.root,
           {
             backgroundColor: theme.colors.background,
-            paddingTop: insets.top + theme.space.xxl,
-            paddingBottom: insets.bottom + theme.space.xl,
+            paddingTop: top + theme.space.xxl,
+            paddingBottom: bottom + theme.space.xl,
           },
         ]}
       >

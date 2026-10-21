@@ -3,6 +3,7 @@ import { useRouter } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, FlatList, StyleSheet, View } from "react-native";
 
+import { FloatingLayer, useScreenInsets } from "@/components/layout";
 import { Button, Card, EmptyState, FAB, FAB_HEIGHT, Icon, SectionHeader, Touchable, Txt } from "@/components/ui";
 import { useFuel } from "@/context/FuelContext";
 import { useSettings } from "@/context/SettingsContext";
@@ -291,6 +292,7 @@ const TripCard = React.memo(function TripCard({
 export default function TripsScreen() {
   const theme = useTheme();
   const router = useRouter();
+  const { scrollTop, scrollBottom, scrollProps } = useScreenInsets();
   const icon = useIconName();
   const {
     trips,
@@ -520,12 +522,18 @@ export default function TripsScreen() {
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
       <FlatList
+        {...scrollProps}
         data={items}
         renderItem={renderItem}
         keyExtractor={keyExtractor}
         contentContainerStyle={[
           styles.list,
-          { paddingBottom: FAB_HEIGHT + theme.space.lg },
+          // The FAB sits `space.lg` above the bottom edge; the last card
+          // clears it by the same gap again.
+          {
+            paddingTop: scrollTop + theme.space.lg,
+            paddingBottom: scrollBottom + FAB_HEIGHT + theme.space.lg * 2,
+          },
           items.length === 0 ? styles.listEmpty : null,
         ]}
         showsVerticalScrollIndicator={false}
@@ -587,7 +595,7 @@ export default function TripsScreen() {
             </View>
           ) : activeVehicle === null ? (
             <EmptyState
-              icon="car"
+              icon={{ ios: "car", android: "truck" }}
               title="No vehicle selected"
               message="Add and select a vehicle in Settings, then trips will be tracked against it."
             />
@@ -610,7 +618,9 @@ export default function TripsScreen() {
       />
 
       {activeVehicle !== null && items.length > 0 ? (
-        <FAB label="Start a new trip" onPress={openNewTrip} bottomOffset={theme.space.lg} />
+        <FloatingLayer>
+          <FAB label="Start a new trip" onPress={openNewTrip} bottomOffset={theme.space.lg} />
+        </FloatingLayer>
       ) : null}
 
       <ActionDialog spec={menu} onCancel={() => setMenu(null)} />

@@ -7,8 +7,8 @@ import {
   Text,
   View,
 } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useScreenInsets } from "@/components/layout";
 import { Anomalies } from "@/components/stats-Anomalies";
 import { iconName } from "@/components/stats-Deco";
 import { Card, EmptyState, Stat, Touchable } from "@/components/ui";
@@ -72,12 +72,6 @@ const MAX_SERIES_POINTS = 60;
 /** Monthly buckets stop being legible well before this. */
 const YEARS_BEFORE_BUCKETS_BY_YEAR = 18;
 
-/**
- * Height of the navigator's own header, which on iOS is transparent and so
- * does not inset the scene for us. Matches what `settings.tsx` clears.
- */
-const HEADER_CLEARANCE = 52;
-
 function StatCell({ children }: { children: React.ReactNode }) {
   return <View style={styles.cell}>{children}</View>;
 }
@@ -115,7 +109,7 @@ function describeSeries(points: SeriesPoint[], unit: string): string {
 
 export default function StatsScreen() {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
+  const { top, scrollTop, scrollBottom, scrollProps } = useScreenInsets();
   const router = useRouter();
 
   const { chain, stats, loading } = useFuel();
@@ -499,12 +493,6 @@ export default function StatsScreen() {
 
   // ── Render ───────────────────────────────────────────────────────────────
 
-  // The tab navigator owns the header — a compact Material top app bar on
-  // Android, a transparent large title on iOS. The Android bar insets the scene
-  // for us; the iOS one does not, so the scroll view clears the safe area and
-  // the bar itself. Without this the range control renders underneath the
-  // large title and cannot be reached.
-  const topPad = theme.isIOS ? insets.top + HEADER_CLEARANCE : 0;
 
   if (loading && chain.length === 0) {
     return (
@@ -525,7 +513,7 @@ export default function StatsScreen() {
       <View
         style={[styles.container, { backgroundColor: theme.colors.background }]}
       >
-        <View style={[styles.fullBleed, { paddingTop: topPad }]}>
+        <View style={[styles.fullBleed, { paddingTop: top }]}>
           <EmptyState
             icon={iconName("bar-chart-2")}
             title={activeVehicle ? "Nothing to chart yet" : "No vehicle selected"}
@@ -564,11 +552,12 @@ export default function StatsScreen() {
         style={[styles.container, { backgroundColor: theme.colors.background }]}
       >
         <ScrollView
+          {...scrollProps}
           contentContainerStyle={[
             styles.scroll,
             {
-              paddingTop: topPad + theme.space.md,
-              paddingBottom: insets.bottom + theme.space.xxxl,
+              paddingTop: scrollTop + theme.space.md,
+              paddingBottom: scrollBottom + theme.space.xxxl,
             },
           ]}
         >
@@ -618,11 +607,12 @@ export default function StatsScreen() {
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
       <ScrollView
+        {...scrollProps}
         contentContainerStyle={[
           styles.scroll,
           {
-            paddingTop: topPad + theme.space.md,
-            paddingBottom: insets.bottom + theme.space.xxxl,
+            paddingTop: scrollTop + theme.space.md,
+            paddingBottom: scrollBottom + theme.space.xxxl,
           },
         ]}
         showsVerticalScrollIndicator={false}

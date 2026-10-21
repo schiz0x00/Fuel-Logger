@@ -20,6 +20,7 @@ import BudgetCard from "@/components/BudgetCard";
 import FillUpCard from "@/components/FillUpCard";
 import LifetimeSummaryCard from "@/components/LifetimeSummaryCard";
 import MaintenanceDueCard from "@/components/MaintenanceDueCard";
+import { FloatingLayer, useScreenInsets } from "@/components/layout";
 import {
   Button,
   Card,
@@ -32,6 +33,7 @@ import {
   Stat,
   Touchable,
   Txt,
+  type IconName,
 } from "@/components/ui";
 import { useFuel } from "@/context/FuelContext";
 import {
@@ -80,9 +82,6 @@ const oneDp = new Intl.NumberFormat(undefined, {
   maximumFractionDigits: 1,
 });
 
-/** Height of the classic tab bar, and so the clearance the content needs. */
-const TAB_BAR_HEIGHT = 84;
-
 /**
  * This screen draws its own bar — a vehicle name that cross-fades into a
  * large title, which is not something a navigator header can do. The tab
@@ -98,7 +97,7 @@ const MEANINGFUL_DELTA = 0.05;
 /** Scroll distance over which the large title collapses. */
 const COLLAPSE_DISTANCE = 32;
 
-const carGlyph = "car";
+const carGlyph = { ios: "car", android: "truck" };
 const clockGlyph = "clock";
 const plusGlyph = "plus";
 const chevronDownGlyph = Platform.select({
@@ -136,7 +135,7 @@ function latestMeasured(chain: DerivedFillUp[]) {
 
 export default function DashboardScreen() {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
+  const { top } = useScreenInsets();
   const router = useRouter();
   const { loading: fuelLoading } = useFuel();
   const {
@@ -164,7 +163,7 @@ export default function DashboardScreen() {
     return (
       <View style={[styles.screen, { backgroundColor: theme.colors.background }]}>
         <Stack.Screen options={HIDE_NAVIGATOR_HEADER} />
-        <LoadingScreen topInset={topInsetFor(insets.top, theme.isWeb)} />
+        <LoadingScreen topInset={top} />
       </View>
     );
   }
@@ -174,7 +173,7 @@ export default function DashboardScreen() {
       <View style={[styles.screen, { backgroundColor: theme.colors.background }]}>
         <Stack.Screen options={HIDE_NAVIGATOR_HEADER} />
         <FirstRun
-          topInset={topInsetFor(insets.top, theme.isWeb)}
+          topInset={top}
           hasVehicles={vehicles.length > 0}
           archivedCount={archivedVehicles.length}
           onAddVehicle={openAddVehicle}
@@ -195,15 +194,11 @@ export default function DashboardScreen() {
   );
 }
 
-function topInsetFor(insetTop: number, isWeb: boolean): number {
-  return isWeb ? 67 : insetTop;
-}
-
 /* ────────────────────────────────────────────────────────────────────────── */
 
 function DashboardBody() {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
+  const { top: topInset, scrollBottom, scrollProps } = useScreenInsets();
   const router = useRouter();
   const { chain, stats, deleteFillUp, reload: reloadFuel } = useFuel();
   const {
@@ -234,9 +229,6 @@ function DashboardBody() {
     Haptics.selectionAsync();
     reloadFuel();
   }, [reloadFuel]);
-
-  const topInset = topInsetFor(insets.top, theme.isWeb);
-  const bottomClearance = (theme.isWeb ? 34 : insets.bottom) + TAB_BAR_HEIGHT;
 
   // The Android FAB floats `space.lg` above the tab bar and is FAB_HEIGHT
   // tall, so the scroll content has to reserve that much plus a gap — or the
@@ -425,13 +417,14 @@ function DashboardBody() {
       </View>
 
       <Animated.ScrollView
+        {...scrollProps}
         onScroll={onScroll}
         scrollEventThrottle={16}
         contentContainerStyle={[
           styles.scroll,
           {
             paddingHorizontal: theme.space.lg,
-            paddingBottom: bottomClearance + fabClearance + theme.space.xxxl,
+            paddingBottom: scrollBottom + fabClearance + theme.space.xxxl,
           },
         ]}
         showsVerticalScrollIndicator={false}
@@ -593,12 +586,14 @@ function DashboardBody() {
       {/* Material's floating action button. iOS puts the same job on the
           quick-action row, which is where an iOS user looks for it. */}
       {theme.isAndroid ? (
-        <FAB
-          label="Log a fill-up"
-          icon={plusGlyph}
-          onPress={openLog}
-          bottomOffset={bottomClearance + theme.space.lg}
-        />
+        <FloatingLayer>
+          <FAB
+            label="Log a fill-up"
+            icon={plusGlyph}
+            onPress={openLog}
+            bottomOffset={theme.space.lg}
+          />
+        </FloatingLayer>
       ) : null}
 
       <VehiclePicker
@@ -1168,7 +1163,7 @@ function PickerRow({
 }: {
   divider: { borderTopWidth: number; borderTopColor: string } | null;
   onPress: () => void;
-  glyph: string;
+  glyph: IconName;
   glyphColor: string;
   label: string;
   subtitle?: string | null;

@@ -39,6 +39,7 @@ import {
   type UnitSystem,
 } from "@/utils/units";
 import { useDismiss } from "@/hooks/useDismiss";
+import { formatPlain } from "@/utils/intl";
 
 /**
  * Maintenance: upcoming reminders AND a real service history.
@@ -634,7 +635,7 @@ const HistoryRow = memo(function HistoryRow({
   // after a unit switch — and the spoken value matches the printed one.
   const odometer = convertDistance(record.odometer, record.unitSystem, unitSystem);
   const details = [
-    `${Math.round(odometer).toLocaleString()} ${distanceLabel(unitSystem)}`,
+    `${formatPlain(Math.round(odometer))} ${distanceLabel(unitSystem)}`,
     cost,
     record.vendor,
   ].filter(Boolean);
@@ -715,7 +716,7 @@ const ReminderRow = memo(function ReminderRow({
 }) {
   const theme = useTheme();
   const interval = [
-    `every ${reminder.intervalDistance.toLocaleString()} ${distanceLabel(reminder.unitSystem)}`,
+    `every ${formatPlain(reminder.intervalDistance)} ${distanceLabel(reminder.unitSystem)}`,
     reminder.intervalMonths !== undefined
       ? `or every ${reminder.intervalMonths} ${reminder.intervalMonths === 1 ? "month" : "months"}`
       : null,
@@ -1352,7 +1353,7 @@ export default function MaintenanceScreen() {
                     title={reminder.name}
                     subtitle={
                       due !== undefined
-                        ? `${due.label} · every ${reminder.intervalDistance.toLocaleString()} ${distanceLabel(reminder.unitSystem)}`
+                        ? `${due.label} · every ${formatPlain(reminder.intervalDistance)} ${distanceLabel(reminder.unitSystem)}`
                         : undefined
                     }
                     icon={sym("arrow.triangle.2.circlepath", "refresh-cw")}

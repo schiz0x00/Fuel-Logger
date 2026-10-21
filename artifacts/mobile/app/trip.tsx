@@ -31,6 +31,7 @@ import { convertDistance, distanceLabel, type UnitSystem } from "@/utils/units";
 import { formatNumber, parseLocalizedNumber, sameNumber } from "@/utils/localeNumber";
 import { confirmDestructive } from "@/utils/confirm";
 import { useDismiss } from "@/hooks/useDismiss";
+import { formatDecimal, formatPlain } from "@/utils/intl";
 
 /**
  * A trip is a named run of fill-ups. The record carries its own odometers and
@@ -588,7 +589,7 @@ function TripForm({ trip }: { trip: Trip | null }) {
               hint={
                 latestOdometer === null
                   ? "Leave blank if you did not note it."
-                  : `Your latest reading is ${latestOdometer.toLocaleString(undefined, { maximumFractionDigits: 0 })} ${distLabel}.`
+                  : `Your latest reading is ${formatDecimal(latestOdometer)} ${distLabel}.`
               }
             />
             {latestOdometer === null ? null : (
@@ -610,7 +611,7 @@ function TripForm({ trip }: { trip: Trip | null }) {
                   style={styles.inlineAction}
                 >
                   <Txt variant="caption" style={{ color: theme.colors.primary }}>
-                    {`Use latest (${Math.round(latestOdometer).toLocaleString()})`}
+                    {`Use latest (${formatPlain(Math.round(latestOdometer))})`}
                   </Txt>
                 </Touchable>
               </View>
@@ -633,7 +634,7 @@ function TripForm({ trip }: { trip: Trip | null }) {
             />
             {distance === null ? null : (
               <Txt variant="caption" color="textSecondary" style={styles.inlineActions}>
-                {`${distance.toLocaleString(undefined, { maximumFractionDigits: 0 })} ${distLabel} on this trip`}
+                {`${formatDecimal(distance)} ${distLabel} on this trip`}
               </Txt>
             )}
           </FieldRow>

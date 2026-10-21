@@ -10,6 +10,7 @@ import {
   convertVolume,
   l100kmToMpg,
 } from "@/utils/units";
+import { formatShortMonth } from "@/utils/intl";
 
 /**
  * All fuel-economy mathematics lives here, as pure functions over plain data.
@@ -894,7 +895,7 @@ export function bucketByMonth(
     const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
     buckets.set(key, {
       key,
-      label: d.toLocaleDateString(undefined, { month: "short" }),
+      label: formatShortMonth(d),
       cost: 0,
       volume: 0,
       distance: 0,

@@ -1,4 +1,5 @@
 import { averageFillIntervalDays, type DerivedFillUp } from "@/utils/analytics";
+import { formatMonthDay } from "@/utils/intl";
 
 /**
  * "When am I due next, and what will it cost?"
@@ -260,5 +261,5 @@ function computeFuelLevel(
 
 export function formatShortDate(date: Date | null): string {
   if (!date) return "—";
-  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return formatMonthDay(date);
 }

@@ -211,10 +211,83 @@ function fireHaptic(kind: TouchableProps["haptic"]) {
 /**
  * Every pressable in the app goes through here, which is what guarantees a
  * 44pt/48dp minimum target, a pressed state, haptics, and Android ripple.
+ *
+ * Two implementations behind one API. Most call sites (list rows, settings
+ * rows, chips) pass `scaleOnPress={false}`, and for those an animated
+ * Pressable is pure overhead: a shared value, an animated style and a
+ * worklet mapper registered on the UI thread per row, kept alive for as long
+ * as the row is mounted. They get a plain Pressable whose press state comes
+ * from its style callback, so a press does not re-render the row either.
  */
-export function Touchable({
+export function Touchable(props: TouchableProps) {
+  return props.scaleOnPress === false ? (
+    <PlainTouchable {...props} />
+  ) : (
+    <ScaleTouchable {...props} />
+  );
+}
+
+/**
+ * The pressed-state style list shared by both implementations. A background
+ * the caller set explicitly outranks the default press fill, so by default a
+ * press shows as the dim and never as a repainted control — except when the
+ * caller named `pressedBackgroundColor`, which is a request to repaint the
+ * resting background and so has to come after `style`.
+ */
+function pressStyle(
+  pressed: boolean,
+  style: TouchableProps["style"],
+  pressedFill: string,
+  pressedBackgroundColor: string | undefined,
+) {
+  return [
+    pressed ? { backgroundColor: pressedFill, opacity: PRESSED_OPACITY } : null,
+    style,
+    pressed && pressedBackgroundColor !== undefined
+      ? { backgroundColor: pressedBackgroundColor }
+      : null,
+  ];
+}
+
+function PlainTouchable({
   style,
-  scaleOnPress = true,
+  scaleOnPress: _scaleOnPress,
+  pressedBackgroundColor,
+  haptic = "light",
+  hitSlop,
+  onPressIn,
+  children,
+  ...rest
+}: TouchableProps) {
+  const theme = useTheme();
+  const pressedFill = pressedBackgroundColor ?? theme.colors.fill;
+
+  const handlePressIn = useCallback<NonNullable<PressableProps["onPressIn"]>>(
+    (e) => {
+      if (haptic !== "none") fireHaptic(haptic);
+      onPressIn?.(e);
+    },
+    [haptic, onPressIn],
+  );
+
+  return (
+    <Pressable
+      {...rest}
+      onPressIn={handlePressIn}
+      hitSlop={hitSlop ?? theme.hitSlop}
+      android_ripple={theme.platform.isAndroid ? { color: theme.colors.fill } : undefined}
+      style={({ pressed }) =>
+        pressStyle(pressed, style, pressedFill, pressedBackgroundColor)
+      }
+    >
+      {children}
+    </Pressable>
+  );
+}
+
+function ScaleTouchable({
+  style,
+  scaleOnPress: _scaleOnPress,
   pressedBackgroundColor,
   haptic = "light",
   hitSlop,
@@ -227,51 +300,38 @@ export function Touchable({
   const theme = useTheme();
   const scale = useSharedValue(1);
 
-  // Only the scale is animated here. Opacity is driven by the press state in
-  // the style callback below, so a control rests at full opacity — hard-coding
-  // the dimmed value into the resting style washed out every amber tile in
-  // the app, permanently, whether or not anyone was touching it.
+  // Only the scale is animated here; opacity follows the press state, so a
+  // control rests at full opacity.
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [{ scale: scale.value }],
   }));
 
   const pressedFill = pressedBackgroundColor ?? theme.colors.fill;
 
-  // `pressedBackgroundColor` is the one exception to the rule below, so it
-  // cannot go through `pressedFill`: an explicit opt-in has to be told apart
-  // from the default, because only the explicit one is allowed to repaint a
-  // background the caller set on `style`.
-  const hasExplicitPressedFill = pressedBackgroundColor !== undefined;
-
   // Press feedback has to reach the UI thread, or the scale-down animates a
-  // frame late against a fast scroll. scheduleOnUI (which supersedes the
-  // deprecated runOnUI) is what carries a JS-thread Pressable event across —
-  // and it is also what keeps the React Compiler from treating the shared
-  // value as a mutation of something it has memoised as immutable.
-  // Press state is tracked here rather than read from a `style` callback:
-  // Reanimated's animated Pressable drops a function `style` on web, which
-  // silently stripped every control's padding, fill and minimum height there.
+  // frame late against a fast scroll; scheduleOnUI carries the JS-thread
+  // event across. Press state is held here rather than read from a `style`
+  // callback because Reanimated's animated Pressable drops a function
+  // `style` on web, which stripped every control's padding and fill there.
   const [pressed, setPressed] = useState(false);
 
   const handlePressIn = useCallback<NonNullable<PressableProps["onPressIn"]>>(
     (e) => {
       setPressed(true);
       if (haptic !== "none") fireHaptic(haptic);
-      if (scaleOnPress) {
-        scheduleOnUI(pressInWorklet, scale);
-      }
+      scheduleOnUI(pressInWorklet, scale);
       onPressIn?.(e);
     },
-    [haptic, onPressIn, scale, scaleOnPress],
+    [haptic, onPressIn, scale],
   );
 
   const handlePressOut = useCallback<NonNullable<PressableProps["onPressOut"]>>(
     (e) => {
       setPressed(false);
-      if (scaleOnPress) scheduleOnUI(pressOutWorklet, scale);
+      scheduleOnUI(pressOutWorklet, scale);
       onPressOut?.(e);
     },
-    [onPressOut, scale, scaleOnPress],
+    [onPressOut, scale],
   );
 
   return (
@@ -283,23 +343,7 @@ export function Touchable({
       hitSlop={hitSlop ?? theme.hitSlop}
       android_ripple={theme.platform.isAndroid ? { color: theme.colors.fill } : undefined}
       style={[
-        // Before `style` on purpose: a background the caller set explicitly
-        // outranks the default press fill, so by default a press shows as the
-        // dim and never as a repainted control.
-        pressed
-          ? {
-              backgroundColor: pressedFill,
-              opacity: PRESSED_OPACITY,
-            }
-          : null,
-        style,
-        // ...except when the caller named a pressed fill. That is a request to
-        // repaint the resting background, and the resting background is
-        // painted by `style`, so this one has to come after it or the prop
-        // silently does nothing on every control that sets its own fill.
-        pressed && hasExplicitPressedFill
-          ? { backgroundColor: pressedBackgroundColor }
-          : null,
+        ...pressStyle(pressed, style, pressedFill, pressedBackgroundColor),
         animatedStyle,
       ]}
     >

@@ -95,6 +95,10 @@ function ClassicTabLayout() {
     <TabChromeProvider value="js">
       <Tabs
         screenOptions={{
+          // A hidden tab stays mounted, and without this it re-rendered on
+          // every context change — logging one fill-up re-rendered all five
+          // tabs. Frozen tabs catch up when they are shown again.
+          freezeOnBlur: true,
           tabBarActiveTintColor: theme.colors.primary,
           tabBarInactiveTintColor: theme.colors.textTertiary,
           tabBarStyle: {

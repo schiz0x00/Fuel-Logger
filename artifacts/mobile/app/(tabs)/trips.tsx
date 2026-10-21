@@ -28,6 +28,7 @@ import {
   formatTripDateRange,
   type TripStats,
 } from "@/utils/tripStats";
+import { formatDayMonthYear, formatDecimal } from "@/utils/intl";
 
 /**
  * A trip is a named run of fill-ups. Spend, volume and fill-up count come
@@ -70,7 +71,7 @@ function useIconName(): (sf: string, feather: string) => string {
 }
 
 function formatDistanceValue(value: number): string {
-  return value.toLocaleString(undefined, { maximumFractionDigits: 0 });
+  return formatDecimal(value);
 }
 
 /**
@@ -168,11 +169,7 @@ const TripCard = React.memo(function TripCard({
   const range =
     stats.startDate !== null
       ? formatTripDateRange(stats.startDate, stats.endDate)
-      : new Date(trip.createdAt).toLocaleDateString(undefined, {
-          day: "numeric",
-          month: "short",
-          year: "numeric",
-        });
+      : formatDayMonthYear(new Date(trip.createdAt));
 
   const duration = stats.days === null ? null : stats.days;
 

@@ -3,7 +3,6 @@ import { Inter_500Medium } from "@expo-google-fonts/inter/500Medium";
 import { Inter_600SemiBold } from "@expo-google-fonts/inter/600SemiBold";
 import { Inter_700Bold } from "@expo-google-fonts/inter/700Bold";
 import { useFonts } from "@expo-google-fonts/inter/useFonts";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Stack, useRouter, useSegments } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
@@ -20,19 +19,6 @@ import { useReminders } from "@/hooks/useReminders";
 import { useTheme } from "@/theme";
 
 SplashScreen.preventAutoHideAsync();
-
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      // Nothing in this app talks to a network. These defaults exist so that a
-      // future feature cannot accidentally introduce refetch storms.
-      staleTime: 60_000,
-      gcTime: 5 * 60_000,
-      retry: 1,
-      refetchOnWindowFocus: false,
-    },
-  },
-});
 
 function NotificationScheduler() {
   useReminders();
@@ -76,6 +62,8 @@ function RootNav() {
       <OnboardingGate>
         <Stack
           screenOptions={{
+            // The tabs under a modal form do not re-render while it is open.
+            freezeOnBlur: true,
             headerBackTitle: "Back",
             headerStyle: { backgroundColor: theme.colors.background },
             headerTintColor: theme.colors.primary,
@@ -113,6 +101,9 @@ function RootNav() {
 }
 
 export default function RootLayout() {
+  // On Android release builds the expo-font config plugin embeds these
+  // (app.json), and useFonts sees them already registered and loads nothing;
+  // Expo Go, iOS and web still load them at runtime.
   const [fontsLoaded, fontError] = useFonts({
     Inter_400Regular,
     Inter_500Medium,
@@ -136,13 +127,11 @@ export default function RootLayout() {
         <SettingsProvider>
           <FuelProvider>
             <NotificationScheduler />
-            <QueryClientProvider client={queryClient}>
-              <GestureHandlerRootView style={{ flex: 1 }}>
-                <KeyboardProvider>
-                  <RootNav />
-                </KeyboardProvider>
-              </GestureHandlerRootView>
-            </QueryClientProvider>
+            <GestureHandlerRootView style={{ flex: 1 }}>
+              <KeyboardProvider>
+                <RootNav />
+              </KeyboardProvider>
+            </GestureHandlerRootView>
           </FuelProvider>
         </SettingsProvider>
       </ErrorBoundary>

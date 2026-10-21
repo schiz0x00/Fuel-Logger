@@ -1,3 +1,5 @@
+import { formatDecimal } from "@/utils/intl";
+
 /**
  * Locale-aware number parsing and formatting.
  *
@@ -78,5 +80,5 @@ export function sameNumber(raw: string, stored: number | undefined): boolean {
  * survive the round trip and the form calls itself edited the moment it opens.
  */
 export function formatNumber(value: number, digits = 0): string {
-  return value.toLocaleString(undefined, { maximumFractionDigits: digits });
+  return formatDecimal(value, digits);
 }

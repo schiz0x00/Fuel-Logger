@@ -1,5 +1,6 @@
 import { type DerivedFillUp, computeStats, parseIsoDate } from "@/utils/analytics";
 import type { UnitSystem } from "@/utils/units";
+import { formatMonthDay } from "@/utils/intl";
 
 /**
  * Per-trip rollups.
@@ -88,10 +89,7 @@ export function formatTripDateRange(
   // which in America/New_York is 31 December and prints the wrong day.
   const fmt = (d: string) => {
     const local = parseIsoDate(d);
-    return (local ?? new Date(d)).toLocaleDateString(undefined, {
-      month: "short",
-      day: "numeric",
-    });
+    return formatMonthDay(local ?? new Date(d));
   };
   if (!endDate || startDate === endDate) return fmt(startDate);
   return `${fmt(startDate)} – ${fmt(endDate)}`;

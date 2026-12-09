@@ -481,4 +481,51 @@ test.describe("corrupt storage and missing records", () => {
 
     await expect(page.getByRole("button", { name: /Showing Second Vehicle/ })).toBeVisible();
   });
+
+  test("deleting a vehicle from its own screen never shows Vehicle not found", async ({ page }) => {
+    const vehicle = (id: string, name: string) => ({
+      id,
+      name,
+      make: "",
+      model: "",
+      year: "",
+      fuelType: "gasoline",
+      archived: false,
+    });
+    const settings = {
+      unitSystem: "imperial",
+      currency: "USD",
+      vehicles: [vehicle("v-first", "First Vehicle"), vehicle("v-second", "Second Vehicle")],
+      activeVehicleId: "v-first",
+      remindersEnabled: false,
+      reminderDaysBefore: 2,
+      maintenanceReminders: [],
+      maintenanceRecords: [],
+      trips: [],
+      monthlyBudget: null,
+      colorScheme: "system",
+      hasCompletedOnboarding: true,
+      odometerReminderEnabled: false,
+    };
+    await seedStorage(
+      page,
+      SETTINGS_KEY,
+      JSON.stringify({ v: 2, savedAt: Date.now(), data: settings }),
+    );
+
+    await expect(page.getByRole("button", { name: /Showing First Vehicle/ })).toBeVisible();
+
+    await page.goto("/vehicle?id=v-first");
+    await page.getByRole("button", { name: "Delete this vehicle" }).click();
+    await expect(page.getByRole("button", { name: "Archive instead" })).toBeVisible();
+    await page.getByRole("button", { name: "Delete", exact: true }).last().click();
+
+    // While the sheet closes the deleted vehicle must not resolve to the
+    // not-found screen, and afterwards the app lands on the dashboard
+    // showing the remaining vehicle.
+    await expect(page.getByText("Vehicle not found")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /Showing Second Vehicle/ })).toBeVisible();
+    await page.waitForTimeout(600);
+    await expect(page.getByText("Vehicle not found")).toHaveCount(0);
+  });
 });

@@ -639,6 +639,8 @@ export default function MaintenanceScreen() {
   const [targetId, setTargetId] = useState<string | null>(
     paramReminder?.id ?? null,
   );
+  const [reminderMissing, setReminderMissing] = useState<boolean | null>(null);
+
 
   const targetReminder = useMemo(
     () => vehicleReminders.find((r) => r.id === targetId) ?? null,
@@ -854,6 +856,20 @@ export default function MaintenanceScreen() {
 
   // ── loading / no vehicle ─────────────────────────────────────────────────
 
+  // Decided once, when loading first finishes: whether the deep-linked
+  // reminder matched anything. Deciding it live replaced the whole screen
+  // with "Reminder not found" when the user removed that reminder from the
+  // Upcoming list below — half-filled service form and all. Once decided, a
+  // reminder that disappears simply stops being the pre-selected one
+  // (`targetReminder` falls back to null, the one-off-job state).
+  if (reminderMissing === null && !settingsLoading && !fuelLoading) {
+    setReminderMissing(
+      typeof params.reminderId === "string" &&
+        params.reminderId !== "" &&
+        paramReminder === null,
+    );
+  }
+
   // Storage has not been read yet, so `activeVehicleId` is still its `null`
   // default and the history below is empty. Rendering either of those as fact
   // is a lie the user has to unpick, so the screen waits.
@@ -895,12 +911,9 @@ export default function MaintenanceScreen() {
 
   // A present-but-unknown reminderId matches nothing: falling through to the
   // forms would let a save create a record against a reminder the user
-  // believed they were logging this service under.
-  if (
-    typeof params.reminderId === "string" &&
-    params.reminderId !== "" &&
-    paramReminder === null
-  ) {
+  // believed they were logging this service under. Decided once, above —
+  // `reminderMissing` never flips back when a reminder is removed later.
+  if (reminderMissing === true) {
     return (
       <View
         style={[styles.container, { backgroundColor: theme.colors.background }]}

@@ -578,11 +578,24 @@ export default function TripScreen() {
     return trips.find((t) => t.id === id) ?? null;
   }, [id, trips]);
 
+  const [heldTrip, setHeldTrip] = useState<Trip | null>(null);
+  // Hold the last trip this screen found. Deleting it while its form is open
+  // removes it from `trips`, and resolving that as "not found" flashed the
+  // not-found screen over the closing form. "Not found" is decided by what
+  // matched when loading finished; once found, the form keeps the last
+  // record until it unmounts — never the not-found state, never a blank
+  // create form.
+  if (trip !== null && heldTrip?.id !== trip.id) {
+    setHeldTrip(trip);
+  }
+  const effectiveTrip =
+    trip ?? (typeof id === "string" && heldTrip?.id === id ? heldTrip : null);
+
   // A present-but-unknown id is not "no id": resolving it to null would open
   // a New Trip form, and saving would create a trip the user believed they
   // were editing. Only an absent id opens the create form.
   const missing =
-    !loading && typeof id === "string" && id !== "" && trip === null;
+    !loading && typeof id === "string" && id !== "" && effectiveTrip === null;
 
   return (
     <>
@@ -607,7 +620,7 @@ export default function TripScreen() {
           />
         </View>
       ) : (
-        <TripForm key={trip?.id ?? "new-trip"} trip={trip} />
+        <TripForm key={effectiveTrip?.id ?? "new-trip"} trip={effectiveTrip} />
       )}
     </>
   );

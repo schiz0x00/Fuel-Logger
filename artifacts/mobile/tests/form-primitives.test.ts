@@ -34,18 +34,9 @@ function test(name: string, fn: () => void) {
 const APP_ROOT = resolve(dirname(new URL(import.meta.url).pathname), "..");
 
 const SCREENS = ["app/log.tsx", "app/trip.tsx", "app/vehicle.tsx", "app/maintenance.tsx"];
+// Everything components/form.tsx exports. SheetBar is deliberately still
+// local to app/log.tsx and app/trip.tsx, so it is left out on purpose.
 const LOCAL_PRIMITIVES = [
-  "Field",
-  "FieldGroup",
-  "FieldRow",
-  "FormGroup",
-  "ActionRow",
-  "Checkbox",
-  "Chip",
-  "Note",
-  "FieldLabel",
-];
-const SHARED_PRIMITIVES = [
   "Field",
   "FieldGroup",
   "FieldRow",
@@ -59,13 +50,22 @@ const SHARED_PRIMITIVES = [
   "FormGroup",
   "ActionRow",
   "Glyph",
+  "sym",
+  "groupSurface",
+  "useIconName",
 ];
+const SHARED_PRIMITIVES = LOCAL_PRIMITIVES;
 
 for (const screen of SCREENS) {
   test(`${relative(APP_ROOT, join(APP_ROOT, screen))} declares no local form primitive`, () => {
     const source = readFileSync(join(APP_ROOT, screen), "utf8");
-    const declared = LOCAL_PRIMITIVES.filter((name) =>
-      new RegExp(`function ${name}\\(`).test(source),
+    // Both declaration shapes: a copy written as an arrow function is still
+    // a copy, and `function Name(` alone let `const Glyph = () => null`
+    // through.
+    const declared = LOCAL_PRIMITIVES.filter(
+      (name) =>
+        new RegExp(`function ${name}\\(`).test(source) ||
+        new RegExp(`const ${name}\\s*=`).test(source),
     );
     assert.deepEqual(
       declared,
@@ -78,7 +78,9 @@ for (const screen of SCREENS) {
 test("components/form.tsx exports each shared primitive", () => {
   const source = readFileSync(join(APP_ROOT, "components/form.tsx"), "utf8");
   const missing = SHARED_PRIMITIVES.filter(
-    (name) => !new RegExp(`export function ${name}\\(`).test(source),
+    (name) =>
+      !new RegExp(`export function ${name}\\(`).test(source) &&
+      !new RegExp(`export const ${name}\\s*=`).test(source),
   );
   assert.deepEqual(missing, [], `not exported from components/form.tsx: ${missing.join(", ")}`);
 });

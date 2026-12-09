@@ -34,11 +34,11 @@ function test(name: string, fn: () => void) {
 const APP_ROOT = resolve(dirname(new URL(import.meta.url).pathname), "..");
 
 const SCREENS = ["app/log.tsx", "app/trip.tsx", "app/vehicle.tsx", "app/maintenance.tsx"];
-// Everything components/form.tsx exports. SheetBar is deliberately still
-// local to app/log.tsx and app/trip.tsx, so it is left out on purpose.
+// Everything components/form.tsx exports.
 const LOCAL_PRIMITIVES = [
   "Field",
   "FieldGroup",
+  "SheetBar",
   "FieldRow",
   "FieldLabel",
   "Decorative",

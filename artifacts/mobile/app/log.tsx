@@ -33,6 +33,7 @@ import {
   FieldRow,
   InlineAction,
   Note,
+  SheetBar,
   useIconName,
 } from "@/components/form";
 import { KeyboardAwareScrollViewCompat } from "@/components/KeyboardAwareScrollViewCompat";
@@ -230,75 +231,6 @@ function Overline({ children, style }: { children: React.ReactNode; style?: obje
     <Txt variant="caption" color="textTertiary" style={[theme.overline, style]}>
       {children}
     </Txt>
-  );
-}
-
-// ─── Cancel / Save bar ──────────────────────────────────────────────────────
-
-function SheetBar({
-  title,
-  subtitle,
-  onCancel,
-  onSave,
-}: {
-  title: string;
-  subtitle?: string;
-  onCancel: () => void;
-  onSave: () => void;
-}) {
-  const theme = useTheme();
-  // headerShown: false, so this bar owns the top inset — none on an iOS sheet,
-  // which sits below the status bar; the full status bar on Android.
-  const { top } = useScreenInsets({ presentation: "sheet" });
-  return (
-    <View
-      style={[
-        styles.sheetBar,
-        {
-          paddingTop: top + theme.space.sm,
-          paddingHorizontal: theme.space.lg,
-          paddingBottom: theme.space.sm,
-          backgroundColor: theme.colors.surface,
-          borderBottomWidth: theme.platform.hairlineWidth,
-          borderBottomColor: theme.colors.separator,
-        },
-      ]}
-    >
-      <Touchable
-        onPress={onCancel}
-        scaleOnPress={false}
-        accessibilityRole="button"
-        accessibilityLabel="Cancel"
-        accessibilityHint="Closes this form without saving"
-        style={styles.barButton}
-      >
-        <Txt variant="callout" color="textSecondary">
-          Cancel
-        </Txt>
-      </Touchable>
-      <View style={styles.barTitle}>
-        <Txt variant="callout" center numberOfLines={1}>
-          {title}
-        </Txt>
-        {typeof subtitle === "string" && subtitle !== "" ? (
-          <Txt variant="caption" color="textTertiary" center numberOfLines={1}>
-            {subtitle}
-          </Txt>
-        ) : null}
-      </View>
-      <Touchable
-        onPress={onSave}
-        haptic="medium"
-        scaleOnPress={false}
-        accessibilityRole="button"
-        accessibilityLabel="Save"
-        style={styles.barButton}
-      >
-        <Txt variant="callout" style={{ color: theme.colors.primary }}>
-          Save
-        </Txt>
-      </Touchable>
-    </View>
   );
 }
 
@@ -1775,13 +1707,6 @@ const styles = StyleSheet.create({
   scroll: { padding: 16, gap: 8 },
   centered: { flex: 1, alignItems: "center", justifyContent: "center", padding: 32 },
   checkboxWrap: { marginTop: 2 },
-  sheetBar: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  barButton: { minWidth: 60, minHeight: 44, justifyContent: "center" },
-  barTitle: { flex: 1, alignItems: "center" },
   sheetWrap: { flex: 1, justifyContent: "flex-end", padding: 12 },
   sheet: { padding: 16, gap: 12 },
   sheetHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },

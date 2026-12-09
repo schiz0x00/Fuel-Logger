@@ -13,7 +13,9 @@ import {
   maintenanceDateError,
   soleGradeForStation,
   tankSizeInputInvalid,
+  tankSizeSeed,
 } from "@/utils/formRules";
+import { formatNumber, parseLocalizedNumber, sameNumber } from "@/utils/localeNumber";
 
 let passed = 0;
 let failed = 0;
@@ -83,6 +85,39 @@ test("1.5 and 0.5 months are rejected, whole months from 1 pass", () => {
   assert.equal(intervalMonthsError("1"), null);
   assert.equal(intervalMonthsError("12"), null);
   assert.equal(intervalMonthsError(""), null, "blank means no calendar trigger");
+});
+
+console.log("\nZ1 — an untouched vehicle form does not open dirty on a stored tank size");
+
+test("a tank size with more than two decimals seeds exactly and reads back unchanged", () => {
+  // Seeding at 2 digits showed "47.31" for a stored 47.312, dirty compared
+  // against the raw stored value, and an untouched form asked "Discard
+  // changes?" — and saving it would have stored the rounded value.
+  const seed = tankSizeSeed(47.312);
+  assert.equal(seed.digits, 3);
+  assert.equal(seed.value, 47.312);
+  const field = formatNumber(seed.value, seed.digits);
+  assert.equal(parseLocalizedNumber(field), 47.312);
+  assert.equal(sameNumber(field, seed.value), true);
+});
+
+test("the seed carries no forced trailing zeros beyond the stored precision", () => {
+  assert.deepEqual(tankSizeSeed(55), { digits: 0, value: 55 });
+  assert.deepEqual(tankSizeSeed(47.3), { digits: 1, value: 47.3 });
+  assert.deepEqual(tankSizeSeed(47.31), { digits: 2, value: 47.31 });
+  assert.deepEqual(tankSizeSeed(47.3123), { digits: 4, value: 47.3123 });
+});
+
+test("beyond four decimals the seed is the rounded value the field actually shows", () => {
+  // The field cannot show more than the seed's digits, so dirty must compare
+  // against the seed value, not the raw stored number — otherwise an
+  // untouched form is dirty whatever it shows.
+  const seed = tankSizeSeed(47.31234);
+  assert.equal(seed.digits, 4);
+  assert.equal(seed.value, 47.3123);
+  const field = formatNumber(seed.value, seed.digits);
+  assert.equal(sameNumber(field, seed.value), true, "untouched seed is not dirty");
+  assert.equal(sameNumber(field, 47.31234), false, "the raw value is not what the seed represents");
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

@@ -1,5 +1,6 @@
 import type { FuelGrade } from "@/types";
 import { isRealCalendarDate } from "@/utils/dataValidation";
+import { budgetSeedDigits } from "@/utils/displayRules";
 import { parseLocalizedNumber } from "@/utils/localeNumber";
 
 /**
@@ -36,6 +37,24 @@ export function soleGradeForStation(
  * null for both, and treating garbage as empty silently erased a stored
  * tank size.
  */
+/**
+ * How a stored tank size must be seeded into the vehicle form, and the value
+ * that seed actually represents.
+ *
+ * Seeding at a fixed two decimals rounds a stored 47.312 to "47.31": compared
+ * against the raw stored value the untouched form then reads as edited, and
+ * saving it would silently store the rounded number. So the field shows the
+ * precision the value actually has (up to four decimals, no forced trailing
+ * zeros — a tank size is not money, so there is no currency floor), and dirty
+ * compares against `value`, the rounded number the seed shows, the way the
+ * fill-up form compares against its seed.
+ */
+export function tankSizeSeed(value: number): { digits: number; value: number } {
+  const digits = budgetSeedDigits(value, 0);
+  const scale = 10 ** digits;
+  return { digits, value: Math.round(value * scale) / scale };
+}
+
 export function tankSizeInputInvalid(raw: string): boolean {
   if (raw.trim() === "") return false;
   const parsed = parseLocalizedNumber(raw);

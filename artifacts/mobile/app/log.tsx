@@ -1724,8 +1724,15 @@ export default function LogScreen() {
     if (typeof id !== "string" || id === "") return null;
     const found = getById(id) ?? null;
     // A fill-up belonging to another vehicle previews and validates against
-    // the active vehicle's chain, so it is not this form's to edit.
-    if (found !== null && found.vehicleId !== activeVehicleId) return null;
+    // the active vehicle's chain, so it is not this form's to edit. Only
+    // when there IS an active vehicle: with none, rejecting here reported
+    // "Fill-up not found" instead of the form's "No vehicle selected" state.
+    if (
+      found !== null &&
+      activeVehicleId !== null &&
+      found.vehicleId !== activeVehicleId
+    )
+      return null;
     return found;
   }, [id, getById, activeVehicleId]);
 

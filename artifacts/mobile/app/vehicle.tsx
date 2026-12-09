@@ -24,7 +24,7 @@ import { DEFAULT_FUEL_TYPE, type FuelType } from "@/types";
 import { volumeFullLabel, type UnitSystem } from "@/utils/units";
 import { formatNumber, parseLocalizedNumber, sameNumber } from "@/utils/localeNumber";
 import { confirmDestructive } from "@/utils/confirm";
-import { tankSizeInputInvalid } from "@/utils/formRules";
+import { tankSizeInputInvalid, tankSizeSeed } from "@/utils/formRules";
 import { useDismiss } from "@/hooks/useDismiss";
 
 /**
@@ -146,6 +146,7 @@ export default function VehicleScreen() {
   const dismiss = useDismiss();
   const { vehicles, loading } = useSettings();
   const { id } = useLocalSearchParams<{ id?: string }>();
+  const [heldVehicle, setHeldVehicle] = useState<Vehicle | null>(null);
 
   // Until settings have been read, `vehicles` is empty, so an edit request
   // would resolve to "no such vehicle" and render the ADD form with the
@@ -168,10 +169,22 @@ export default function VehicleScreen() {
     ? (vehicles.find((v) => v.id === id) ?? null)
     : null;
 
+  // Hold the last vehicle this screen found. Deleting it from its own form
+  // removes it from `vehicles` while the sheet is still dismissing, and
+  // resolving that as "not found" flashed the not-found screen over the
+  // closing animation. "Not found" is decided by what matched when loading
+  // finished; once found, the form keeps the last record until it unmounts.
+  if (existingVehicle !== null && heldVehicle?.id !== existingVehicle.id) {
+    setHeldVehicle(existingVehicle);
+  }
+  const effectiveVehicle =
+    existingVehicle ??
+    (typeof id === "string" && heldVehicle?.id === id ? heldVehicle : null);
+
   // A present-but-unknown id is not "no id": resolving it to null would open
   // an auto-focused Add Vehicle form, and saving would create a new vehicle
   // the user believed they were editing.
-  if (typeof id === "string" && id !== "" && existingVehicle === null) {
+  if (typeof id === "string" && id !== "" && effectiveVehicle === null) {
     return (
       <View
         style={[styles.container, styles.notFound, { backgroundColor: theme.colors.background }]}
@@ -190,8 +203,8 @@ export default function VehicleScreen() {
   // every field resets from scratch.
   return (
     <VehicleForm
-      key={existingVehicle?.id ?? "new-vehicle"}
-      vehicle={existingVehicle}
+      key={effectiveVehicle?.id ?? "new-vehicle"}
+      vehicle={effectiveVehicle}
     />
   );
 }
@@ -223,12 +236,19 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
   const [fuelType, setFuelType] = useState<FuelType>(
     vehicle?.fuelType ?? DEFAULT_FUEL_TYPE,
   );
+  // Seeded at the stored value's own precision, not a fixed two decimals:
+  // "47.31" for a stored 47.312 compared dirty against the raw value and
+  // would have saved the rounded number. `tankSeed` is the value the seed
+  // actually represents, which is what the dirty check compares against.
+  const tankSeed =
+    vehicle?.tankSize !== undefined ? tankSizeSeed(vehicle.tankSize) : null;
+  const tankSeedValue = tankSeed?.value;
   const [tankSize, setTankSize] = useState(
     // formatNumber, not String(). String() always emits a period, and the
     // locale parser reads that period as a group separator in every
     // comma-decimal locale — so a tank size of 12.5 was seeded as "12.5" and
     // came back as 125.
-    vehicle?.tankSize !== undefined ? formatNumber(vehicle.tankSize, 2) : "",
+    tankSeed !== null ? formatNumber(tankSeed.value, tankSeed.digits) : "",
   );
   const [tankSizeUnit, setTankSizeUnit] = useState<UnitSystem>(
     vehicle?.tankSizeUnit ?? unitSystem,
@@ -242,6 +262,7 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
   // unsaved-changes guard lets the navigation through in the same tick.
   const settledRef = useRef(false);
 
+  const nameRef = useRef<TextInputType>(null);
   const makeRef = useRef<TextInputType>(null);
   const modelRef = useRef<TextInputType>(null);
   const yearRef = useRef<TextInputType>(null);
@@ -280,11 +301,11 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
       model !== (vehicle?.model ?? "") ||
       year !== (vehicle?.year ?? "") ||
       fuelType !== (vehicle?.fuelType ?? DEFAULT_FUEL_TYPE) ||
-      !sameNumber(tankSize, vehicle?.tankSize) ||
+      !sameNumber(tankSize, tankSeedValue) ||
       (tankSize.trim() !== "" &&
         tankSizeUnit !== (vehicle?.tankSizeUnit ?? unitSystem))
     );
-  }, [settled, vehicle, name, make, model, year, fuelType, tankSize, tankSizeUnit, unitSystem]);
+  }, [settled, vehicle, tankSeedValue, name, make, model, year, fuelType, tankSize, tankSizeUnit, unitSystem]);
 
   usePreventRemove(dirty, ({ data }) => {
     const action = data.action;
@@ -316,6 +337,10 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
     setSubmitted(true);
     if (name.trim() === "" || tankSizeInputInvalid(tankSize)) {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      // Land on the first problem: an action that closes a dialog onto a
+      // form whose errors are off-screen reads as "nothing happened".
+      if (name.trim() === "") nameRef.current?.focus();
+      else tankRef.current?.focus();
       return false;
     }
 
@@ -423,6 +448,9 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
         alternative: {
           label: "Archive instead",
           onPress: () => {
+            // Close together with the failed save, which reveals the field
+            // errors and focuses the first invalid field — closing alone
+            // left an invalid form looking like nothing had happened.
             setConfirm(null);
             if (!persistVehicle()) return;
             setVehicleArchived(vehicle.id, true);
@@ -506,6 +534,7 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
             placeholder='e.g. "Daily Driver"'
             error={nameError}
             hint="Something you will recognise in a list"
+            inputRef={nameRef}
             autoFocus={!isEditing}
             nextRef={makeRef}
             onBlur={() => setNameTouched(true)}

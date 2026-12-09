@@ -9,20 +9,36 @@
  * identical to the one-off calls.
  */
 
-const numberFormats = new Map<number, Intl.NumberFormat>();
+const numberFormats = new Map<string, Intl.NumberFormat>();
+
+// The locale number formatting uses. Undefined is the device locale, as
+// everywhere else in the app; it is settable so the locale number parser
+// can be exercised against a locale the host machine is not running.
+let numberLocale: string | undefined = undefined;
+
+export function getNumberLocale(): string | undefined {
+  return numberLocale;
+}
+
+export function setIntlNumberLocale(locale: string | undefined): void {
+  numberLocale = locale;
+  numberFormats.clear();
+  defaultNumber = new Intl.NumberFormat(numberLocale);
+}
 
 /** `value.toLocaleString(undefined, { maximumFractionDigits: digits })`, cached. */
 export function formatDecimal(value: number, digits = 0): string {
-  let nf = numberFormats.get(digits);
+  const key = `${numberLocale ?? ""}|${digits}`;
+  let nf = numberFormats.get(key);
   if (!nf) {
-    nf = new Intl.NumberFormat(undefined, { maximumFractionDigits: digits });
-    numberFormats.set(digits, nf);
+    nf = new Intl.NumberFormat(numberLocale, { maximumFractionDigits: digits });
+    numberFormats.set(key, nf);
   }
   return nf.format(value);
 }
 
 /** Locale default grouping, as `value.toLocaleString()` prints it. */
-const defaultNumber = new Intl.NumberFormat();
+let defaultNumber = new Intl.NumberFormat();
 export function formatPlain(value: number): string {
   return defaultNumber.format(value);
 }

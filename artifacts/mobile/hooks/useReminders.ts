@@ -36,6 +36,7 @@ import { useFuel } from "@/context/FuelContext";
 import { useSettings } from "@/context/SettingsContext";
 import { moneyFormatter } from "@/hooks/useMoney";
 import { computeForecast } from "@/utils/forecast";
+import { reminderFireDate } from "@/utils/reminderSchedule";
 
 /**
  * Fill-up reminders.
@@ -199,7 +200,15 @@ export function useReminders() {
       const notifyAt = new Date(
         forecast.nextFillUpDate.getTime() - reminderDaysBefore * MS_PER_DAY,
       );
-      if (notifyAt.getTime() <= Date.now()) return;
+      // A lead time that has already passed must not schedule nothing
+      // for this cycle: fire on the due date itself while it is still
+      // ahead. Clamping to now would re-notify on every cold start,
+      // because this effect re-runs on each one.
+      const fireAt = reminderFireDate(notifyAt, forecast.nextFillUpDate, Date.now());
+      if (fireAt === null) return;
+      const clampedToDue =
+        fireAt.getTime() === forecast.nextFillUpDate.getTime() &&
+        notifyAt.getTime() < fireAt.getTime();
 
       // Notifications fire outside React, so this uses the plain formatter
       // rather than useMoney — and it means a user on EUR or JPY is not told
@@ -209,8 +218,9 @@ export function useReminders() {
         forecast.estimatedCost === null
           ? ""
           : ` About ${money.formatCompact(forecast.estimatedCost)}.`;
-      const when =
-        reminderDaysBefore <= 0
+      const when = clampedToDue
+        ? "today"
+        : reminderDaysBefore <= 0
           ? "today"
           : reminderDaysBefore === 1
             ? "tomorrow"
@@ -224,7 +234,7 @@ export function useReminders() {
         },
         trigger: {
           type: SchedulableTriggerInputTypes.DATE,
-          date: notifyAt,
+          date: fireAt,
         },
       });
       if (cancelled) {

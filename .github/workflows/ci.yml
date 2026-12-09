@@ -44,11 +44,22 @@ jobs:
         run: pnpm run verify
 
       # expo-doctor catches the config schema errors and the SDK version
-      # drift that the typechecker cannot see.
+      # drift that the typechecker cannot see. It is a locked devDependency:
+      # `npx expo-doctor` fetched whatever was published that day, outside
+      # the lockfile and the release-age rule, so the gate could change
+      # without the tree changing.
       - name: Check the Expo config and SDK versions
         working-directory: artifacts/mobile
-        run: npx expo-doctor
+        run: pnpm exec expo-doctor
 
       - name: Lint
         working-directory: artifacts/mobile
         run: pnpm run lint
+
+      # The React Compiler and Hermes reject some shapes that TypeScript,
+      # ESLint and the Node tests all accept (an optional chain nested in a
+      # `??` inside another `??` did exactly that). Only bundling finds
+      # them, and a native build that cannot bundle cannot ship.
+      - name: Bundle for Android and iOS
+        working-directory: artifacts/mobile
+        run: pnpm run bundle:check

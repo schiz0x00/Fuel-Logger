@@ -75,7 +75,13 @@ import {
 } from "@/utils/units";
 import type { UnitSystem } from "@/utils/units";
 import { useDismiss } from "@/hooks/useDismiss";
-import { soleGradeForStation } from "@/utils/formRules";
+import {
+  fillUpTotalSeedValue,
+  previewBestAndUsual,
+  seededGrade,
+  soleGradeForStation,
+  storedMoneyValue,
+} from "@/utils/formRules";
 
 // ─── Numbers ────────────────────────────────────────────────────────────────
 //
@@ -653,12 +659,6 @@ function gradeChoices(fuelType: string | undefined): { key: GradeChoice; label: 
   ];
 }
 
-function defaultGrade(fuelType: string | undefined, existing: FuelGrade | undefined): GradeChoice {
-  if (existing !== undefined) return existing;
-  if (fuelType === "diesel") return "diesel";
-  if (fuelType === "e85") return "e85";
-  return "any";
-}
 
 // ─── The form ───────────────────────────────────────────────────────────────
 
@@ -707,6 +707,10 @@ function LogForm({ record }: { record: FillUp | null }) {
       odometer: roundTo(editing.odometer, 0),
       volume: roundTo(editing.volume, 3),
       pricePerUnit: roundTo(editing.pricePerUnit, 4),
+      // The total gets the same treatment as the other seeded fields:
+      // seeded at two decimals, so compared against its two-decimal seed,
+      // not the raw stored total an imported record may carry more of.
+      totalCost: fillUpTotalSeedValue(editing.fillUp.totalCost),
     };
   }, [editing]);
 
@@ -732,7 +736,7 @@ function LogForm({ record }: { record: FillUp | null }) {
   const [stationInput, setStationInput] = useState(() => record?.station ?? "");
   const [notes, setNotes] = useState(() => record?.notes ?? "");
   const [grade, setGrade] = useState<GradeChoice>(() =>
-    defaultGrade(activeVehicle?.fuelType, record?.fuelGrade),
+    seededGrade(record !== null, activeVehicle?.fuelType, record?.fuelGrade),
   );
   const [isPartial, setIsPartial] = useState(() => record?.isPartial === true);
   const [tripId, setTripId] = useState<string | null>(() => record?.tripId ?? null);
@@ -809,10 +813,10 @@ function LogForm({ record }: { record: FillUp | null }) {
 
     let lastFullOdo: number | null = null;
     let pendingPartials = 0;
-    let bestBefore: number | null = null;
-    let measuredDistance = 0;
-    let measuredFuel = 0;
 
+    // Odometer bookkeeping only. Best and usual come from
+    // previewBestAndUsual, which skips flagged intervals: counting a missed
+    // fill-up here lifted the usual and made its figure the personal best.
     for (const entry of pool) {
       if (entry.isFullTank) {
         lastFullOdo = entry.odometer;
@@ -820,24 +824,9 @@ function LogForm({ record }: { record: FillUp | null }) {
       } else {
         pendingPartials += entry.volume;
       }
-      if (entry.efficiency === null) continue;
-      if (bestBefore === null) {
-        bestBefore = entry.efficiency;
-      } else if (higher ? entry.efficiency > bestBefore : entry.efficiency < bestBefore) {
-        bestBefore = entry.efficiency;
-      }
-      if (entry.distance !== null && entry.consumed !== null) {
-        measuredDistance += entry.distance;
-        measuredFuel += entry.consumed;
-      }
     }
 
-    const averageBefore =
-      measuredFuel > 0
-        ? unitSystem === "imperial"
-          ? measuredDistance / measuredFuel
-          : (measuredFuel / measuredDistance) * 100
-        : null;
+    const { bestBefore, averageBefore } = previewBestAndUsual(pool, higher, unitSystem);
 
     // The reading this one follows is the last one dated before it — not the
     // newest reading in the log, or backfilling three months of history would
@@ -1071,7 +1060,7 @@ function LogForm({ record }: { record: FillUp | null }) {
         notes !== "" ||
         isPartial ||
         tripId !== null ||
-        grade !== defaultGrade(activeVehicle?.fuelType, undefined) ||
+        grade !== seededGrade(false, activeVehicle?.fuelType, undefined) ||
         dateISO !== todayIso()
       );
     }
@@ -1082,7 +1071,7 @@ function LogForm({ record }: { record: FillUp | null }) {
       !sameNumber(odometerInput, seed?.odometer) ||
       !sameNumber(volumeInput, seed?.volume) ||
       !sameNumber(priceInput, seed?.pricePerUnit) ||
-      !sameNumber(totalInput, record.totalCost) ||
+      !sameNumber(totalInput, seed?.totalCost) ||
       stationInput !== (record.station ?? "") ||
       notes !== record.notes ||
       isPartial !== (record.isPartial === true) ||
@@ -1154,12 +1143,26 @@ function LogForm({ record }: { record: FillUp | null }) {
     }
     if (activeVehicle === null) return;
 
+    // An untouched total still holds its two-decimal seed, so store the
+    // exact amount the record carried, not the rounded display — saving
+    // an unrelated change must not rewrite 41.237 to 41.24.
+    //
+    // Resolved in plain statements, not inline in the object below: an
+    // optional chain and a `??` nested inside another `??` is a shape the
+    // React Compiler refuses outright ("Unexpected terminal kind `logical`
+    // for logical test block"), and that refusal fails the native bundle
+    // while typecheck, lint and the unit tests all stay green.
+    const storedTotal = record === null ? undefined : record.totalCost;
+    const seededTotal = seed === null ? null : seed.totalCost;
+    const keptTotal = storedMoneyValue(storedTotal, enteredTotal, seededTotal, effectiveTotal);
+    const totalToStore = keptTotal === undefined ? effectiveTotal : keptTotal;
+
     const payload = {
       date: dateISO,
       odometer,
       volume,
       pricePerUnit: price,
-      totalCost: effectiveTotal,
+      totalCost: totalToStore,
       notes: notes.trim(),
       tripId: tripId ?? undefined,
       station: stationInput.trim() === "" ? undefined : stationInput.trim(),

@@ -24,6 +24,8 @@ import { formatNumber, parseLocalizedNumber, sameNumber } from "@/utils/localeNu
 import { confirmDestructive } from "@/utils/confirm";
 import { useDismiss } from "@/hooks/useDismiss";
 import { formatDecimal, formatPlain } from "@/utils/intl";
+import { deriveChain } from "@/utils/analytics";
+import { moneySeed, storedMoneyValue } from "@/utils/formRules";
 
 /**
  * A trip is a named run of fill-ups. The record carries its own odometers and
@@ -87,8 +89,9 @@ function TripForm({ trip }: { trip: Trip | null }) {
   const { bottom } = useScreenInsets({ presentation: "sheet" });
   const icon = useIconName();
 
-  const { chain } = useFuel();
-  const { addTrip, updateTrip, endTrip, activeVehicle, activeVehicleId, unitSystem } = useSettings();
+  const { chain, allFillUps } = useFuel();
+  const { addTrip, updateTrip, endTrip, activeVehicle, activeVehicleId, unitSystem, vehicles } =
+    useSettings();
   // format = a total the user paid; code so the cost field can say which
   // currency the number under the user's fingers is meant to be.
   const { format, code } = useMoney();
@@ -118,6 +121,13 @@ function TripForm({ trip }: { trip: Trip | null }) {
   const [endInput, setEndInput] = useState(() =>
     seedEnd === null ? "" : formatNumber(seedEnd),
   );
+  // Seeded at the stored value's own precision, the way the vehicle form
+  // seeds the tank size: a fixed two decimals rounds a stored 10.999 to
+  // "11.00", which compared dirty against the raw value and would have
+  // saved the rounded number. `costSeedValue` is the value the seed actually
+  // represents, which is what the dirty check compares against.
+  const costSeed = trip?.cost !== undefined ? moneySeed(trip.cost) : null;
+  const costSeedValue = costSeed?.value;
   const [costInput, setCostInput] = useState(() =>
     // formatNumber, not String(). String() always emits a period, and the
     // locale parser reads that period as a group separator in every
@@ -125,7 +135,7 @@ function TripForm({ trip }: { trip: Trip | null }) {
     // and came back as 125, a ten-fold inflation of the money the user
     // actually spent. The trip cost field covers tolls and parking, so this
     // is money the user is tracking to the cent.
-    trip?.cost === undefined ? "" : formatNumber(trip.cost, 2),
+    costSeed === null ? "" : formatNumber(costSeed.value, costSeed.digits),
   );
   const [notes, setNotes] = useState(() => trip?.notes ?? "");
   const [attempted, setAttempted] = useState(false);
@@ -140,12 +150,30 @@ function TripForm({ trip }: { trip: Trip | null }) {
   const distLabel = distanceLabel(unitSystem);
   const isActive = trip === null || trip.endedAt === undefined;
 
+  /**
+   * The vehicle this form is about. An edit belongs to the trip's vehicle,
+   * which need not be the active one — a link or a web URL can open another
+   * vehicle's trip — so the subtitle names it and "Use latest" reads its
+   * fill-ups, not the active vehicle's.
+   */
+  const tripVehicle = trip !== null ? (vehicles.find((v) => v.id === trip.vehicleId) ?? null) : null;
+  const subtitleVehicle = trip !== null ? tripVehicle : activeVehicle;
+
   // The vehicle's most recent reading, in display units — the common answer to
-  // "where was the odometer when the trip started".
+  // "where was the odometer when the trip started". For an edit that is the
+  // trip vehicle's own latest reading, derived from all fill-ups because the
+  // context's chain only ever holds the active vehicle's.
   const latestOdometer = useMemo(() => {
+    if (trip !== null) {
+      const own = deriveChain(
+        allFillUps.filter((f) => f.vehicleId === trip.vehicleId),
+        unitSystem,
+      );
+      return own.length === 0 ? null : own[own.length - 1].odometer;
+    }
     if (chain.length === 0) return null;
     return chain[chain.length - 1].odometer;
-  }, [chain]);
+  }, [trip, allFillUps, chain, unitSystem]);
 
   const startOdometer = useMemo(() => parseLocalizedNumber(startInput), [startInput]);
   const endOdometer = useMemo(() => parseLocalizedNumber(endInput), [endInput]);
@@ -187,10 +215,10 @@ function TripForm({ trip }: { trip: Trip | null }) {
       // reason the fields were seeded from them.
       !sameNumber(startInput, seedStart ?? undefined) ||
       !sameNumber(endInput, seedEnd ?? undefined) ||
-      !sameNumber(costInput, trip.cost) ||
+      !sameNumber(costInput, costSeedValue) ||
       notes !== (trip.notes ?? "")
     );
-  }, [settled, trip, seedStart, seedEnd, name, startInput, endInput, costInput, notes]);
+  }, [settled, trip, seedStart, seedEnd, costSeedValue, name, startInput, endInput, costInput, notes]);
 
   usePreventRemove(dirty, ({ data }) => {
     const action = data.action;
@@ -254,7 +282,9 @@ function TripForm({ trip }: { trip: Trip | null }) {
       startUnitSystem: start.unit,
       endOdometer: end.value,
       endUnitSystem: end.unit,
-      cost: cost ?? undefined,
+      // An untouched cost still holds its seed, so write the stored amount
+      // back exactly rather than the rounded number the seed displays.
+      cost: storedMoneyValue(trip?.cost, cost, costSeedValue ?? null, cost),
       notes: notes.trim() === "" ? undefined : notes.trim(),
     };
   }
@@ -298,7 +328,9 @@ function TripForm({ trip }: { trip: Trip | null }) {
     );
   }
 
-  if (activeVehicle === null) {
+  // Only creating needs an active vehicle. An existing trip carries its own
+  // vehicle, so with none active it can still be opened and edited.
+  if (!isEditing && activeVehicle === null) {
     return (
       <View style={[styles.centered, { backgroundColor: theme.colors.background }]}>
         <EmptyState
@@ -327,7 +359,7 @@ function TripForm({ trip }: { trip: Trip | null }) {
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
       <SheetBar
         title={isEditing ? "Edit Trip" : "New Trip"}
-        subtitle={`${activeVehicle.name} · ${unitSystem === "imperial" ? "miles" : "kilometres"}`}
+        subtitle={`${subtitleVehicle?.name ?? "This vehicle"} · ${unitSystem === "imperial" ? "miles" : "kilometres"}`}
         onCancel={handleCancel}
         onSave={() => commit(false)}
       />
@@ -440,7 +472,7 @@ function TripForm({ trip }: { trip: Trip | null }) {
         <FieldGroup>
           <FieldRow>
             <Field
-              label="Cost"
+              label="Other costs"
               suffix={moneyLabel(code)}
               value={costInput}
               onChangeText={setCostInput}
@@ -451,7 +483,7 @@ function TripForm({ trip }: { trip: Trip | null }) {
               inputRef={costRef}
               hint={
                 cost === null
-                  ? "Tolls, parking, and anything else the trip cost you."
+                  ? "Tolls, parking and anything else. Fuel you assign to this trip is added on its own."
                   : `Recorded as ${format(cost)}.`
               }
             />

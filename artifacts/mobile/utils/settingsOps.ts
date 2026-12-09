@@ -27,6 +27,24 @@ function resolveActiveVehicleId(
 }
 
 /**
+ * The active vehicle a caller asked for, under the same rule.
+ *
+ * The setter is no way round it: storing an archived vehicle's id as active
+ * ran everything on a hidden vehicle until the next cold start silently
+ * switched away. So a requested archived (or unknown) id resolves through
+ * `resolveActiveVehicleId` to the fallback. An explicit null — no vehicle —
+ * is honoured as asked: clearing a selection is a legitimate request,
+ * whereas an archived id is never usable while a non-archived vehicle exists.
+ */
+export function resolveRequestedActiveVehicleId(
+  vehicles: PersistedSettings["vehicles"],
+  requestedId: string | null,
+): string | null {
+  if (requestedId === null) return null;
+  return resolveActiveVehicleId(vehicles, requestedId);
+}
+
+/**
  * Deletes a vehicle and everything recorded against it.
  *
  * Trips, reminders and service records carry the vehicle id too, and

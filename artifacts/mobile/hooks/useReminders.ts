@@ -133,13 +133,15 @@ export function useNotificationPermission() {
 }
 
 export function useReminders() {
-  const { chain, stats } = useFuel();
+  const { chain, stats, loading: fuelLoading, loadFailed: fuelLoadFailed } = useFuel();
   const {
     unitSystem,
     remindersEnabled,
     reminderDaysBefore,
     activeVehicle,
     currency,
+    loading: settingsLoading,
+    loadFailed: settingsLoadFailed,
   } = useSettings();
   const [permission, setPermission] = useState<PermissionState>("unknown");
   const scheduledRef = useRef<string | null>(null);
@@ -159,6 +161,10 @@ export function useReminders() {
   }, []);
 
   useEffect(() => {
+    // Nothing is touched while either store is loading or failed to load:
+    // on a cold start the defaults would cancel the notification a previous
+    // launch armed, and after a failed read nothing would re-arm it.
+    if (fuelLoading || settingsLoading || fuelLoadFailed || settingsLoadFailed) return;
     if (Platform.OS === "web") return;
 
     let cancelled = false;
@@ -261,6 +267,10 @@ export function useReminders() {
     activeVehicle?.id,
     currency,
     chain,
+    fuelLoading,
+    fuelLoadFailed,
+    settingsLoading,
+    settingsLoadFailed,
   ]);
 
   /** True when the user asked for reminders and we can actually deliver them. */

@@ -29,6 +29,7 @@ import { formatNumber } from "@/utils/localeNumber";
 import {
   mergeSettings,
   removeVehicle,
+  resolveRequestedActiveVehicleId,
   setVehicleArchivedIn,
 } from "@/utils/settingsOps";
 import {
@@ -281,9 +282,17 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     },
     [update],
   );
+  // Resolved through the pure rule, never stored raw: an archived vehicle
+  // must not become active through this setter while a usable one exists,
+  // or everything would run on the hidden vehicle until the next cold
+  // start silently switched back.
   const setActiveVehicleId = useCallback(
-    (activeVehicleId: string | null) => update({ activeVehicleId }),
-    [update],
+    (activeVehicleId: string | null) =>
+      commitSettings((prev) => ({
+        ...prev,
+        activeVehicleId: resolveRequestedActiveVehicleId(prev.vehicles, activeVehicleId),
+      })),
+    [commitSettings],
   );
   const setRemindersEnabled = useCallback(
     (remindersEnabled: boolean) => update({ remindersEnabled }),

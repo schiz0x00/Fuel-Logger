@@ -25,6 +25,7 @@ import { volumeFullLabel, type UnitSystem } from "@/utils/units";
 import { formatNumber, parseLocalizedNumber, sameNumber } from "@/utils/localeNumber";
 import { confirmDestructive } from "@/utils/confirm";
 import { tankSizeInputInvalid, tankSizeSeed } from "@/utils/formRules";
+import { describeVehicleDelete } from "@/utils/vehicleDelete";
 import { useDismiss } from "@/hooks/useDismiss";
 
 /**
@@ -223,6 +224,9 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
     activeVehicleId,
     vehicles,
     unitSystem,
+    trips,
+    maintenanceReminders,
+    maintenanceRecords,
   } = useSettings();
   const { allFillUps, deleteFillUpsForVehicle, loading: fuelLoading } = useFuel();
 
@@ -410,11 +414,34 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
     return n;
   }, [allFillUps, vehicle]);
 
+  // The same counted description the Settings screen confirms with: trips,
+  // reminders and service records carry this vehicle's id too, so a vehicle
+  // with no fill-ups can still have three kinds of record to lose, and one
+  // with none of any kind must not be told it has them.
+  const deleteDescription = useMemo(() => {
+    if (!vehicle) return null;
+    return describeVehicleDelete({
+      fillUps: fillUpCount,
+      trips: trips.filter((t) => t.vehicleId === vehicle.id).length,
+      reminders: maintenanceReminders.filter(
+        (r) => r.vehicleId === vehicle.id,
+      ).length,
+      serviceRecords: maintenanceRecords.filter(
+        (r) => r.vehicleId === vehicle.id,
+      ).length,
+    });
+  }, [vehicle, fillUpCount, trips, maintenanceReminders, maintenanceRecords]);
+  const deleteSubtitle = fuelLoading
+    ? "Loading fill-ups…"
+    : deleteDescription === null
+      ? ""
+      : `${deleteDescription.message} Archiving is the safer option.`;
+
   const requestDelete = () => {
     // Until the fill-up history has loaded the count below is a guess, and
     // confirming would cascade against an empty list.
-    if (!vehicle || fuelLoading) return;
-    const count = `${fillUpCount} ${fillUpCount === 1 ? "fill-up" : "fill-ups"}`;
+    if (!vehicle || fuelLoading || deleteDescription === null) return;
+    const described = deleteDescription;
     const isLast = vehicles.length === 1;
 
     const performDelete = () => {
@@ -441,7 +468,9 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
     if (!isLast) {
       setConfirm({
         title: `Delete “${vehicle.name}”?`,
-        message: `This deletes the vehicle, the ${count} recorded against it, and its trips, reminders and service history. There is no way back from inside Fuel Logger. Archiving keeps everything and just hides the vehicle from the picker.`,
+        message: described.hasDependents
+          ? `${described.message} Archiving keeps everything and just hides the vehicle from the picker.`
+          : described.message,
         confirmLabel: "Delete",
         destructive: true,
         onConfirm: performDelete,
@@ -465,13 +494,17 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
 
     setConfirm({
       title: "This is your only vehicle",
-      message: `Deleting “${vehicle.name}” deletes its ${count}, and its trips, reminders and service history, too. Every screen will read as empty, and there is no way back from inside Fuel Logger. Archiving does the same job without any of that.`,
+      message: described.hasDependents
+        ? `${described.message} Every screen will read as empty. Archiving does the same job without any of that.`
+        : `${described.message} Every screen will read as empty, and deleting the vehicle itself cannot be undone from inside Fuel Logger. Archiving does the same job without any of that.`,
       confirmLabel: "Continue",
       destructive: true,
       onConfirm: () => {
         setConfirm({
           title: `Permanently delete “${vehicle.name}”?`,
-          message: `This deletes the vehicle, the ${count} recorded against it, and its trips, reminders and service history. This cannot be undone from inside Fuel Logger.`,
+          message: described.hasDependents
+            ? described.message
+            : `${described.message} Deleting the vehicle itself cannot be undone from inside Fuel Logger.`,
           confirmLabel: "Delete",
           destructive: true,
           onConfirm: performDelete,
@@ -677,27 +710,31 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
 
         {isEditing && vehicle ? (
           <FormGroup title="This vehicle">
-            <ActionRow
-              first
-              title="Set as active vehicle"
-              subtitle={
-                activeVehicleId === vehicle.id
-                  ? "Already the active vehicle"
-                  : "Dashboard, history and stats follow the active vehicle"
-              }
-              icon={sym("checkmark.circle", "check-circle")}
-              disabled={activeVehicleId === vehicle.id}
-              onPress={() => {
-                // Save pending edits first: dismissing without them dropped
-                // a rename the user had just typed.
-                if (!persistVehicle()) return;
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                setActiveVehicleId(vehicle.id);
-                settledRef.current = true;
-                setSettled(true);
-                dismiss();
-              }}
-            />
+            {/* An archived vehicle is never offered as active: un-archiving
+                below is the way back into the picker (and the active slot). */}
+            {archived ? null : (
+              <ActionRow
+                first
+                title="Set as active vehicle"
+                subtitle={
+                  activeVehicleId === vehicle.id
+                    ? "Already the active vehicle"
+                    : "Dashboard, history and stats follow the active vehicle"
+                }
+                icon={sym("checkmark.circle", "check-circle")}
+                disabled={activeVehicleId === vehicle.id}
+                onPress={() => {
+                  // Save pending edits first: dismissing without them dropped
+                  // a rename the user had just typed.
+                  if (!persistVehicle()) return;
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  setActiveVehicleId(vehicle.id);
+                  settledRef.current = true;
+                  setSettled(true);
+                  dismiss();
+                }}
+              />
+            )}
             <ActionRow
               title={archived ? "Restore this vehicle" : "Archive this vehicle"}
               subtitle={
@@ -717,11 +754,7 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
             />
             <ActionRow
               title="Delete this vehicle"
-              subtitle={
-                fuelLoading
-                  ? "Loading fill-ups…"
-                  : `${fillUpCount} ${fillUpCount === 1 ? "fill-up" : "fill-ups"}, and its trips, reminders and service history, will be deleted. Archiving is the safer option.`
-              }
+              subtitle={deleteSubtitle}
               icon={sym("trash", "trash-2")}
               destructive
               disabled={fuelLoading}

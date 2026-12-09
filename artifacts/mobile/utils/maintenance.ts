@@ -23,11 +23,13 @@ export function getMaintenanceStatus(
   reminder: MaintenanceReminder,
   currentOdometer: number | null,
   currentOdoUnitSystem: UnitSystem,
+  now: number = Date.now(),
 ): MaintenanceStatusInfo {
   const [due] = evaluateReminders(
     [reminder],
     currentOdometer,
     currentOdoUnitSystem,
+    now,
   );
   return due;
 }

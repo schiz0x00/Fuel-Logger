@@ -98,6 +98,22 @@ export function guessUnitSystemFromLocale(
   tag: string | undefined | null,
 ): UnitSystem {
   if (!tag) return "metric";
-  const region = tag.split(/[-_]/).pop()?.toUpperCase() ?? "";
-  return IMPERIAL_REGIONS.has(region) ? "imperial" : "metric";
+  // The region is the first 2-letter alphabetic (or 3-digit) subtag after
+  // the language — not the last subtag, which may be a variant ("POSIX" in
+  // en-US-POSIX) or an extension value ("latn" in en-US-u-nu-latn), either
+  // of which resolves a US user to metric. A 4-letter subtag is a script
+  // (sr-Latn-RS: the region is RS, after the script), and a single letter
+  // opens an extension singleton, past which no region can follow.
+  const subtags = tag.split(/[-_]/);
+  for (let i = 1; i < subtags.length; i++) {
+    const subtag = subtags[i];
+    if (subtag.length === 1) break;
+    if (/^[A-Za-z]{4}$/.test(subtag)) continue;
+    if (/^[A-Za-z]{2}$/.test(subtag) || /^\d{3}$/.test(subtag)) {
+      return IMPERIAL_REGIONS.has(subtag.toUpperCase())
+        ? "imperial"
+        : "metric";
+    }
+  }
+  return "metric";
 }

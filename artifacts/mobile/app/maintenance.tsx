@@ -299,16 +299,6 @@ interface DueCopy {
   word: string;
 }
 
-const MS_PER_DAY = 86_400_000;
-
-function addMonths(iso: string, months: number): Date | null {
-  const start = new Date(`${iso}T00:00:00`);
-  if (Number.isNaN(start.getTime())) return null;
-  const out = new Date(start.getTime());
-  out.setMonth(out.getMonth() + months);
-  return out;
-}
-
 /**
  * `Date#toLocaleDateString(locales, options)` builds a fresh
  * `Intl.DateTimeFormat` on every call and discards it: 0.027 ms per date,
@@ -380,6 +370,12 @@ function totalClause(
  * One line describing when a service is next due. Whichever of distance and
  * calendar comes first wins, because that is the one that will actually catch
  * the user out.
+ *
+ * Both triggers are read off the one shared result, `evaluateReminders`:
+ * the distance fields and the calendar fields (`nextDueDate`,
+ * `daysUntilDue`, already counted in whole local calendar days there).
+ * This screen only words them — it no longer computes a second calendar
+ * due date of its own that the dashboard could disagree with.
  */
 function dueCopy(
   reminder: MaintenanceReminder,
@@ -389,76 +385,60 @@ function dueCopy(
 ): DueCopy {
   const distLabel = distanceLabel(reminder.unitSystem);
 
-  const distance = getMaintenanceStatus(reminder, currentOdometer, unitSystem);
+  const service = getMaintenanceStatus(reminder, currentOdometer, unitSystem, now);
   const distanceLine: DueCopy | null =
-    distance.remaining === null
+    service.remaining === null
       ? null
-      : distance.remaining <= 0
+      : service.remaining <= 0
         ? {
-            label: `${Math.abs(distance.remaining).toFixed(0)} ${distLabel} overdue`,
+            label: `${formatPlain(Math.round(Math.abs(service.remaining)))} ${distLabel} overdue`,
             tone: "bad",
             word: "Overdue",
           }
-        : distance.status === "due_soon"
+        : service.status === "due_soon" && service.dueBy === "distance"
           ? {
-              label: `${distance.remaining.toFixed(0)} ${distLabel} remaining`,
+              label: `${formatPlain(Math.round(service.remaining))} ${distLabel} remaining`,
               tone: "warning",
               word: "Due soon",
             }
           : {
-              label: `${distance.remaining.toFixed(0)} ${distLabel} remaining`,
+              label: `${formatPlain(Math.round(service.remaining))} ${distLabel} remaining`,
               tone: "good",
               word: "OK",
             };
 
   let calendarLine: DueCopy | null = null;
-  if (reminder.intervalMonths !== undefined && reminder.lastServiceDate) {
-    const next = addMonths(reminder.lastServiceDate, reminder.intervalMonths);
-    if (next !== null) {
-      // Calendar days, not elapsed milliseconds. `next` is local midnight of
-      // the due date and `now` is the current instant, so subtracting them
-      // directly yields a fraction of a day: a service due today reads as -1
-      // and a service due tomorrow reads as 0. Both sides are anchored to
-      // local midnight first; `Math.round` absorbs the 23- and 25-hour days at
-      // a DST boundary.
-      const nowDate = new Date(now);
-      const startOfNext = new Date(next.getFullYear(), next.getMonth(), next.getDate());
-      const startOfToday = new Date(
-        nowDate.getFullYear(),
-        nowDate.getMonth(),
-        nowDate.getDate(),
-      );
-      const days = Math.round((startOfNext.getTime() - startOfToday.getTime()) / MS_PER_DAY);
-      calendarLine =
-        days < 0
+  if (service.nextDueDate !== null && service.daysUntilDue !== null) {
+    const days = service.daysUntilDue;
+    calendarLine =
+      days < 0
+        ? {
+            label: `${formatPlain(Math.abs(days))} ${Math.abs(days) === 1 ? "day" : "days"} past due by date`,
+            tone: "bad",
+            word: "Overdue",
+          }
+        : days <= 14
           ? {
-              label: `${Math.abs(days)} ${Math.abs(days) === 1 ? "day" : "days"} past due by date`,
-              tone: "bad",
-              word: "Overdue",
+              // "Due now", not "Overdue": the label says the service is
+              // still in the future, and the word has to agree with it.
+              label:
+                days === 0
+                  ? "Due today"
+                  : `Due in ${formatPlain(days)} ${days === 1 ? "day" : "days"}`,
+              tone: "warning",
+              word: "Due now",
             }
-          : days <= 14
+          : days <= 30
             ? {
-                // "Due now", not "Overdue": the label says the service is
-                // still in the future, and the word has to agree with it.
-                label:
-                  days === 0
-                    ? "Due today"
-                    : `Due in ${days} ${days === 1 ? "day" : "days"}`,
+                label: `Due in ${formatPlain(days)} days`,
                 tone: "warning",
-                word: "Due now",
+                word: "Due soon",
               }
-            : days <= 30
-              ? {
-                  label: `Due in ${days} days`,
-                  tone: "warning",
-                  word: "Due soon",
-                }
-              : {
-                  label: `Due ${formatDate(localIso(next))}`,
-                  tone: "good",
-                  word: "OK",
-                };
-    }
+            : {
+                label: `Due ${formatDate(service.nextDueDate)}`,
+                tone: "good",
+                word: "OK",
+              };
   }
 
   // Whichever is more urgent wins. An unknown distance reading is not a reason
@@ -812,21 +792,6 @@ const DEFAULT_INTERVAL: Record<UnitSystem, number> = {
   imperial: 5000,
   metric: 8000,
 };
-
-/**
- * YYYY-MM-DD for an instant, from LOCAL getters.
- *
- * `toISOString().slice(0, 10)` is the trap: it is UTC, so for the last hours
- * of the day across the Americas it returns tomorrow, and a service logged
- * "today" was stored dated tomorrow. This is the mirror image of the
- * `parseIsoDate` trap, and the reason `parseIsoDate` reads YYYY-MM-DD back as
- * local midnight.
- */
-function localIso(date: Date): string {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(
-    date.getDate(),
-  ).padStart(2, "0")}`;
-}
 
 export default function MaintenanceScreen() {
   const theme = useTheme();

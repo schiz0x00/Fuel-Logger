@@ -235,7 +235,7 @@ export function describeTrend(
     return {
       direction: "flat",
       glyph: "=",
-      text: `Level with your average of ${baseline.toFixed(1)} ${unit}`,
+      text: `Level with your average of ${number(baseline, 1)} ${unit}`,
       improving: true,
     };
   }
@@ -244,7 +244,7 @@ export function describeTrend(
   return {
     direction: up ? "up" : "down",
     glyph: up ? "▲" : "▼",
-    text: `${up ? "Above" : "Below"} your average of ${baseline.toFixed(1)} ${unit} by ${number(
+    text: `${up ? "Above" : "Below"} your average of ${number(baseline, 1)} ${unit} by ${number(
       Math.abs(delta) * 100,
       1,
     )}%`,

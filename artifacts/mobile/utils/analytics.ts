@@ -8,6 +8,7 @@ import {
   type UnitSystem,
   convertDistance,
   convertVolume,
+  isHigherBetter,
   l100kmToMpg,
 } from "@/utils/units";
 import { formatShortMonth } from "@/utils/intl";
@@ -156,6 +157,46 @@ export function todayIso(now: Date = new Date()): string {
   const month = String(now.getMonth() + 1).padStart(2, "0");
   const day = String(now.getDate()).padStart(2, "0");
   return `${now.getFullYear()}-${month}-${day}`;
+}
+
+/**
+ * The calendar date `months` whole months after a stored date, or null when
+ * the stored date does not exist.
+ *
+ * Local Y/M/D throughout, never an instant: a stored date is a calendar date
+ * (domain rule 4). Two traps are handled here rather than left to `Date`:
+ *
+ * - Month-end rollover. `setMonth(+1)` on 31 January lands on 3 March,
+ *   because February has no 31st to land on. Adding a month to the 31st
+ *   must clamp to the last day of the target month (28 February, or 29th in
+ *   a leap year), not spill into the month after.
+ * - Impossible dates. `new Date(2026, 1, 30)` silently becomes 2 March, so
+ *   a stored "2026-02-30" would produce a plausible-looking due date a
+ *   month late. A date that does not exist yields no date at all.
+ *
+ * A fractional month count is rounded to the nearest whole month, minimum
+ * one: an interval of half a month is a month, and zero months is not an
+ * interval anyone can be due under.
+ */
+export function addMonths(iso: string, months: number): Date | null {
+  if (!Number.isFinite(months)) return null;
+  const m = ISO_DATE.exec(iso);
+  const start = parseIsoDate(iso);
+  if (!m || !start) return null;
+  if (
+    start.getFullYear() !== Number(m[1]) ||
+    start.getMonth() !== Number(m[2]) - 1 ||
+    start.getDate() !== Number(m[3])
+  ) {
+    return null;
+  }
+  const whole = Math.max(1, Math.round(months));
+  const total = start.getFullYear() * 12 + start.getMonth() + whole;
+  const year = Math.floor(total / 12);
+  const month = total % 12;
+  const lastDay = new Date(year, month + 1, 0).getDate();
+  const day = Math.min(start.getDate(), lastDay);
+  return new Date(year, month, day);
 }
 
 function timeOf(date: string): number {
@@ -353,6 +394,39 @@ function isOdometerReset(current: number, previous: number): boolean {
 }
 
 /**
+ * The distance the chain actually covers, across odometer resets.
+ *
+ * `last - first` is the lifetime distance only while the odometer counts
+ * up monotonically. After a reset to zero (50,000 -> 50,200 -> 100 -> 400)
+ * that subtraction goes negative and clamps to zero, which silently
+ * erases a whole history: cost-per-distance becomes null and the forecast
+ * reports "not enough data" for four records.
+ *
+ * So the chain is walked in segments. A reading below the previous one
+ * that `isOdometerReset` calls a reset closes the current segment and
+ * starts a new one at that reading. A backwards reading that is NOT a
+ * reset — a small correction — neither closes the segment nor adds
+ * distance: the segment simply continues from its start. With no reset
+ * in the history this is exactly last-minus-first, so nothing else moves.
+ */
+export function trackedDistance(chain: DerivedFillUp[]): number {
+  if (chain.length === 0) return 0;
+  let total = 0;
+  let segmentStart = chain[0].odometer;
+  let previous = chain[0].odometer;
+  for (let i = 1; i < chain.length; i++) {
+    const current = chain[i].odometer;
+    if (current < previous && isOdometerReset(current, previous)) {
+      total += Math.max(0, previous - segmentStart);
+      segmentStart = current;
+    }
+    previous = current;
+  }
+  total += Math.max(0, previous - segmentStart);
+  return total;
+}
+
+/**
  * The price per unit actually paid, in the record's own unit system.
  *
  * `totalCost / volume` — the money that left the account over what went in
@@ -443,13 +517,24 @@ export function trustedAverageFillDistance(
 ): number | null {
   const gaps: number[] = [];
   let previousOdometer: number | null = null;
+  let previousTrusted = false;
   for (const d of chain) {
-    if (!d.isFullTank || d.isAnomaly) continue;
-    if (previousOdometer !== null) {
+    if (!d.isFullTank) continue;
+    // A reset tank is flagged, but its odometer is the new baseline the
+    // rest of the history is measured from, so a gap measured FROM it is
+    // real. A history anomaly's odometer may be the wrong reading itself,
+    // so neither adjacent gap counts. Either way the previous reading
+    // advances on EVERY full tank: skipping an anomalous tank without
+    // advancing would measure the next gap across two tanks (600 instead
+    // of 300), and skipping a reset would make the first gap after it
+    // negative and lose it.
+    const trusted = !d.isAnomaly || d.anomalyReason === "odometer_reset";
+    if (previousOdometer !== null && trusted && previousTrusted) {
       const gap = d.odometer - previousOdometer;
       if (gap > 1) gaps.push(gap);
     }
     previousOdometer = d.odometer;
+    previousTrusted = trusted;
   }
   if (gaps.length < MIN_INTERVALS_FOR_AN_AVERAGE) return null;
   return gaps.reduce((a, b) => a + b, 0) / gaps.length;
@@ -636,16 +721,15 @@ export function computeStats(
     }
   }
 
-  const totalDistance =
-    derived.length > 1
-      ? Math.max(0, derived[derived.length - 1].odometer - derived[0].odometer)
-      : 0;
+  const totalDistance = trackedDistance(derived);
 
-  const first = derived[0];
   const last = derived[derived.length - 1];
   const lastEfficiency =
     efficiencies.length > 0 ? efficiencies[efficiencies.length - 1] : null;
-  const daysSince = first.timestamp <= now ? (now - last.timestamp) / MS_PER_DAY : null;
+  // Guards on the LAST record: the first being in the past says nothing
+  // about the latest fill-up, and a future-dated latest record would
+  // otherwise clamp to a confident "0 days since".
+  const daysSince = last.timestamp <= now ? (now - last.timestamp) / MS_PER_DAY : null;
 
   const averageEfficiency =
     measuredFuel > 0
@@ -659,10 +743,25 @@ export function computeStats(
   return {
     averageEfficiency: averageEfficiency === null ? null : round(averageEfficiency),
     lastEfficiency: lastEfficiency === null ? null : round(lastEfficiency),
+    // "Best" is the end of the scale that is good in the display unit:
+    // the largest mpg, or the smallest L/100km. Taking max/min blindly
+    // swapped the two for every metric user.
     bestEfficiency:
-      efficiencies.length === 0 ? null : round(Math.max(...efficiencies)),
+      efficiencies.length === 0
+        ? null
+        : round(
+            isHigherBetter(displayUnit)
+              ? Math.max(...efficiencies)
+              : Math.min(...efficiencies),
+          ),
     worstEfficiency:
-      efficiencies.length === 0 ? null : round(Math.min(...efficiencies)),
+      efficiencies.length === 0
+        ? null
+        : round(
+            isHigherBetter(displayUnit)
+              ? Math.min(...efficiencies)
+              : Math.max(...efficiencies),
+          ),
     medianEfficiency:
       efficiencies.length === 0 ? null : round(median(efficiencies)),
     totalSpent,
@@ -958,15 +1057,21 @@ export function summariseStations(
   derived: DerivedFillUp[],
   limit = 8,
 ): StationSummary[] {
+  // Keyed by the trimmed lower-case name — the same key
+  // `stationPriceHistory` matches on — so "Shell" and "shell" are one
+  // station, not two cards carrying the same trend. The first-seen
+  // trimmed spelling is the one displayed.
   const map = new Map<
     string,
-    { vols: number[]; costs: number[]; prices: number[]; fullVols: number[]; fullPrices: number[] }
+    { station: string; vols: number[]; costs: number[]; prices: number[]; fullVols: number[]; fullPrices: number[] }
   >();
 
   for (const d of derived) {
     const name = d.fillUp.station?.trim();
     if (!name) continue;
-    const entry = map.get(name) ?? {
+    const key = name.toLowerCase();
+    const entry = map.get(key) ?? {
+      station: name,
       vols: [],
       costs: [],
       prices: [],
@@ -987,11 +1092,11 @@ export function summariseStations(
       entry.fullVols.push(d.volume);
       entry.fullPrices.push(d.effectivePricePerUnit);
     }
-    map.set(name, entry);
+    map.set(key, entry);
   }
 
   const out: StationSummary[] = [];
-  for (const [station, { vols, costs, prices, fullVols, fullPrices }] of map) {
+  for (const { station, vols, costs, prices, fullVols, fullPrices } of map.values()) {
     const totalVolume = vols.reduce((a, b) => a + b, 0);
     const totalCost = costs.reduce((a, b) => a + b, 0);
     if (totalVolume <= 0) continue;
@@ -1024,13 +1129,18 @@ export function summariseStations(
 export function summariseGrades(
   derived: DerivedFillUp[],
 ): { grade: FuelGrade; count: number; totalVolume: number; avgPricePerUnit: number }[] {
-  const map = new Map<FuelGrade, { volume: number; cost: number; count: number }>();
+  // Volume-weighted over `effectivePricePerUnit` — the price actually
+  // paid (domain rule 6), not raw totalCost over volume. A zero total
+  // falls back to the keypad price inside `effectivePricePerUnit`, so
+  // summing raw totals here would drag a grade carrying one zero-total
+  // fill-up to half its real price while every other screen disagrees.
+  const map = new Map<FuelGrade, { volume: number; weightedPrice: number; count: number }>();
   for (const d of derived) {
     const grade = d.fillUp.fuelGrade;
     if (!grade) continue;
-    const e = map.get(grade) ?? { volume: 0, cost: 0, count: 0 };
+    const e = map.get(grade) ?? { volume: 0, weightedPrice: 0, count: 0 };
     e.volume += d.volume;
-    e.cost += Number.isFinite(d.fillUp.totalCost) ? d.fillUp.totalCost : 0;
+    e.weightedPrice += d.effectivePricePerUnit * d.volume;
     e.count += 1;
     map.set(grade, e);
   }
@@ -1039,7 +1149,7 @@ export function summariseGrades(
       grade,
       count: e.count,
       totalVolume: round(e.volume, 2),
-      avgPricePerUnit: e.volume > 0 ? round(e.cost / e.volume, 3) : 0,
+      avgPricePerUnit: e.volume > 0 ? round(e.weightedPrice / e.volume, 3) : 0,
     }))
     .sort((a, b) => b.totalVolume - a.totalVolume);
 }
@@ -1066,10 +1176,7 @@ export function computeOwnership(
     (s, r) => s + (Number.isFinite(r.cost) ? (r.cost as number) : 0),
     0,
   );
-  const totalDistance =
-    derived.length > 1
-      ? Math.max(0, derived[derived.length - 1].odometer - derived[0].odometer)
-      : 0;
+  const totalDistance = trackedDistance(derived);
   return {
     fuel: round(fuel, 2),
     maintenance: round(maintenance, 2),
@@ -1087,41 +1194,138 @@ export interface DueService extends MaintenanceReminder {
   remaining: number | null;
   percentUsed: number | null;
   nextDueOdometer: number;
+  /**
+   * The next calendar due date as a YYYY-MM-DD calendar date, or null when
+   * the reminder carries no usable calendar trigger. A date that does not
+   * exist (2026-02-30) yields null rather than a rolled-over date — there
+   * is no calendar promise to report.
+   */
+  nextDueDate: string | null;
+  /**
+   * Whole calendar days from today until `nextDueDate` — negative when
+   * past due — or null with it. Both sides are local calendar dates, so
+   * "due today" is 0 however late in the day it is read.
+   */
+  daysUntilDue: number | null;
+  /** Which trigger produced `status`; null when neither can be read. */
+  dueBy: "distance" | "calendar" | null;
 }
 
+type DueStatus = DueService["status"];
+
+/** More urgent means a smaller rank; unknown is the least urgent of all. */
+const STATUS_RANK: Record<DueStatus, number> = {
+  overdue: 0,
+  due_soon: 1,
+  ok: 2,
+  unknown: 3,
+};
+
+/**
+ * The calendar trigger of a reminder, on the same thresholds the
+ * maintenance screen has always used: past the date is overdue, within
+ * 30 days is due soon (the first 14 of them "due now" in that screen's
+ * wording), beyond that it is fine. Both dates are local calendar
+ * dates — anchored to local midnight and rounded, so a 23- or 25-hour
+ * DST day still counts as one day.
+ */
+function calendarTrigger(
+  reminder: MaintenanceReminder,
+  now: number,
+): { nextDueDate: string | null; daysUntilDue: number | null; status: DueStatus | null } {
+  if (reminder.intervalMonths === undefined || !reminder.lastServiceDate) {
+    return { nextDueDate: null, daysUntilDue: null, status: null };
+  }
+  const next = addMonths(reminder.lastServiceDate, reminder.intervalMonths);
+  if (next === null) {
+    return { nextDueDate: null, daysUntilDue: null, status: null };
+  }
+  const nowDate = new Date(now);
+  const startOfToday = new Date(
+    nowDate.getFullYear(),
+    nowDate.getMonth(),
+    nowDate.getDate(),
+  );
+  const daysUntilDue = Math.round(
+    (next.getTime() - startOfToday.getTime()) / MS_PER_DAY,
+  );
+  const status: DueStatus =
+    daysUntilDue < 0 ? "overdue" : daysUntilDue <= 30 ? "due_soon" : "ok";
+  return { nextDueDate: todayIso(next), daysUntilDue, status };
+}
+
+/**
+ * The one due-status rule: distance and calendar combined.
+ *
+ * `status` is the MORE URGENT of the two triggers — whichever comes
+ * first is the one that will actually catch the user out — and `dueBy`
+ * says which one it was, so a screen can say WHY an item is due instead
+ * of showing a distance figure for an item that is overdue by date.
+ *
+ * An unknown distance reading is not a reason to hide a calendar
+ * deadline already in the past, so the calendar carries the status on
+ * its own when the odometer cannot be read. A reminder with no calendar
+ * fields behaves exactly as the distance-only rule always did.
+ */
 export function evaluateReminders(
   reminders: MaintenanceReminder[],
   currentOdometer: number | null,
   currentUnit: UnitSystem,
+  now: number = Date.now(),
 ): DueService[] {
   return reminders.map((reminder) => {
     const nextDueOdometer = reminder.lastServiceOdometer + reminder.intervalDistance;
-    if (currentOdometer === null) {
-      return { ...reminder, status: "unknown", remaining: null, percentUsed: null, nextDueOdometer };
+    const calendar = calendarTrigger(reminder, now);
+
+    let distanceStatus: DueStatus = "unknown";
+    let remaining: number | null = null;
+    let percentUsed: number | null = null;
+
+    if (currentOdometer !== null) {
+      const current = convertDistance(
+        currentOdometer,
+        currentUnit,
+        reminder.unitSystem,
+      );
+      const distanceRemaining = nextDueOdometer - current;
+      // A reading further ahead than the whole interval means the odometer was
+      // reset or the unit changed. Reporting that as "overdue" would be a lie, so
+      // treat it as unknown rather than crying wolf.
+      if (distanceRemaining <= reminder.intervalDistance) {
+        remaining = distanceRemaining;
+        const traveled = current - reminder.lastServiceOdometer;
+        percentUsed =
+          reminder.intervalDistance > 0
+            ? Math.min(100, Math.max(0, (traveled / reminder.intervalDistance) * 100))
+            : null;
+        distanceStatus =
+          remaining <= 0
+            ? "overdue"
+            : remaining <= reminder.intervalDistance * 0.15
+              ? "due_soon"
+              : "ok";
+      }
     }
-    const current = convertDistance(
-      currentOdometer,
-      currentUnit,
-      reminder.unitSystem,
-    );
-    const remaining = nextDueOdometer - current;
-    // A reading further ahead than the whole interval means the odometer was
-    // reset or the unit changed. Reporting that as "overdue" would be a lie, so
-    // treat it as unknown rather than crying wolf.
-    if (remaining > reminder.intervalDistance) {
-      return { ...reminder, status: "unknown", remaining: null, percentUsed: null, nextDueOdometer };
+
+    let status = distanceStatus;
+    let dueBy: DueService["dueBy"] = distanceStatus === "unknown" ? null : "distance";
+    if (
+      calendar.status !== null &&
+      STATUS_RANK[calendar.status] <= STATUS_RANK[distanceStatus]
+    ) {
+      status = calendar.status;
+      dueBy = "calendar";
     }
-    const traveled = current - reminder.lastServiceOdometer;
-    const percentUsed =
-      reminder.intervalDistance > 0
-        ? Math.min(100, Math.max(0, (traveled / reminder.intervalDistance) * 100))
-        : null;
-    const status =
-      remaining <= 0
-        ? "overdue"
-        : remaining <= reminder.intervalDistance * 0.15
-          ? "due_soon"
-          : "ok";
-    return { ...reminder, status, remaining, percentUsed, nextDueOdometer };
+
+    return {
+      ...reminder,
+      status,
+      remaining,
+      percentUsed,
+      nextDueOdometer,
+      nextDueDate: calendar.nextDueDate,
+      daysUntilDue: calendar.daysUntilDue,
+      dueBy,
+    };
   });
 }

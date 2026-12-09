@@ -94,12 +94,25 @@ export function normalizeFillUps(raw: unknown): FillUp[] {
 export function normalizeFillUpsWithReport(raw: unknown): NormalizeResult<FillUp> {
   const items: FillUp[] = [];
   const rejected: { index: number; reason: string }[] = [];
+  const seenIds = new Set<string>();
   if (!Array.isArray(raw)) return { items, rejected };
+
+  // Two records with one id are the same record twice — a backup merged
+  // into itself, say. Keeping both doubles their spend, and editing or
+  // deleting one hits both, so the first is kept and later ones reported.
+  const keep = (data: FillUp, index: number): void => {
+    if (seenIds.has(data.id)) {
+      rejected.push({ index, reason: "id: duplicate of an earlier record" });
+      return;
+    }
+    seenIds.add(data.id);
+    items.push(data);
+  };
 
   raw.forEach((item, index) => {
     const parsed = FillUpSchema.safeParse(item);
     if (parsed.success) {
-      items.push(parsed.data);
+      keep(parsed.data, index);
       return;
     }
     // A v1 backup carries the derived `efficiency` field. It is recomputed on
@@ -108,7 +121,7 @@ export function normalizeFillUpsWithReport(raw: unknown): NormalizeResult<FillUp
       const { efficiency: _ignored, ...rest } = item as Record<string, unknown>;
       const retry = FillUpSchema.safeParse(rest);
       if (retry.success) {
-        items.push(retry.data);
+        keep(retry.data, index);
         return;
       }
     }
@@ -124,11 +137,34 @@ export function normalizeFillUpsWithReport(raw: unknown): NormalizeResult<FillUp
 
 const vehicleSchema = z.object({
   id: z.string().min(1),
-  name: z.string().default(""),
-  make: z.string().default(""),
-  model: z.string().default(""),
-  year: z.string().default(""),
-  fuelType: z.enum(FUEL_TYPES).optional(),
+  // The text fields are informational too, so they get the tank-size
+  // treatment below: a bad value falls back to "" and the vehicle is kept.
+  // Only `id` is strict, because it is the key everything else points at.
+  name: z
+    .string()
+    .nullish()
+    .catch("")
+    .transform((v) => v ?? ""),
+  make: z
+    .string()
+    .nullish()
+    .catch("")
+    .transform((v) => v ?? ""),
+  model: z
+    .string()
+    .nullish()
+    .catch("")
+    .transform((v) => v ?? ""),
+  year: z
+    .string()
+    .nullish()
+    .catch("")
+    .transform((v) => v ?? ""),
+  fuelType: z
+    .enum(FUEL_TYPES)
+    .nullish()
+    .catch(undefined)
+    .transform((v) => v ?? undefined),
   // A tank size is an OPTIONAL, informational field. A negative or
   // non-numeric one is a typo in a field nobody has to fill in — and it used
   // to reject the whole vehicle, which removed it from the app AND stranded
@@ -143,10 +179,28 @@ const vehicleSchema = z.object({
     .nullish()
     .catch(undefined)
     .transform((v) => (v === null ? undefined : v)),
-  tankSizeUnit: z.enum(UNIT_SYSTEMS).optional(),
-  archived: z.boolean().optional(),
-  colorIndex: z.number().int().optional(),
+  tankSizeUnit: z
+    .enum(UNIT_SYSTEMS)
+    .nullish()
+    .catch(undefined)
+    .transform((v) => v ?? undefined),
+  archived: z
+    .boolean()
+    .nullish()
+    .catch(undefined)
+    .transform((v) => v ?? undefined),
+  colorIndex: z
+    .number()
+    .int()
+    .nullish()
+    .catch(undefined)
+    .transform((v) => v ?? undefined),
 });
+
+/** An instant a trip's timestamps have to be at least parseable as. */
+function isParseableDate(value: string): boolean {
+  return !Number.isNaN(Date.parse(value));
+}
 
 const reminderSchema = z.object({
   id: z.string().min(1),
@@ -155,15 +209,33 @@ const reminderSchema = z.object({
   intervalDistance: z.number().finite().positive(),
   unitSystem: z.enum(UNIT_SYSTEMS),
   lastServiceOdometer: z.number().finite().nonnegative(),
-  lastServiceDate: z.string().optional(),
-  intervalMonths: z.number().finite().positive().optional(),
+  // Optional, so an impossible date drops the field and keeps the reminder,
+  // exactly as a bad optional vehicle field drops the field, not the vehicle.
+  lastServiceDate: z
+    .string()
+    .refine(isRealCalendarDate, "lastServiceDate must be a real calendar date (YYYY-MM-DD)")
+    .transform((v) => v.slice(0, 10))
+    .nullish()
+    .catch(undefined)
+    .transform((v) => v ?? undefined),
+  // A count of months: 1.5 stored as 1.5 would schedule the next service
+  // mid-month, so it is rounded to the nearest whole month, at least 1.
+  intervalMonths: z
+    .number()
+    .finite()
+    .nonnegative()
+    .optional()
+    .transform((v) => (v === undefined ? undefined : Math.max(1, Math.round(v)))),
 });
 
 const recordSchema = z.object({
   id: z.string().min(1),
   vehicleId: z.string(),
   name: z.string(),
-  date: z.string(),
+  date: z
+    .string()
+    .refine(isRealCalendarDate, "date must be a real calendar date (YYYY-MM-DD)")
+    .transform((v) => v.slice(0, 10)),
   odometer: z.number().finite().nonnegative(),
   unitSystem: z.enum(UNIT_SYSTEMS),
   cost: z.number().finite().nonnegative().optional(),
@@ -176,8 +248,15 @@ const tripSchema = z.object({
   id: z.string().min(1),
   vehicleId: z.string(),
   name: z.string().default("Trip"),
-  createdAt: z.string(),
-  endedAt: z.string().optional(),
+  createdAt: z
+    .string()
+    .refine(isParseableDate, "createdAt must be a parseable date"),
+  endedAt: z
+    .string()
+    .refine(isParseableDate, "endedAt must be a parseable date")
+    .nullish()
+    .catch(undefined)
+    .transform((v) => v ?? undefined),
   startOdometer: z.number().finite().nonnegative().optional(),
   endOdometer: z.number().finite().nonnegative().optional(),
   startUnitSystem: z.enum(UNIT_SYSTEMS).optional(),
@@ -238,6 +317,12 @@ export interface SettingsNormalizeResult {
   settings: PersistedSettings;
   /** Vehicles that could not be parsed and were dropped. */
   droppedVehicles: { index: number; reason: string }[];
+  /** Reminders that could not be parsed and were dropped. */
+  droppedReminders: { index: number; reason: string }[];
+  /** Service records that could not be parsed and were dropped. */
+  droppedRecords: { index: number; reason: string }[];
+  /** Trips that could not be parsed and were dropped. */
+  droppedTrips: { index: number; reason: string }[];
 }
 
 /**
@@ -268,8 +353,8 @@ export function normalizeSettingsWithReport(
 
   const pickedVehicles = pickArray(obj, "vehicles", vehicleSchema);
   const vehicles = pickedVehicles.items.map((v) => ({
-    archived: false,
     ...v,
+    archived: v.archived ?? false,
     fuelType: v.fuelType ?? "gasoline",
   })) as Vehicle[];
 
@@ -281,25 +366,47 @@ export function normalizeSettingsWithReport(
       ? rawCurrency
       : DEFAULT_SETTINGS.currency;
 
+  const pickedReminders = pickArray(obj, "maintenanceReminders", reminderSchema);
+  const pickedRecords = pickArray(obj, "maintenanceRecords", recordSchema);
+  const pickedTrips = pickArray(obj, "trips", tripSchema);
+
+  // The active vehicle has to name a vehicle in this list. An import can
+  // carry an id from the device it was made on that exists nowhere here,
+  // and addVehicle's `??` fallback never repairs an id that is set but
+  // wrong — the dashboard would sit blank with vehicles in the list.
+  //
+  // An archived vehicle cannot be the active one when a non-archived
+  // vehicle exists, for the same reason the picker hides it. When every
+  // vehicle is archived the archived active id clears to null rather
+  // than staying selected; only an id that names no vehicle at all
+  // falls back to the first vehicle in the list.
+  const activeVehicle = vehicles.find((v) => v.id === scalar.activeVehicleId);
+  let activeVehicleId: string | null;
+  if (activeVehicle && activeVehicle.archived !== true) {
+    activeVehicleId = activeVehicle.id;
+  } else if (activeVehicle) {
+    const fallback = vehicles.find((v) => v.archived !== true);
+    activeVehicleId = fallback ? fallback.id : null;
+  } else {
+    const fallback = vehicles.find((v) => v.archived !== true);
+    activeVehicleId = fallback ? fallback.id : (vehicles[0]?.id ?? null);
+  }
+
   return {
     settings: {
       ...DEFAULT_SETTINGS,
       ...scalar,
       currency,
       vehicles,
-      maintenanceReminders: pickArray(
-        obj,
-        "maintenanceReminders",
-        reminderSchema,
-      ).items as MaintenanceReminder[],
-      maintenanceRecords: pickArray(
-        obj,
-        "maintenanceRecords",
-        recordSchema,
-      ).items as MaintenanceRecord[],
-      trips: pickArray(obj, "trips", tripSchema).items as Trip[],
+      activeVehicleId,
+      maintenanceReminders: pickedReminders.items as MaintenanceReminder[],
+      maintenanceRecords: pickedRecords.items as MaintenanceRecord[],
+      trips: pickedTrips.items as Trip[],
     },
     droppedVehicles: pickedVehicles.rejected,
+    droppedReminders: pickedReminders.rejected,
+    droppedRecords: pickedRecords.rejected,
+    droppedTrips: pickedTrips.rejected,
   };
 }
 
@@ -330,11 +437,20 @@ function pickArray<T>(
   if (!Array.isArray(raw)) return { items: [], rejected: [] };
   const out: T[] = [];
   const rejected: { index: number; reason: string }[] = [];
+  const seenIds = new Set<string>();
   for (let index = 0; index < raw.length; index += 1) {
     const item = raw[index];
     const parsed = schema.safeParse(item);
     if (parsed.success) {
-      out.push(parsed.data);
+      // Same rule as fill-ups: two records with one id are one record
+      // twice, and keeping both would double-count it everywhere.
+      const id = (parsed.data as { id?: unknown }).id;
+      if (typeof id === "string" && seenIds.has(id)) {
+        rejected.push({ index, reason: "id: duplicate of an earlier record" });
+      } else {
+        if (typeof id === "string") seenIds.add(id);
+        out.push(parsed.data);
+      }
     } else {
       const issue = parsed.error.issues[0];
       rejected.push({
@@ -348,6 +464,12 @@ function pickArray<T>(
 
 export interface ParsedBackup {
   fillUps: FillUp[];
+  /**
+   * Fill-ups whose vehicle is not in the backup but exists on this device.
+   * Applied only by a merge: a replace would store them against vehicles
+   * the backup's settings have just replaced away.
+   */
+  deviceOnlyFillUps: FillUp[];
   settings?: PersistedSettings;
   /** Human-readable summary shown before anything is written. */
   summary: {
@@ -356,8 +478,13 @@ export interface ParsedBackup {
     vehicleCount: number;
     /** Fill-ups that referenced a vehicle the backup did not contain. */
     unknownVehicleCount: number;
+    /** Fill-ups held for a merge because their vehicle is only on this device. */
+    deviceOnlyFillUpCount: number;
     /** Vehicles that were dropped because their record was unusable. */
     droppedVehicleCount: number;
+    droppedReminderCount: number;
+    droppedRecordCount: number;
+    droppedTripCount: number;
     hasSettings: boolean;
   };
   rejected: { index: number; reason: string }[];
@@ -366,8 +493,15 @@ export interface ParsedBackup {
 /**
  * Parses a pasted or picked backup. Returns null only when the payload is not
  * a backup at all; a partly-valid backup parses, and reports what it dropped.
+ *
+ * `deviceVehicleIds` are the vehicles already on this device. A fill-up
+ * for one of them is not unknown — a merge would display it — so it is
+ * reported separately in `deviceOnlyFillUps` rather than rejected.
  */
-export function parseBackup(rawText: string): ParsedBackup | null {
+export function parseBackup(
+  rawText: string,
+  deviceVehicleIds: readonly string[] = [],
+): ParsedBackup | null {
   let raw: unknown = null;
   try {
     raw = JSON.parse(rawText);
@@ -398,15 +532,30 @@ export function parseBackup(rawText: string): ParsedBackup | null {
   // So the reference is checked here, where both sides are known. A fill-up
   // whose vehicle is missing is reported rather than stored silently.
   //
-  // The check only applies when the backup actually carries vehicles: a
-  // fill-up-only backup has nothing to check against, and rejecting every
-  // record in it would destroy the data it exists to recover.
+  // The check only applies when the backup carries a settings block at
+  // all: a fill-up-only backup has nothing to check against, and
+  // rejecting every record in it would destroy the data it exists to
+  // recover. A settings block with zero vehicles still counts — a
+  // Replace import from it would store a history pointing at vehicles
+  // that do not exist.
+  //
+  // A fill-up for a vehicle that is only on this device is kept apart
+  // rather than rejected: a merge displays it, so rejecting it would
+  // throw away data the user can see. It must not ride along with
+  // `fillUps` itself, because a replace would write it against a
+  // settings block that no longer contains its vehicle.
   const knownVehicleIds = new Set((settings?.vehicles ?? []).map((v) => v.id));
-  const checkVehicles = settings !== undefined && knownVehicleIds.size > 0;
+  const deviceIds = new Set(deviceVehicleIds);
+  const checkVehicles = settings !== undefined;
   const keptFillUps: FillUp[] = [];
+  const deviceOnlyFillUps: FillUp[] = [];
   const unknownVehicleRejections: { index: number; reason: string }[] = [];
   items.forEach((item, index) => {
     if (checkVehicles && !knownVehicleIds.has(item.vehicleId)) {
+      if (deviceIds.has(item.vehicleId)) {
+        deviceOnlyFillUps.push(item);
+        return;
+      }
       unknownVehicleRejections.push({
         index,
         reason: `vehicleId: no vehicle with id "${item.vehicleId}" in this backup`,
@@ -420,13 +569,18 @@ export function parseBackup(rawText: string): ParsedBackup | null {
 
   return {
     fillUps: keptFillUps,
+    deviceOnlyFillUps,
     settings,
     summary: {
       fillUpCount: keptFillUps.length,
       rejectedCount: allRejected.length,
       vehicleCount: settings?.vehicles.length ?? 0,
       unknownVehicleCount: unknownVehicleRejections.length,
+      deviceOnlyFillUpCount: deviceOnlyFillUps.length,
       droppedVehicleCount: normalized?.droppedVehicles.length ?? 0,
+      droppedReminderCount: normalized?.droppedReminders.length ?? 0,
+      droppedRecordCount: normalized?.droppedRecords.length ?? 0,
+      droppedTripCount: normalized?.droppedTrips.length ?? 0,
       hasSettings,
     },
     rejected: allRejected,

@@ -60,7 +60,11 @@ function escapeCell(val: string | NumericCell | null | undefined): string {
   // string starting with an apostrophe, and which a strict RFC 4180 parser
   // reads as two fields. The station name was corrupted and the protection
   // did not work. Guard first, then quote.
-  const guarded = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  // Leading whitespace is skipped by spreadsheet importers before they
+  // classify a cell, so " =cmd" is a formula to them even though it does
+  // not start with one here. The apostrophe still goes on the original
+  // string, whitespace and all, so the value round-trips unchanged.
+  const guarded = /^(\s*[=+\-@]|[\t\r])/.test(s) ? `'${s}` : s;
   // A carriage return ends the row just as a newline does, so it is quoted
   // on the same terms.
   if (/[",\n\r]/.test(guarded)) {

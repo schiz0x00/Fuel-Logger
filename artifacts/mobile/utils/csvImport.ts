@@ -194,11 +194,15 @@ function parseRows(text: string, delimiter: CsvDelimiter): string[][] {
  */
 export function parseCsvNumber(
   raw: string,
-  // The delimiter no longer decides the reading — the digit rule above does —
-  // but it stays in the signature so a caller holding the file's delimiter
-  // reads the number in the file's context, and so the rule can be revisited
-  // in one place if a format shows up that needs it.
+  // The delimiter no longer decides the reading on its own — the digit rule
+  // above does — but it stays in the signature so a caller holding the file's
+  // delimiter reads the number in the file's context, and so the rule can be
+  // revisited in one place if a format shows up that needs it.
   _delimiter: CsvDelimiter,
+  // Set by the caller from the whole column (see columnIsCommaDecimal): in a
+  // comma-decimal column a lone comma is the decimal separator in every cell,
+  // even when three digits follow it, and dots group thousands instead.
+  commaDecimal = false,
 ): number | null {
   // Spaces are group separators in some locales (`1 234,56`); NBSP, narrow
   // NBSP and thin space are the same separator wearing typographic clothes,
@@ -211,10 +215,22 @@ export function parseCsvNumber(
   const hasComma = s.includes(",");
 
   if (hasDot && hasComma) {
+    // Both separators present settles itself in either convention: the last
+    // one cannot be a group separator, because a group separator can repeat
+    // and a decimal separator cannot.
     const decimal = s.lastIndexOf(".") > s.lastIndexOf(",") ? "." : ",";
     const group = decimal === "." ? "," : ".";
     s = s.split(group).join("");
     if (decimal === ",") s = s.split(",").join(".");
+  } else if (hasComma && commaDecimal) {
+    const commaCount = s.split(",").length - 1;
+    if (commaCount === 1) {
+      s = s.split(",").join(".");
+    } else {
+      // Earlier commas group; the last one decimals, as with both separators.
+      const last = s.lastIndexOf(",");
+      s = s.slice(0, last).split(",").join("") + "." + s.slice(last + 1);
+    }
   } else if (hasComma) {
     const commaCount = s.split(",").length - 1;
     const afterComma = s.slice(s.indexOf(",") + 1);
@@ -225,13 +241,51 @@ export function parseCsvNumber(
       s = s.split(",").join("");
     }
   } else if (hasDot) {
-    const dotCount = s.split(".").length - 1;
-    if (dotCount > 1) s = s.split(".").join("");
+    if (commaDecimal) {
+      // In a comma-decimal column a dot can only be grouping (`12.345` is
+      // twelve thousand three hundred forty-five): reading it as a decimal
+      // point would resurrect the hundred-fold error the column decision
+      // exists to prevent.
+      s = s.split(".").join("");
+    } else {
+      const dotCount = s.split(".").length - 1;
+      if (dotCount > 1) s = s.split(".").join("");
+    }
   }
 
   if (!/^\d+(\.\d+)?$|^\.\d+$/.test(s)) return null;
   const value = Number(s);
   return Number.isFinite(value) ? value : null;
+}
+
+/**
+ * Whether one numeric column is written with comma decimals, decided from
+ * every cell in it before any cell is parsed.
+ *
+ * Per cell the decision is impossible for `45,123`: three digits after a lone
+ * comma is the shape of a thousands group, and it is also a volume written to
+ * three decimal places — which is exactly the precision fuel is sold at. The
+ * column settles what the cell cannot. A semicolon delimiter means the comma
+ * was free to be the decimal separator; and a single comma NOT followed by
+ * exactly three digits (`12,5`) cannot be grouping at all, so it settles its
+ * column too. When neither holds — a column of only `12,345`-style cells —
+ * the per-cell grouping rule stands, so an odometer written that way stays
+ * twelve thousand.
+ *
+ * Cells carrying both separators settle themselves by their last separator,
+ * so they are not evidence either way: `1,234.56` must not flip its column.
+ */
+function columnIsCommaDecimal(
+  cells: readonly string[],
+  delimiter: CsvDelimiter,
+): boolean {
+  if (delimiter === ";") return true;
+  return cells.some((cell) => {
+    const s = cell.trim().replace(/[\s   ]/g, "");
+    if (!/^[\d,]+$/.test(s)) return false;
+    if (s.split(",").length - 1 !== 1) return false;
+    return !/^\d{3}$/.test(s.slice(s.indexOf(",") + 1));
+  });
 }
 
 export type DateOrder = "ymd" | "dmy" | "mdy";
@@ -339,6 +393,8 @@ export type CsvImportResult =
   | {
       ok: true;
       fillUps: FillUp[];
+      /** The first three accepted records, for the review screen's preview. */
+      preview: FillUp[];
       /** `index` is the 1-based row number within the table, the header being row 1. */
       rejected: { index: number; reason: string }[];
       summary: CsvImportSummary;
@@ -712,18 +768,19 @@ function deterministicId(record: {
  * Undoes the export's formula-injection guard for one text cell.
  *
  * utils/csv.ts prefixes an apostrophe to a cell starting with `= + - @`, tab
- * or CR so a spreadsheet cannot execute a station name as a formula. That
- * apostrophe is transport armour, not part of the user's data, so reading it
- * back must remove exactly one — and only when the next character is one the
- * guard protects, so a station genuinely named `'Tis` keeps its apostrophe.
+ * or CR — including one starting with whitespace then one of those, because
+ * spreadsheet importers skip leading whitespace before classifying a cell.
+ * That apostrophe is transport armour, not part of the user's data, so
+ * reading it back must remove exactly one — and only when what follows it is
+ * optional whitespace and then a character the guard protects (or a tab/CR
+ * straight after the apostrophe), so a station genuinely named `'Tis` keeps
+ * its apostrophe.
  */
 function unguardFormulaCell(trimmed: string): string {
-  if (
-    trimmed.length >= 2 &&
-    trimmed[0] === "'" &&
-    "=+-@\t\r".includes(trimmed[1] ?? "")
-  ) {
-    return trimmed.slice(1);
+  if (trimmed[0] !== "'") return trimmed;
+  const rest = trimmed.slice(1);
+  if (/^\s*[=+\-@]/.test(rest) || rest.startsWith("\t") || rest.startsWith("\r")) {
+    return rest;
   }
   return trimmed;
 }
@@ -907,6 +964,32 @@ function parseFuelCsvInner(
     return column === undefined ? "" : (row[column] ?? "");
   };
 
+  // Decimal commas are a property of a column, not of a cell: `45,123` is a
+  // thousands group in one column and forty-five litres in the next, and only
+  // the column's other cells (or a `;` delimiter) can say which. Decided once
+  // here, before any number is parsed, so every cell in a column is read the
+  // same way.
+  const NUMERIC_FIELDS: readonly ImportField[] = [
+    "odometer",
+    "volume",
+    "listedPrice",
+    "pricePerUnit",
+    "totalCost",
+  ];
+  const commaDecimalFields = new Set<ImportField>();
+  for (const field of NUMERIC_FIELDS) {
+    const column = fields[field];
+    if (column === undefined) continue;
+    const cells = dataRows.map((row) => row[column] ?? "");
+    if (columnIsCommaDecimal(cells, delimiter)) commaDecimalFields.add(field);
+  }
+  const numberFor = (row: readonly string[], field: ImportField): number | null =>
+    parseCsvNumber(
+      cellFor(row, field),
+      delimiter,
+      commaDecimalFields.has(field),
+    );
+
   dataRows.forEach((row, rowIndex) => {
     // Header is row 1 within the table, so the first data row is row 2.
     const index = rowIndex + 2;
@@ -920,7 +1003,7 @@ function parseFuelCsvInner(
       return;
     }
 
-    const odometer = parseCsvNumber(cellFor(row, "odometer"), delimiter);
+    const odometer = numberFor(row, "odometer");
     if (odometer === null) {
       reject("odometer: not a valid number");
       return;
@@ -930,7 +1013,7 @@ function parseFuelCsvInner(
       return;
     }
 
-    const rawVolume = parseCsvNumber(cellFor(row, "volume"), delimiter);
+    const rawVolume = numberFor(row, "volume");
     if (rawVolume === null) {
       reject("volume: not a valid number");
       return;
@@ -978,7 +1061,7 @@ function parseFuelCsvInner(
       // cells for prices it does not have, and rejecting the row would lose
       // a fill-up over a price nobody claimed to know.
       if (rawCell.trim() === "") return { state: "absent" };
-      const value = parseCsvNumber(rawCell, delimiter);
+      const value = numberFor(row, field);
       // A NON-empty cell that does not parse is different: the file claims a
       // price there, and importing the fill-up with a silently-invented
       // price would put wrong money in the history. Reject, naming the
@@ -1190,6 +1273,7 @@ function parseFuelCsvInner(
   return {
     ok: true,
     fillUps,
+    preview: fillUps.slice(0, 3),
     rejected,
     summary: {
       rowCount: dataRows.length,

@@ -102,6 +102,28 @@ test("the usePreventRemove deep import still exists", () => {
   );
 });
 
+console.log("\nexpo-file-system — the import picker, declared on the File class");
+
+test("expo-file-system still declares pickFileAsync for picking an import file", () => {
+  // utils/pickTextFile.ts calls File.pickFileAsync({ mimeTypes: ["*/*"] })
+  // through a dynamic import on native. It is a public static, not a deep
+  // import, but an upstream removal or rename would otherwise fail only on a
+  // device, at the moment a user tries to import. Reading the declaration is
+  // what makes that a build failure instead.
+  const declarations = readFileSync(
+    resolve(packageDir("expo-file-system"), "build/File.d.ts"),
+    "utf8",
+  );
+  assert.ok(
+    declarations.includes("static pickFileAsync"),
+    "expo-file-system no longer declares File.pickFileAsync",
+  );
+  assert.ok(
+    declarations.includes("PickSingleFileOptions"),
+    "expo-file-system no longer declares the single-file picker options",
+  );
+});
+
 /**
  * A destructive action that must cascade, asserted at the source level.
  *

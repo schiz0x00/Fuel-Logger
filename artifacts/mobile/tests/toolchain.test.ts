@@ -22,7 +22,9 @@
  */
 
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { dirname, resolve } from "node:path";
 
 let passed = 0;
 let failed = 0;
@@ -40,6 +42,7 @@ function test(name: string, fn: () => void) {
 }
 
 const require = createRequire(import.meta.url);
+const APP_ROOT = resolve(dirname(new URL(import.meta.url).pathname), "..");
 
 /** A require() rooted at an installed package, as that package would resolve. */
 function requireFrom(from: NodeRequire, name: string): NodeRequire {
@@ -78,6 +81,23 @@ test("query-string, as expo-router resolves it, can parse an encoded query", () 
   };
   assert.deepEqual({ ...queryString.parse("id=a%20b&n=1") }, { id: "a b", n: "1" });
   assert.equal(queryString.stringify({ id: "a b" }), "id=a%20b");
+});
+
+console.log("\nLocal config plugins");
+
+test("every local plugin app.json names exists and exports a function", () => {
+  const appJson = JSON.parse(readFileSync(resolve(APP_ROOT, "app.json"), "utf8")) as {
+    expo: { plugins: (string | [string, unknown])[] };
+  };
+  const local = appJson.expo.plugins
+    .map((entry) => (typeof entry === "string" ? entry : entry[0]))
+    .filter((name) => name.startsWith("./"));
+  assert.ok(local.includes("./plugins/withGradleHeap"), "the Gradle heap plugin is not registered");
+  for (const name of local) {
+    const file = resolve(APP_ROOT, `${name}.js`);
+    assert.ok(existsSync(file), `${name} is named in app.json but ${file} does not exist`);
+    assert.equal(typeof require(file), "function", `${name} does not export a plugin function`);
+  }
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

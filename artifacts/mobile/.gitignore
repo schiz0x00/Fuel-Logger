@@ -12,9 +12,10 @@ expo-env.d.ts
 # Output of scripts/build.js — the static Expo Go deployment.
 static-build/
 
-# Native
-ios/
-android/
+# Native. Anchored to this folder: the generated projects live here, and
+# an unanchored pattern would also swallow widgets/ios and widgets/android.
+/ios/
+/android/
 *.orig.*
 *.jks
 *.p8

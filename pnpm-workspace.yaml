@@ -179,10 +179,18 @@ overrides:
   # 3.5.3 is the last 3.x that ships it, and it satisfies the plugin's
   # `^3.5.0 || ^4.0.0` range, so `expo lint` resolves again.
   zod-validation-error: "3.5.3"
-  # Remaining advisories are transitive deps of @expo/cli (build-time only).
-  # These three have patched releases that are API-compatible with what
-  # their parents ask for, so they are pinned forward.
-  "@xmldom/xmldom": "0.9.12"
-  decode-uri-component: "0.5.0"
+  # Remaining advisories are transitive deps of @expo/cli and expo-router.
+  # Each is pinned to the patched release INSIDE the range its parent asks
+  # for, because the next major of each is not API-compatible:
+  #  - @expo/plist asks for @xmldom/xmldom ^0.8.8 and calls
+  #    parseFromString(xml) with no MIME type. 0.9 throws on that, which
+  #    failed `expo prebuild --platform ios` at the Info.plist step, so no
+  #    iOS build could be produced. 0.8.15 is the patched 0.8 (lts) line.
+  #  - query-string asks for decode-uri-component ^0.2.2 and require()s it
+  #    as a function. 0.4 and later are ESM-only with a default export, so
+  #    queryString.parse threw "decodeComponent is not a function". 0.2.2
+  #    is the release that fixed the advisory on the 0.2 line.
+  "@xmldom/xmldom": "0.8.15"
+  decode-uri-component: "0.2.2"
   "minimatch@12>brace-expansion": "5.0.9"
   "minimatch@13>brace-expansion": "5.0.9"

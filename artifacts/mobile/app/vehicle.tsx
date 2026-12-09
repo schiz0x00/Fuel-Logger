@@ -3,32 +3,22 @@ import { useLocalSearchParams, useNavigation } from "expo-router";
 // PINNED TO expo-router 57.0.28, as in app/log.tsx: the only way to intercept
 // swipe-to-dismiss on a form sheet. tests/imports.test.ts asserts the path.
 import { usePreventRemove } from "expo-router/build/react-navigation/core/usePreventRemove";
-import React, { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Modal,
-  Platform,
   StyleSheet,
-  TextInput,
   View,
   type TextInput as TextInputType,
 } from "react-native";
 
+import { ActionRow, FormGroup, Glyph, StackedField, sym } from "@/components/form";
 import { KeyboardAwareScrollViewCompat } from "@/components/KeyboardAwareScrollViewCompat";
 import { useScreenInsets } from "@/components/layout";
-import {
-  Button,
-  Card,
-  EmptyState,
-  Icon,
-  InsetGroup,
-  SectionHeader,
-  Touchable,
-  Txt,
-} from "@/components/ui";
+import { Button, Card, EmptyState, Touchable, Txt } from "@/components/ui";
 import { useFuel } from "@/context/FuelContext";
 import { useSettings, type Vehicle } from "@/context/SettingsContext";
-import { useTheme, type Theme } from "@/theme";
+import { useTheme } from "@/theme";
 import { FUEL_TYPE_OPTIONS } from "@/utils/co2";
 import { DEFAULT_FUEL_TYPE, type FuelType } from "@/types";
 import { volumeFullLabel, type UnitSystem } from "@/utils/units";
@@ -51,211 +41,6 @@ import { useDismiss } from "@/hooks/useDismiss";
  * through a useEffect with a react-hooks/exhaustive-deps suppression, which
  * the React Compiler refuses to compile past.
  */
-
-// ─── local primitives ───────────────────────────────────────────────────────
-
-function groupSurface(theme: Theme): string {
-  return theme.isIOS ? theme.colors.surface : theme.colors.fill;
-}
-
-function sym(sf: string, feather: string): string {
-  return Platform.OS === "ios" ? sf : feather;
-}
-
-function Glyph({
-  name,
-  size = 20,
-  color,
-}: {
-  name: string;
-  size?: number;
-  color: string;
-}) {
-  return (
-    <View
-      accessible={false}
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-    >
-      <Icon name={name} size={size} color={color} />
-    </View>
-  );
-}
-
-function Field({
-  label,
-  value,
-  onChange,
-  placeholder,
-  error,
-  hint,
-  required,
-  autoFocus,
-  inputRef,
-  nextRef,
-  keyboardType = "default",
-  maxLength,
-  onBlur,
-}: {
-  label: string;
-  value: string;
-  onChange: (next: string) => void;
-  placeholder: string;
-  error?: string | null;
-  hint?: string;
-  required?: boolean;
-  autoFocus?: boolean;
-  /** Bound to this input so the PREVIOUS field's "next" key can focus it. */
-  inputRef?: React.RefObject<TextInputType | null>;
-  nextRef?: React.RefObject<TextInputType | null>;
-  keyboardType?: "default" | "numeric" | "decimal-pad" | "number-pad";
-  maxLength?: number;
-  onBlur?: () => void;
-}) {
-  const theme = useTheme();
-  return (
-    <View style={styles.field}>
-      <View style={styles.fieldHeader}>
-        <Txt variant="footnote" color="textSecondary">
-          {label.toUpperCase()}
-          {required ? " *" : ""}
-        </Txt>
-        {error ? (
-          <Txt variant="micro" color="bad">
-            {error}
-          </Txt>
-        ) : null}
-      </View>
-      <TextInput
-        ref={inputRef}
-        value={value}
-        onChangeText={onChange}
-        onBlur={onBlur}
-        placeholder={placeholder}
-        placeholderTextColor={theme.colors.placeholder}
-        keyboardType={keyboardType}
-        autoFocus={autoFocus}
-        maxLength={maxLength}
-        returnKeyType={nextRef ? "next" : "done"}
-        onSubmitEditing={() => nextRef?.current?.focus()}
-        accessibilityLabel={required ? `${label}, required` : label}
-        accessibilityHint={hint}
-        style={[
-          styles.input,
-          {
-            minHeight: theme.platform.minTouch,
-            backgroundColor: theme.colors.input,
-            borderColor: error ? theme.colors.bad : theme.colors.border,
-            borderRadius: theme.platform.controlRadius,
-            color: theme.colors.inputText,
-          },
-        ]}
-        selectionColor={theme.colors.primary}
-      />
-      {error ? null : hint ? (
-        <Txt variant="caption" color="textTertiary">
-          {hint}
-        </Txt>
-      ) : null}
-    </View>
-  );
-}
-
-function FormGroup({
-  title,
-  footer,
-  children,
-}: {
-  title: string;
-  footer?: string;
-  children: React.ReactNode;
-}) {
-  const theme = useTheme();
-  return (
-    <View style={styles.group}>
-      <SectionHeader title={title} />
-      <InsetGroup
-        style={
-          theme.isIOS
-            ? undefined
-            : {
-                backgroundColor: theme.colors.fill,
-                borderWidth: 0,
-                borderRadius: theme.radius.xl,
-              }
-        }
-      >
-        <View
-          style={[
-            styles.groupBody,
-            { backgroundColor: groupSurface(theme) },
-          ]}
-        >
-          {children}
-        </View>
-      </InsetGroup>
-      {footer ? (
-        <Txt variant="footnote" color="textSecondary" style={styles.footer}>
-          {footer}
-        </Txt>
-      ) : null}
-    </View>
-  );
-}
-
-function ActionRow({
-  title,
-  subtitle,
-  icon,
-  onPress,
-  destructive,
-  disabled,
-  first,
-}: {
-  title: string;
-  subtitle?: string;
-  icon: string;
-  onPress: () => void;
-  destructive?: boolean;
-  disabled?: boolean;
-  first?: boolean;
-}) {
-  const theme = useTheme();
-  return (
-    <Touchable
-      onPress={onPress}
-      scaleOnPress={false}
-      haptic={destructive ? "medium" : "light"}
-      disabled={disabled}
-      accessibilityRole="button"
-      accessibilityLabel={title}
-      accessibilityHint={subtitle}
-      accessibilityState={{ disabled: disabled === true }}
-      style={[
-        styles.actionRow,
-        {
-          minHeight: theme.platform.minTouch,
-          backgroundColor: groupSurface(theme),
-          borderTopWidth: first ? 0 : theme.platform.hairlineWidth,
-          borderTopColor: theme.colors.separator,
-          opacity: disabled ? 0.45 : 1,
-        },
-      ]}
-    >
-      <Glyph name={icon} color={destructive ? theme.colors.bad : theme.colors.info} />
-      <View style={styles.actionText}>
-        <Txt variant="body" color={destructive ? "bad" : "text"}>
-          {title}
-        </Txt>
-        {subtitle ? (
-          <Txt variant="footnote" color="textSecondary">
-            {subtitle}
-          </Txt>
-        ) : null}
-      </View>
-    </Touchable>
-  );
-}
 
 interface ConfirmSpec {
   title: string;
@@ -713,7 +498,7 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
         ) : null}
 
         <FormGroup title="Vehicle">
-          <Field
+          <StackedField
             label="Name"
             required
             value={name}
@@ -725,24 +510,27 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
             nextRef={makeRef}
             onBlur={() => setNameTouched(true)}
           />
-          <Field
+          <StackedField
             label="Make"
+            required={false}
             value={make}
             onChange={setMake}
             placeholder="e.g. Toyota"
             inputRef={makeRef}
             nextRef={modelRef}
           />
-          <Field
+          <StackedField
             label="Model"
+            required={false}
             value={model}
             onChange={setModel}
             placeholder="e.g. Camry"
             inputRef={modelRef}
             nextRef={yearRef}
           />
-          <Field
+          <StackedField
             label="Year"
+            required={false}
             value={year}
             onChange={setYear}
             placeholder="e.g. 2021"
@@ -826,8 +614,9 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
           title="Tank"
           footer="Optional. A tank size lets the app tell a full tank from a top-up, which is what makes fuel economy accurate."
         >
-          <Field
+          <StackedField
             label={`Tank size (${volumeFullLabel(tankSizeUnit)})`}
+            required={false}
             value={tankSize}
             onChange={setTankSize}
             placeholder={tankSizeUnit === "imperial" ? "e.g. 14.5" : "e.g. 55"}
@@ -1000,17 +789,7 @@ const styles = StyleSheet.create({
   notFound: { alignItems: "center", justifyContent: "center", padding: 32 },
   loading: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12 },
   scroll: { padding: 16, gap: 24 },
-  group: { gap: 8 },
-  groupBody: { padding: 16, gap: 16 },
-  footer: { paddingHorizontal: 4 },
   flex: { flex: 1 },
-  field: { gap: 8 },
-  fieldHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  input: { borderWidth: 1, paddingHorizontal: 12, paddingVertical: 12, fontSize: 16 },
   banner: {
     flexDirection: "row",
     alignItems: "flex-start",
@@ -1039,13 +818,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     alignItems: "center",
     justifyContent: "center",
-  },
-  actionRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
   },
   actionText: { flex: 1, gap: 4 },
   scrim: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24 },

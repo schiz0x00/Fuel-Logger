@@ -43,8 +43,16 @@ server prints, or build a native binary with EAS.
 ```bash
 cd artifacts/mobile
 ../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/analytics.test.ts
-../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/regressions.test.ts
+../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/csvImport.test.ts
+../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/data-fixes.test.ts
+../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/domain-fixes.test.ts
+../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/form-primitives.test.ts
+../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/forms-fixes.test.ts
+../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/icons.test.ts
+../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/import-flow.test.ts
 ../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/imports.test.ts
+../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/regressions.test.ts
+../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/ui-fixes.test.ts
 ```
 
 They run in **plain Node** — no simulator, no device, no React Native
@@ -53,17 +61,31 @@ runtime. That is possible because the domain layer is pure.
 | File | What it covers |
 | --- | --- |
 | `tests/analytics.test.ts` | The fuel-economy mathematics: tank-to-tank accounting, unit conversion, calendar dates, CSV export, settings import. |
-| `tests/regressions.test.ts` | The defects the 2026 audit found, one test per defect, each naming the failure it pins down. |
+| `tests/csvImport.test.ts` | The CSV reader: the app's own export round-trips exactly, delimiter and decimal-separator detection, calendar-safe dates, unit detection and conversion, sectioned files, and duplicate skipping. |
+| `tests/data-fixes.test.ts` | The second-pass data-layer defects: bad optional fields, settings reconciliation, reminder timing, non-Latin-digit locales, backup validation, and vehicle-removal cleanup in `utils/settingsOps.ts`. |
+| `tests/domain-fixes.test.ts` | The second-pass domain defects: lifetime distance across resets, calendar-due reminders, trusted averages, grade and station prices, CO₂ factors, and locale unit guessing. |
+| `tests/form-primitives.test.ts` | That the shared form primitives live in `components/form.tsx` and no screen declares its own copy. |
+| `tests/forms-fixes.test.ts` | The second-pass form validation defects (`utils/formRules.ts`): a station chip's grade, tank-size input, and impossible or fractional maintenance entries. |
+| `tests/icons.test.ts` | Every glyph handed to Feather exists in Feather, so nothing draws as "?" on Android and web. |
+| `tests/import-flow.test.ts` | Import source detection — how the sheet tells a JSON backup from a CSV — and the pure export → detect → import → re-import flow. |
 | `tests/imports.test.ts` | The deep imports the app depends on still exist in the installed packages. |
+| `tests/regressions.test.ts` | The defects the 2026 audit found, one test per defect, each naming the failure it pins down. |
+| `tests/ui-fixes.test.ts` | The second-pass display defects (`utils/displayRules.ts`): the current odometer after a reset, forecast tone, budget month, captions, and chart domains. |
 
 ## Architecture
 
 ```
 artifacts/mobile/
   app/          Screens, one directory per tab, expo-router file routing
-  components/   Shared UI: the design system, cards, charts, dialogs
+  components/   Shared UI: the design system, cards, charts, dialogs, and
+                form.tsx — the form primitives (Field, FieldGroup, Checkbox,
+                Chip, FormGroup, StackedField, …) the four form screens share
   context/      SettingsContext and FuelContext — the only stateful layer
-  utils/        The domain layer. Pure functions over plain data.
+  utils/        The domain layer. Pure functions over plain data, including
+                csvImport (the CSV reader), settingsOps, reminderSchedule,
+                displayRules, formRules and importSource. pickTextFile is the
+                one exception that touches the platform: it opens the system
+                file picker (a file input on web) and hands back text.
   hooks/        Cross-cutting behaviour: reminders, money formatting
   theme/        The design tokens and the light/dark palettes
   types/        The domain model
@@ -74,8 +96,9 @@ artifacts/mobile/
 ### The one rule that matters
 
 **`utils/analytics.ts` imports no React, no storage and no context.** It is
-pure functions over plain data. That is what lets 60 tests run in plain Node
-with no simulator, and it is why the fuel-economy mathematics can be trusted.
+pure functions over plain data. That is what lets more than two hundred tests
+run in plain Node with no simulator, and it is why the fuel-economy
+mathematics can be trusted.
 
 The dependency arrow points from framework → domain, never the reverse. It
 used to point the other way — `utils/co2.ts` imported from
@@ -127,32 +150,74 @@ findings with evidence, a competitive analysis against Fuelio, Drivvo, aCar,
 Mileage Tracker, Samsung Digital Vehicle and CarDash, and a prioritised
 remediation roadmap.
 
-The findings that were defects have been fixed. The roadmap items that were
-new features are deliberately not all built — see the roadmap's own
+The findings that were defects have been fixed, and a second audit pass
+over the fixes found and fixed a further set of defects at their twins and
+edges (recorded in the audit's Remediation status). The roadmap items that
+were new features are deliberately not all built — see the roadmap's own
 "Deferred" section for what was left out and why.
 
 ### What was deliberately not built
 
-Five roadmap items were left out, plus one UX gap that was never on the
-roadmap, and the reason is not the same for all of them, so the audit
-records it separately for each:
+Three roadmap items remain unbuilt, and they are product positions rather
+than gaps in the work:
 
-- **A product position, decided on purpose:** a home-screen widget (T-23),
-  cloud sync (T-25), and string localisation (T-26). Cloud sync in
-  particular reverses the app's strongest competitive claim and needs the
-  privacy policy rewritten, so it should be decided by a person rather
-  than arrived at by drift.
-- **A scope decision worth confirming:** **CSV import (T-18)** — the app
-  exports a 21-column CSV and can only import its own JSON, so there is no
-  way in for a user migrating from another app. The validation and column
-  contracts already exist; only the reader is missing. **This is the first
-  thing to build next.** Also the **form extraction (T-11)**, which is half
-  done: `Field` is still implemented four times.
-- **A file picker for import.** Paste-only today, and the import sheet says
-  so. `expo-file-system` is already a dependency.
+- **A home-screen widget (T-23)** — a native build surface, an App Group, a
+  widget extension, and a share extension. It is the only way to deliver the
+  app's own thesis — "log in seconds" — at the pump, so it is worth doing,
+  but it is a project rather than a task.
+- **Cloud sync (T-25)** — a product decision, not an engineering task. A
+  backend reverses the app's strongest competitive claim and needs the
+  privacy policy rewritten, so it should be decided by a person rather than
+  arrived at by drift.
+- **String localisation (T-26)** — the app is already international in units
+  and currency; the UI is English-only. Worth doing properly, but it is a
+  fortnight of work that should follow the corrections rather than precede
+  them.
 
-None of these are correctness defects. They are the cost of having fixed
-the defects first.
+Three items that used to be on this list are now built:
+
+- **CSV import (T-18)** — `utils/csvImport.ts` is a pure reader: it
+  round-trips the app's own export, detects the delimiter and each column's
+  decimal separator from the file itself, reads calendar dates without
+  constructing a `Date` (with day/month order detection), detects and
+  converts units, and gives rows deterministic ids so a re-import skips
+  duplicates instead of doubling the history. It also reads the sectioned,
+  Fuelio-style files that carry several tables in one file. The import sheet
+  shows how the file was read — mapped columns, detected units and date
+  order, rejected rows — before anything is written. Its limits are worth
+  stating plainly: it is tested against the app's own export and against
+  synthetic files modelled on other apps' formats, but it has **not** been
+  verified against real exports from Fuelio, Drivvo or aCar, and it reads
+  UTF-8 text only.
+- **A file picker for import** — `utils/pickTextFile.ts` opens a file input
+  on web and `expo-file-system`'s `File.pickFileAsync` on native; pasting
+  the file's contents remains as a fallback. The content, not the name or
+  type a provider claims, routes the import to the backup reader or the CSV
+  reader (`utils/importSource.ts`).
+- **The form extraction (T-11)** — `components/form.tsx` now holds the form
+  primitives that `app/log.tsx`, `app/trip.tsx`, `app/vehicle.tsx` and
+  `app/maintenance.tsx` each used to define, in the two families the screens
+  actually use (the sheet family's `Field`/`FieldGroup`/`FieldRow` and the
+  grouped family's `FormGroup`/`StackedField`). One copy remains: `SheetBar`
+  is still defined separately in `app/log.tsx` and `app/trip.tsx`, the two
+  screens that use it, and the guard in `tests/form-primitives.test.ts`
+  covers the listed primitives rather than that bar.
+
+Two findings from the second audit pass were deliberately left as open
+design questions, not changed:
+
+- The **price chart** plots partial fill-ups (each with the price actually
+  paid for that fill), while the **average-price statistic** counts full
+  tanks only. Whether the two should describe the same population is a
+  decision, not a defect with an obvious fix.
+- `components/stats-utils.ts`'s `sliceRange` comment says the first fill-up
+  in a range has no economy figure, because there is no tank in range to
+  measure it against. A filtered range in fact keeps the first in-range
+  tank's figure, measured from a full tank before the range. Whether the
+  comment or the behaviour is the intended rule is likewise open.
+
+None of the three unbuilt items are correctness defects. They are the cost
+of having fixed the defects first.
 
 ## Things that look wrong but are not
 

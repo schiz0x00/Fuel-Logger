@@ -9,7 +9,7 @@
  * Run `pnpm run legal:docs` from artifacts/mobile to regenerate the markdown.
  */
 
-export const LAST_UPDATED = "28 September 2026";
+export const LAST_UPDATED = "10 December 2026";
 export const CONTACT_PRIVACY = "privacy@fuel-logger.app";
 export const CONTACT_LEGAL = "legal@fuel-logger.app";
 

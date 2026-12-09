@@ -51,6 +51,7 @@ add later does not introduce a tracker.
 | `SCHEDULE_EXACT_ALARM` | **Removed.** It was declared manually and the app schedules inexact date triggers, so it would have triggered a Play Console restricted-permission review with no benefit. |
 | Location | **Not requested, not declared.** `expo-location` has been removed from the app. |
 | Camera / photos / contacts / microphone | Not requested, not declared. |
+| Storage / files for import | **Not requested, not declared.** Import reads only the one file you choose in the system file picker (a file input on web) — `expo-file-system`'s `File.pickFileAsync` on native, allowing any type so a provider's MIME type cannot grey out a valid export — or text you paste. No broad file access is asked for, and nothing is uploaded; the file is read on the device and shown for review before anything is written. |
 | Declared-but-unused native modules | **Removed:** `expo-location`, `expo-image-picker`, `expo-image`, `expo-linear-gradient`, `expo-web-browser`, `expo-system-ui`. Each was dead weight in the binary and in the permission surface. |
 
 ## 4. Build — done
@@ -93,13 +94,42 @@ These are not guessable from the source and should be checked on hardware:
 4. **Dynamic Type** at the largest accessibility size, especially the History
    rows and the Stats charts.
 5. **Import** with a deliberately corrupt backup, to confirm the rejection
-   report is shown rather than a silent partial write.
+   report is shown rather than a silent partial write. The same applies to a
+   CSV: the review step should show how the file was read (columns mapped,
+   units and date order detected, rows rejected or skipped as duplicates)
+   and nothing should be written until you confirm.
 6. **First run** on a clean install: onboarding → add vehicle → log a fill-up.
-7. **A failed read.** The Dashboard, History and Stats read the history from
-   device storage. If that read fails, the screen must say so and offer a
-   retry rather than showing an empty history that is indistinguishable from
-   a user who has not logged anything. Check it on a device by filling the
-   device storage and then restoring it.
+7. **A failed read.** If stored data cannot be read, the app must not fall
+   back to an empty history that looks like a user who has logged nothing —
+   and must not let a write replace the unreadable payload. It now blocks on
+   a storage-failure screen instead of the navigator, offering "Try Again"
+   (re-read) and "Start Fresh" (behind a confirmation). Check it on a device
+   by filling the device storage and then restoring it: the blocking screen
+   appears, ordinary mutations are refused while it is up, and a successful
+   retry returns to the real data.
+8. **Importing a CSV by file on a real iOS and Android device.** Settings →
+   Import → "Choose File" opens the system picker on each platform; pick a
+   fuel-history CSV (the app's own export first, then a file from another
+   app if you have one), confirm the review step shows how it was read and
+   a preview of the records, then confirm and check the fill-ups landed on
+   the right vehicle with the right units. Repeat the paste fallback
+   (paste the same file's contents) to confirm it routes the same way, and
+   re-import the same file to confirm its rows are skipped as duplicates
+   rather than doubled. Note the reader's stated limits: it has not been
+   verified against real Fuelio/Drivvo/aCar exports, and it reads UTF-8
+   text only — a file in another encoding should be rejected in review, not
+   silently mangled.
+9. **The storage-failure screen** (item 7, on hardware): with storage full
+   or the stored payload made unreadable, confirm "Try Again" stays on the
+   blocking screen while the retry is in flight and only lifts it when a
+   load succeeds, and that "Start Fresh" requires its confirmation before
+   anything is deleted.
+10. **A calendar-due service reminder on the dashboard.** Create a
+    maintenance reminder that is due by date but not by distance (e.g.
+    interval 6 months, last service 7 months ago, odometer well short of
+    the distance interval), return to the dashboard, and confirm it is
+    shown as due/overdue there — the calendar trigger counts, not only the
+    odometer. Then log the service and confirm the dashboard clears it.
 
 ## 7. Things deliberately not done
 

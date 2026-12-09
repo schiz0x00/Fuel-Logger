@@ -1,6 +1,6 @@
 # Terms of Service
 
-**Fuel Logger** — last updated 28 September 2026
+**Fuel Logger** — last updated 10 December 2026
 
 These terms govern your use of Fuel Logger (the "App"). By using the App you agree to them. If you do not agree, do not use the App.
 

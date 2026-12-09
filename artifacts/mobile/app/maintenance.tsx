@@ -1,29 +1,26 @@
 import * as Haptics from "expo-haptics";
 import { useLocalSearchParams } from "expo-router";
-import React, { memo, useCallback, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Platform,
   ScrollView,
   StyleSheet,
-  TextInput,
   View,
   type TextInput as TextInputType,
 } from "react-native";
 import ReanimatedSwipeable from "react-native-gesture-handler/ReanimatedSwipeable";
 
+import {
+  ActionRow,
+  FormGroup,
+  Glyph,
+  StackedField,
+  groupSurface,
+  sym,
+} from "@/components/form";
 import { KeyboardAwareScrollViewCompat } from "@/components/KeyboardAwareScrollViewCompat";
 import { useScreenInsets } from "@/components/layout";
-import {
-  Button,
-  Card,
-  EmptyState,
-  Icon,
-  InsetGroup,
-  SectionHeader,
-  Touchable,
-  Txt,
-} from "@/components/ui";
+import { Button, Card, EmptyState, Touchable, Txt } from "@/components/ui";
 import { useFuel } from "@/context/FuelContext";
 import { useSettings, type MaintenanceRecord, type MaintenanceReminder } from "@/context/SettingsContext";
 import { useMoney } from "@/hooks/useMoney";
@@ -57,238 +54,6 @@ import { formatPlain } from "@/utils/intl";
  * years and an oil change every 5,000 miles are different kinds of promise,
  * and only a distance interval could be expressed before.
  */
-
-// ─── local primitives ───────────────────────────────────────────────────────
-
-function groupSurface(theme: Theme): string {
-  return theme.isIOS ? theme.colors.surface : theme.colors.fill;
-}
-
-function sym(sf: string, feather: string): string {
-  return Platform.OS === "ios" ? sf : feather;
-}
-
-function Glyph({
-  name,
-  size = 20,
-  color,
-}: {
-  name: string;
-  size?: number;
-  color: string;
-}) {
-  return (
-    <View
-      accessible={false}
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-    >
-      <Icon name={name} size={size} color={color} />
-    </View>
-  );
-}
-
-function FormGroup({
-  title,
-  footer,
-  children,
-}: {
-  title: string;
-  footer?: string;
-  children: React.ReactNode;
-}) {
-  const theme = useTheme();
-  return (
-    <View style={styles.group}>
-      <SectionHeader title={title} />
-      <InsetGroup
-        style={
-          theme.isIOS
-            ? undefined
-            : {
-                backgroundColor: theme.colors.fill,
-                borderWidth: 0,
-                borderRadius: theme.radius.xl,
-              }
-        }
-      >
-        <View
-          style={[styles.groupBody, { backgroundColor: groupSurface(theme) }]}
-        >
-          {children}
-        </View>
-      </InsetGroup>
-      {footer ? (
-        <Txt variant="footnote" color="textSecondary" style={styles.footer}>
-          {footer}
-        </Txt>
-      ) : null}
-    </View>
-  );
-}
-
-function Field({
-  label,
-  value,
-  onChange,
-  placeholder,
-  error,
-  hint,
-  optional,
-  autoFocus,
-  inputRef,
-  nextRef,
-  keyboardType = "default",
-  multiline,
-  onBlur,
-  suffix,
-}: {
-  label: string;
-  value: string;
-  onChange: (next: string) => void;
-  placeholder: string;
-  error?: string | null;
-  hint?: string;
-  optional?: boolean;
-  autoFocus?: boolean;
-  /** Bound to this input so the PREVIOUS field's "next" key can focus it. */
-  inputRef?: React.RefObject<TextInputType | null>;
-  nextRef?: React.RefObject<TextInputType | null>;
-  keyboardType?: "default" | "numeric" | "decimal-pad";
-  multiline?: boolean;
-  onBlur?: () => void;
-  /** A currency symbol, shown in the label so a bare amount is not ambiguous. */
-  suffix?: string;
-}) {
-  const theme = useTheme();
-  const hasSuffix = typeof suffix === "string" && suffix !== "";
-  // The visible label carries the suffix, so the spoken one must too —
-  // otherwise VoiceOver reads "COST" and never says which currency.
-  const spokenLabel = [
-    label,
-    ...(hasSuffix ? [suffix] : []),
-    ...(optional ? [] : ["required"]),
-  ].join(", ");
-  return (
-    <View style={styles.field}>
-      <Txt variant="footnote" color="textSecondary">
-        {label.toUpperCase()}
-        {hasSuffix ? ` (${suffix})` : ""}
-        {optional ? " — OPTIONAL" : ""}
-      </Txt>
-      <TextInput
-        ref={inputRef}
-        value={value}
-        onChangeText={onChange}
-        onBlur={onBlur}
-        placeholder={placeholder}
-        placeholderTextColor={theme.colors.placeholder}
-        keyboardType={keyboardType}
-        autoFocus={autoFocus}
-        multiline={multiline === true}
-        textAlignVertical={multiline === true ? "top" : "center"}
-        returnKeyType={nextRef ? "next" : "done"}
-        onSubmitEditing={() => nextRef?.current?.focus()}
-        accessibilityLabel={spokenLabel}
-        accessibilityHint={hint}
-        style={[
-          styles.input,
-          multiline === true ? styles.inputMultiline : null,
-          {
-            minHeight: theme.platform.minTouch,
-            backgroundColor: theme.colors.input,
-            borderColor: error ? theme.colors.bad : theme.colors.border,
-            borderRadius: theme.platform.controlRadius,
-            color: theme.colors.inputText,
-          },
-        ]}
-        selectionColor={theme.colors.primary}
-      />
-      {error !== undefined && error !== null ? (
-        <View style={styles.inlineError} accessibilityLiveRegion="polite">
-          <Glyph
-            name={sym("exclamationmark.circle.fill", "alert-circle")}
-            size={14}
-            color={theme.colors.bad}
-          />
-          <Txt variant="caption" color="bad" style={styles.flex}>
-            {error}
-          </Txt>
-        </View>
-      ) : hint ? (
-        <Txt variant="caption" color="textTertiary">
-          {hint}
-        </Txt>
-      ) : null}
-    </View>
-  );
-}
-
-function ActionRow({
-  title,
-  subtitle,
-  icon,
-  onPress,
-  destructive,
-  disabled,
-  first,
-  selected,
-}: {
-  title: string;
-  subtitle?: string;
-  icon: string;
-  onPress: () => void;
-  destructive?: boolean;
-  disabled?: boolean;
-  first?: boolean;
-  selected?: boolean;
-}) {
-  const theme = useTheme();
-  return (
-    <Touchable
-      onPress={onPress}
-      scaleOnPress={false}
-      haptic={destructive ? "medium" : "light"}
-      disabled={disabled}
-      accessibilityRole={selected === true ? "radio" : "button"}
-      accessibilityState={{
-        disabled: disabled === true,
-        selected,
-        checked: selected,
-      }}
-      accessibilityLabel={title}
-      accessibilityHint={subtitle}
-      style={[
-        styles.actionRow,
-        {
-          minHeight: theme.platform.minTouch,
-          backgroundColor: groupSurface(theme),
-          borderTopWidth: first ? 0 : theme.platform.hairlineWidth,
-          borderTopColor: theme.colors.separator,
-          opacity: disabled ? 0.45 : 1,
-        },
-      ]}
-    >
-      <Glyph
-        name={icon}
-        color={destructive ? theme.colors.bad : theme.colors.info}
-      />
-      <View style={styles.actionText}>
-        <Txt variant="body" color={destructive ? "bad" : "text"}>
-          {title}
-        </Txt>
-        {subtitle ? (
-          <Txt variant="footnote" color="textSecondary">
-            {subtitle}
-          </Txt>
-        ) : null}
-      </View>
-      {selected === true ? (
-        <Glyph name={sym("checkmark", "check")} size={18} color={theme.colors.primary} />
-      ) : null}
-    </Touchable>
-  );
-}
 
 // ─── due-date maths ─────────────────────────────────────────────────────────
 
@@ -1249,7 +1014,7 @@ export default function MaintenanceScreen() {
                 </ScrollView>
               </View>
 
-              <Field
+              <StackedField
                 label="Name"
                 value={reminderName}
                 onChange={setReminderName}
@@ -1263,7 +1028,7 @@ export default function MaintenanceScreen() {
               title="How often"
               footer="Set a distance. Add a number of months as a second trigger, and whichever comes first is the one that will remind you. For a service that is really only annual, set the distance high enough that the date is what actually triggers it."
             >
-              <Field
+              <StackedField
                 label={`Every (${distLbl})`}
                 value={intervalDistance}
                 onChange={setIntervalDistance}
@@ -1272,7 +1037,7 @@ export default function MaintenanceScreen() {
                 error={reminderErrors.distance}
                 onBlur={() => setReminderTouched(true)}
               />
-              <Field
+              <StackedField
                 label="Every (months)"
                 value={intervalMonths}
                 onChange={setIntervalMonths}
@@ -1288,7 +1053,7 @@ export default function MaintenanceScreen() {
               title="Last service"
               footer="The starting point for the next interval. Leave the odometer empty to start from your most recent reading."
             >
-              <Field
+              <StackedField
                 label={`Odometer (${distLbl})`}
                 value={lastOdometer}
                 onChange={setLastOdometer}
@@ -1302,7 +1067,7 @@ export default function MaintenanceScreen() {
                 error={reminderErrors.odometer}
                 onBlur={() => setReminderTouched(true)}
               />
-              <Field
+              <StackedField
                 label="Date"
                 value={lastServiceDate}
                 onChange={setLastServiceDate}
@@ -1394,7 +1159,7 @@ export default function MaintenanceScreen() {
               footer="Anything you leave blank is simply not recorded — nothing is invented."
             >
               {targetReminder === null ? (
-                <Field
+                <StackedField
                   label="Service"
                   value={serviceName}
                   onChange={setServiceName}
@@ -1431,7 +1196,7 @@ export default function MaintenanceScreen() {
                   </Txt>
                 </View>
               )}
-              <Field
+              <StackedField
                 label="Date"
                 value={serviceDate}
                 onChange={setServiceDate}
@@ -1469,7 +1234,7 @@ export default function MaintenanceScreen() {
                   </Txt>
                 </Touchable>
               </View>
-              <Field
+              <StackedField
                 label={`Odometer (${distLbl})`}
                 value={serviceOdometer}
                 onChange={setServiceOdometer}
@@ -1491,7 +1256,7 @@ export default function MaintenanceScreen() {
                 nextRef={vendorRef}
                 onBlur={() => setServiceTouched(true)}
               />
-              <Field
+              <StackedField
                 label="Cost"
                 suffix={moneyLabel(code)}
                 value={serviceCost}
@@ -1503,7 +1268,7 @@ export default function MaintenanceScreen() {
                 inputRef={vendorRef}
                 onBlur={() => setServiceTouched(true)}
               />
-              <Field
+              <StackedField
                 label="Vendor"
                 value={serviceVendor}
                 onChange={setServiceVendor}
@@ -1511,7 +1276,7 @@ export default function MaintenanceScreen() {
                 optional
                 onBlur={() => setServiceTouched(true)}
               />
-              <Field
+              <StackedField
                 label="Notes"
                 value={serviceNotes}
                 onChange={setServiceNotes}
@@ -1677,15 +1442,9 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   loading: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12 },
   scroll: { padding: 16, gap: 24 },
-  group: { gap: 8 },
-  groupBody: { padding: 16, gap: 16 },
   groupNote: { paddingVertical: 8 },
-  footer: { paddingHorizontal: 4 },
   flex: { flex: 1 },
   field: { gap: 8 },
-  inlineError: { flexDirection: "row", alignItems: "center", gap: 8 },
-  input: { borderWidth: 1, paddingHorizontal: 12, paddingVertical: 12, fontSize: 16 },
-  inputMultiline: { minHeight: 96, paddingTop: 12 },
   presetRow: { marginHorizontal: -16 },
   presetScroll: { flexDirection: "row", gap: 8, paddingHorizontal: 16 },
   preset: {

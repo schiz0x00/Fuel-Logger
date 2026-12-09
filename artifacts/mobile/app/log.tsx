@@ -15,7 +15,6 @@ import React, { useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Modal,
-  Platform,
   Pressable,
   StyleSheet,
   TextInput,
@@ -24,6 +23,18 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Segmented } from "@/components/charts";
+import {
+  Checkbox,
+  Chip,
+  Decorative,
+  Field,
+  FieldGroup,
+  FieldLabel,
+  FieldRow,
+  InlineAction,
+  Note,
+  useIconName,
+} from "@/components/form";
 import { KeyboardAwareScrollViewCompat } from "@/components/KeyboardAwareScrollViewCompat";
 import { useScreenInsets } from "@/components/layout";
 import {
@@ -31,7 +42,6 @@ import {
   Card,
   EmptyState,
   Icon,
-  InsetGroup,
   SectionHeader,
   Touchable,
   Txt,
@@ -213,16 +223,6 @@ function buildMonthGrid(year: number, month: number): (string | null)[] {
 
 // ─── Small shared pieces ────────────────────────────────────────────────────
 
-/**
- * `Icon` resolves an SF Symbol on iOS and a Feather glyph elsewhere, and the
- * two do not share names. This picks the right one per platform so no call
- * site has to branch inline.
- */
-function useIconName(): (sf: string, feather: string) => string {
-  const theme = useTheme();
-  return (sf, feather) => (theme.isIOS ? sf : feather);
-}
-
 /** The uppercase section-label treatment, which lives outside theme.type. */
 function Overline({ children, style }: { children: React.ReactNode; style?: object }) {
   const theme = useTheme();
@@ -230,337 +230,6 @@ function Overline({ children, style }: { children: React.ReactNode; style?: obje
     <Txt variant="caption" color="textTertiary" style={[theme.overline, style]}>
       {children}
     </Txt>
-  );
-}
-
-/** Feather renders glyphs as text, which VoiceOver will otherwise read aloud. */
-function Decorative({ children }: { children: React.ReactNode }) {
-  return (
-    <View accessible={false} importantForAccessibility="no-hide-descendants">
-      {children}
-    </View>
-  );
-}
-
-/**
- * The form's surface. iOS gets an inset-grouped container with hairlines
- * between rows; Android gets a Material surface with tonal elevation. Same
- * product, each platform's language.
- */
-function FieldGroup({ children }: { children: React.ReactNode }) {
-  const theme = useTheme();
-  if (theme.isIOS) return <InsetGroup>{children}</InsetGroup>;
-  // Unpadded: FieldRow owns the padding, so the Material separator spans the
-  // card edge to edge instead of floating 16px in from both sides.
-  return <Card padded={false}>{children}</Card>;
-}
-
-function FieldRow({
-  children,
-  divided,
-}: {
-  children: React.ReactNode;
-  divided?: boolean;
-}) {
-  const theme = useTheme();
-  return (
-    <View
-      style={[
-        styles.fieldRow,
-        {
-          paddingHorizontal: theme.space.lg,
-          paddingVertical: theme.space.md,
-          borderTopWidth: divided === true ? theme.platform.hairlineWidth : 0,
-          borderTopColor: theme.colors.separator,
-        },
-      ]}
-    >
-      {children}
-    </View>
-  );
-}
-
-function FieldLabel({
-  children,
-  suffix,
-}: {
-  children: React.ReactNode;
-  suffix?: string;
-}) {
-  return (
-    <Txt variant="subhead" color="textSecondary">
-      {children}
-      {typeof suffix === "string" && suffix !== "" ? ` (${suffix})` : ""}
-    </Txt>
-  );
-}
-
-function Field({
-  label,
-  value,
-  onChangeText,
-  placeholder,
-  numeric,
-  integer,
-  autoFocus,
-  hint,
-  error,
-  onBlur,
-  returnKeyType,
-  onSubmitEditing,
-  inputRef,
-  multiline,
-  suffix,
-}: {
-  label: string;
-  value: string;
-  onChangeText: (v: string) => void;
-  placeholder: string;
-  numeric?: boolean;
-  integer?: boolean;
-  autoFocus?: boolean;
-  hint?: string;
-  error?: string | null;
-  onBlur?: () => void;
-  returnKeyType?: "next" | "done";
-  onSubmitEditing?: () => void;
-  inputRef?: React.RefObject<TextInput | null>;
-  multiline?: boolean;
-  /** A unit marker on the label, e.g. the currency symbol on a price field. */
-  suffix?: string;
-}) {
-  const theme = useTheme();
-  const icon = useIconName();
-  const hasError = typeof error === "string" && error !== "";
-  // The visible label carries the suffix, so the spoken one must too —
-  // otherwise VoiceOver reads "Total" and never says which currency.
-  const spokenLabel =
-    typeof suffix === "string" && suffix !== "" ? `${label}, ${suffix}` : label;
-  return (
-    <View style={styles.fieldBlock}>
-      <FieldLabel suffix={suffix}>{label}</FieldLabel>
-      <TextInput
-        ref={inputRef}
-        value={value}
-        onChangeText={onChangeText}
-        onBlur={onBlur}
-        placeholder={placeholder}
-        placeholderTextColor={theme.colors.placeholder}
-        autoFocus={autoFocus}
-        autoCorrect={false}
-        autoComplete="off"
-        spellCheck={false}
-        multiline={multiline}
-        // iOS takes the keyboard from keyboardType, Android from inputMode;
-        // passing both on both platforms makes the two disagree.
-        keyboardType={
-          numeric === true && Platform.OS === "ios"
-            ? integer === true
-              ? "number-pad"
-              : "decimal-pad"
-            : undefined
-        }
-        inputMode={
-          numeric === true ? (integer === true ? "numeric" : "decimal") : "text"
-        }
-        returnKeyType={multiline === true ? "default" : returnKeyType}
-        onSubmitEditing={onSubmitEditing}
-        selectionColor={theme.colors.primary}
-        accessibilityLabel={spokenLabel}
-        style={[
-          styles.input,
-          theme.type.body,
-          {
-            color: theme.colors.inputText,
-            backgroundColor: theme.colors.input,
-            borderRadius: theme.radius.md,
-            borderWidth: hasError ? 1.5 : theme.platform.hairlineWidth,
-            borderColor: hasError ? theme.colors.bad : theme.colors.border,
-            minHeight: multiline === true ? 88 : theme.platform.minTouch + 8,
-          },
-          multiline === true ? styles.multilineInput : null,
-        ]}
-      />
-      {hasError ? (
-        <View style={styles.hintRow}>
-          <Decorative>
-            <Icon name={icon("exclamationmark.circle.fill", "alert-circle")} size={13} color={theme.colors.bad} />
-          </Decorative>
-          <Txt
-            variant="caption"
-            style={[styles.hintText, { color: theme.colors.bad }]}
-            accessibilityLiveRegion="polite"
-          >
-            {error}
-          </Txt>
-        </View>
-      ) : typeof hint === "string" && hint !== "" ? (
-        <Txt variant="caption" color="textTertiary" style={styles.hintText}>
-          {hint}
-        </Txt>
-      ) : null}
-    </View>
-  );
-}
-
-/** A tappable phrase inside a hint line. */
-function InlineAction({
-  label,
-  onPress,
-  tone = "primary",
-}: {
-  label: string;
-  onPress: () => void;
-  tone?: "primary" | "bad";
-}) {
-  const theme = useTheme();
-  return (
-    <Touchable
-      onPress={onPress}
-      haptic="selection"
-      scaleOnPress={false}
-      hitSlop={theme.hitSlop}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      style={styles.inlineAction}
-    >
-      <Txt
-        variant="caption"
-        style={{
-          color: tone === "bad" ? theme.colors.bad : theme.colors.primary,
-        }}
-      >
-        {label}
-      </Txt>
-    </Touchable>
-  );
-}
-
-function Note({
-  icon,
-  tone = "neutral",
-  children,
-}: {
-  icon: string;
-  tone?: "neutral" | "warning" | "info";
-  children: React.ReactNode;
-}) {
-  const theme = useTheme();
-  // The icon carries the meaning as much as the colour does, so a warning is
-  // never signalled by hue alone.
-  const accent =
-    tone === "warning" ? theme.colors.warning : tone === "info" ? theme.colors.info : theme.colors.textSecondary;
-  return (
-    <View
-      style={[
-        styles.note,
-        {
-          backgroundColor: theme.colors.fill,
-          borderColor: tone === "neutral" ? theme.colors.borderStrong : accent,
-          borderRadius: theme.radius.md,
-        },
-      ]}
-    >
-      <Decorative>
-        <Icon name={icon} size={15} color={accent} />
-      </Decorative>
-      <Txt variant="caption" color="textSecondary" style={styles.noteText}>
-        {children}
-      </Txt>
-    </View>
-  );
-}
-
-function Checkbox({
-  checked,
-  label,
-  onPress,
-}: {
-  checked: boolean;
-  label: string;
-  onPress: () => void;
-}) {
-  const theme = useTheme();
-  const icon = useIconName();
-  return (
-    <Touchable
-      onPress={onPress}
-      haptic="selection"
-      scaleOnPress={false}
-      accessibilityRole="checkbox"
-      accessibilityLabel={label}
-      accessibilityState={{ checked }}
-      style={[
-        styles.checkbox,
-        {
-          borderRadius: theme.radius.md,
-          backgroundColor: checked ? theme.colors.selected : theme.colors.fill,
-          borderColor: checked ? theme.colors.primary : theme.colors.border,
-        },
-      ]}
-    >
-      <View
-        style={[
-          styles.checkboxBox,
-          { borderColor: checked ? theme.colors.primary : theme.colors.borderStrong },
-        ]}
-      >
-        {checked ? (
-          <Decorative>
-            <Icon name={icon("checkmark", "check")} size={14} color={theme.colors.primary} />
-          </Decorative>
-        ) : null}
-      </View>
-      <Txt variant="caption" color="text" style={styles.checkboxLabel}>
-        {label}
-      </Txt>
-    </Touchable>
-  );
-}
-
-function Chip({
-  label,
-  selected,
-  onPress,
-  glyph,
-}: {
-  label: string;
-  selected: boolean;
-  onPress: () => void;
-  glyph?: string;
-}) {
-  const theme = useTheme();
-  return (
-    <Touchable
-      onPress={onPress}
-      haptic="none"
-      scaleOnPress={false}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ selected }}
-      style={[
-        styles.chip,
-        {
-          borderRadius: theme.radius.pill,
-          minHeight: theme.platform.minTouch - 8,
-          backgroundColor: selected ? theme.colors.selected : theme.colors.fill,
-          borderColor: selected ? theme.colors.primary : theme.colors.border,
-        },
-      ]}
-    >
-      {typeof glyph === "string" ? (
-        <Decorative>
-          <Icon
-            name={glyph}
-            size={13}
-            color={selected ? theme.colors.primary : theme.colors.textSecondary}
-          />
-        </Decorative>
-      ) : null}
-      <Txt variant="caption" color={selected ? "primary" : "text"} numberOfLines={1}>
-        {label}
-      </Txt>
-    </Touchable>
   );
 }
 
@@ -2098,35 +1767,7 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   scroll: { padding: 16, gap: 8 },
   centered: { flex: 1, alignItems: "center", justifyContent: "center", padding: 32 },
-  fieldRow: { gap: 6 },
-  fieldBlock: { gap: 6 },
-  input: { paddingHorizontal: 14, paddingVertical: 12 },
-  multilineInput: { textAlignVertical: "top" },
-  hintRow: { flexDirection: "row", alignItems: "center", gap: 5 },
-  hintText: { flex: 1 },
-  inlineAction: { paddingHorizontal: 4, paddingVertical: 6 },
-  note: { flexDirection: "row", gap: 8, borderWidth: 1, padding: 12, alignItems: "flex-start" },
-  noteText: { flex: 1 },
   checkboxWrap: { marginTop: 2 },
-  checkbox: { flexDirection: "row", alignItems: "center", gap: 10, padding: 10 },
-  checkboxBox: {
-    width: 20,
-    height: 20,
-    borderRadius: 6,
-    borderWidth: 1.5,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  checkboxLabel: { flex: 1 },
-  chip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderWidth: 1,
-    maxWidth: "100%",
-  },
   sheetBar: {
     flexDirection: "row",
     alignItems: "center",

@@ -6,21 +6,13 @@ import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-rout
 // major version bump. The test in tests/imports.test.ts asserts that it
 // still exists, so a restructure breaks the build rather than the app.
 import { usePreventRemove } from "expo-router/build/react-navigation/core/usePreventRemove";
-import React, { useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Platform, StyleSheet, TextInput, View } from "react-native";
+import { useMemo, useRef, useState } from "react";
+import { ActivityIndicator, StyleSheet, TextInput, View } from "react-native";
 
+import { Field, FieldGroup, FieldRow, useIconName } from "@/components/form";
 import { KeyboardAwareScrollViewCompat } from "@/components/KeyboardAwareScrollViewCompat";
 import { useScreenInsets } from "@/components/layout";
-import {
-  Button,
-  Card,
-  EmptyState,
-  Icon,
-  InsetGroup,
-  SectionHeader,
-  Touchable,
-  Txt,
-} from "@/components/ui";
+import { Button, EmptyState, SectionHeader, Touchable, Txt } from "@/components/ui";
 import { useFuel } from "@/context/FuelContext";
 import { useSettings } from "@/context/SettingsContext";
 import { useMoney } from "@/hooks/useMoney";
@@ -56,149 +48,6 @@ const PRESET_NAMES = [
 // Money on this screen goes through useMoney() inside TripForm, so the cost a
 // trip was logged at follows the currency the user picked. There is no
 // module-scope money helper here to fall out of step with that setting.
-
-function Decorative({ children }: { children: React.ReactNode }) {
-  return (
-    <View accessible={false} importantForAccessibility="no-hide-descendants">
-      {children}
-    </View>
-  );
-}
-
-function useIconName(): (sf: string, feather: string) => string {
-  const theme = useTheme();
-  return (sf, feather) => (theme.isIOS ? sf : feather);
-}
-
-/** iOS gets an inset-grouped container; Android a Material surface. */
-function FieldGroup({ children }: { children: React.ReactNode }) {
-  const theme = useTheme();
-  if (theme.isIOS) return <InsetGroup>{children}</InsetGroup>;
-  // Unpadded: FieldRow owns the padding, so the Material separator spans the
-  // card edge to edge instead of floating 16px in from both sides.
-  return <Card padded={false}>{children}</Card>;
-}
-
-function FieldRow({ children, divided }: { children: React.ReactNode; divided?: boolean }) {
-  const theme = useTheme();
-  return (
-    <View
-      style={[
-        styles.fieldRow,
-        {
-          paddingHorizontal: theme.space.lg,
-          paddingVertical: theme.space.md,
-          borderTopWidth: divided === true ? theme.platform.hairlineWidth : 0,
-          borderTopColor: theme.colors.separator,
-        },
-      ]}
-    >
-      {children}
-    </View>
-  );
-}
-
-function Field({
-  label,
-  value,
-  onChangeText,
-  placeholder,
-  numeric,
-  integer,
-  autoFocus,
-  hint,
-  error,
-  onBlur,
-  onSubmitEditing,
-  inputRef,
-  multiline,
-  suffix,
-}: {
-  label: string;
-  value: string;
-  onChangeText: (v: string) => void;
-  placeholder: string;
-  numeric?: boolean;
-  integer?: boolean;
-  autoFocus?: boolean;
-  hint?: string;
-  error?: string | null;
-  onBlur?: () => void;
-  onSubmitEditing?: () => void;
-  inputRef?: React.RefObject<TextInput | null>;
-  multiline?: boolean;
-  suffix?: string;
-}) {
-  const theme = useTheme();
-  const icon = useIconName();
-  const hasError = typeof error === "string" && error !== "";
-  // The visible label carries the suffix, so the spoken one must too —
-  // otherwise VoiceOver reads "Cost" and never says which currency.
-  const spokenLabel =
-    typeof suffix === "string" && suffix !== "" ? `${label}, ${suffix}` : label;
-  return (
-    <View style={styles.fieldBlock}>
-      <Txt variant="subhead" color="textSecondary">
-        {label}
-        {typeof suffix === "string" && suffix !== "" ? ` (${suffix})` : ""}
-      </Txt>
-      <TextInput
-        ref={inputRef}
-        value={value}
-        onChangeText={onChangeText}
-        onBlur={onBlur}
-        placeholder={placeholder}
-        placeholderTextColor={theme.colors.placeholder}
-        autoFocus={autoFocus}
-        autoCorrect={false}
-        autoComplete="off"
-        spellCheck={false}
-        multiline={multiline}
-        keyboardType={
-          numeric === true && Platform.OS === "ios"
-            ? integer === true
-              ? "number-pad"
-              : "decimal-pad"
-            : undefined
-        }
-        inputMode={
-          numeric === true ? (integer === true ? "numeric" : "decimal") : "text"
-        }
-        returnKeyType={multiline === true ? "default" : "next"}
-        onSubmitEditing={onSubmitEditing}
-        selectionColor={theme.colors.primary}
-        accessibilityLabel={spokenLabel}
-        style={[
-          styles.input,
-          theme.type.body,
-          {
-            color: theme.colors.inputText,
-            backgroundColor: theme.colors.input,
-            borderRadius: theme.radius.md,
-            borderWidth: hasError ? 1.5 : theme.platform.hairlineWidth,
-            borderColor: hasError ? theme.colors.bad : theme.colors.border,
-            minHeight: multiline === true ? 88 : theme.platform.minTouch + 8,
-          },
-          multiline === true ? styles.multilineInput : null,
-        ]}
-      />
-      {hasError ? (
-        <View style={styles.hintRow}>
-          <Decorative>
-            <Icon name={icon("exclamationmark.circle.fill", "alert-circle")} size={13} color={theme.colors.bad} />
-          </Decorative>
-          <Txt variant="caption" style={[styles.hintText, { color: theme.colors.bad }]} accessibilityLiveRegion="polite">
-            {error}
-          </Txt>
-        </View>
-      ) : typeof hint === "string" && hint !== "" ? (
-        <Txt variant="caption" color="textTertiary" style={styles.hintText}>
-          {hint}
-        </Txt>
-      ) : null}
-    </View>
-  );
-}
 
 function SheetBar({
   title,
@@ -768,12 +617,6 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   scroll: { padding: 16, gap: 8 },
   centered: { flex: 1, alignItems: "center", justifyContent: "center", padding: 32 },
-  fieldRow: { gap: 6 },
-  fieldBlock: { gap: 6 },
-  input: { paddingHorizontal: 14, paddingVertical: 12 },
-  multilineInput: { textAlignVertical: "top" },
-  hintRow: { flexDirection: "row", alignItems: "center", gap: 5 },
-  hintText: { flex: 1 },
   chipWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4 },
   chip: {
     paddingHorizontal: 12,

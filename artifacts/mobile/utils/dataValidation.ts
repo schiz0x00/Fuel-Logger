@@ -83,6 +83,14 @@ export const FillUpSchema = z.object({
 
 export interface NormalizeResult<T> {
   items: T[];
+  /**
+   * The raw-array position of each kept item, parallel to `items`.
+   * Optional for consumers that never look at it: `items` stays the plain
+   * records, but a caller reporting a kept-then-rejected record (a fill-up
+   * for an unknown vehicle) needs the raw position, not the position in
+   * the filtered list — the two bases collide otherwise.
+   */
+  sourceIndices?: number[];
   /** Records that were dropped, with the reason. Surfaced to the user. */
   rejected: { index: number; reason: string }[];
 }
@@ -93,9 +101,10 @@ export function normalizeFillUps(raw: unknown): FillUp[] {
 
 export function normalizeFillUpsWithReport(raw: unknown): NormalizeResult<FillUp> {
   const items: FillUp[] = [];
+  const sourceIndices: number[] = [];
   const rejected: { index: number; reason: string }[] = [];
   const seenIds = new Set<string>();
-  if (!Array.isArray(raw)) return { items, rejected };
+  if (!Array.isArray(raw)) return { items, sourceIndices, rejected };
 
   // Two records with one id are the same record twice — a backup merged
   // into itself, say. Keeping both doubles their spend, and editing or
@@ -107,6 +116,7 @@ export function normalizeFillUpsWithReport(raw: unknown): NormalizeResult<FillUp
     }
     seenIds.add(data.id);
     items.push(data);
+    sourceIndices.push(index);
   };
 
   raw.forEach((item, index) => {
@@ -132,7 +142,7 @@ export function normalizeFillUpsWithReport(raw: unknown): NormalizeResult<FillUp
     });
   });
 
-  return { items, rejected };
+  return { items, sourceIndices, rejected };
 }
 
 const vehicleSchema = z.object({
@@ -511,7 +521,7 @@ export function parseBackup(
   const obj = raw as Record<string, unknown>;
   if (!Array.isArray(obj.fillUps)) return null;
 
-  const { items, rejected } = normalizeFillUpsWithReport(obj.fillUps);
+  const { items, sourceIndices, rejected } = normalizeFillUpsWithReport(obj.fillUps);
   const hasSettings =
     obj.settings !== undefined &&
     obj.settings !== null &&
@@ -556,7 +566,9 @@ export function parseBackup(
         return;
       }
       unknownVehicleRejections.push({
-        index,
+        // The raw position, the same base a schema rejection reports:
+        // the filtered-list index would point at a different record.
+        index: sourceIndices?.[index] ?? index,
         reason: `vehicleId: no vehicle with id "${item.vehicleId}" in this backup`,
       });
       return;

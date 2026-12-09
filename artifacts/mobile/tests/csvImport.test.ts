@@ -315,7 +315,10 @@ function assertRoundTrips(unit: UnitSystem): void {
   const result = parseFuelCsv(csv, opts({ fallbackUnitSystem: other }));
   assert.ok(result.ok, result.ok ? "" : result.error);
   if (!result.ok) return;
-  assert.equal(result.summary.unitSource, "file", "the export states its units");
+  // The old single `unitSource` flag is gone: distance and volume stating
+  // their units are separate facts, each reported on its own.
+  assert.equal(result.summary.distanceUnitSource, "file", "the export states its distance units");
+  assert.equal(result.summary.volumeUnitSource, "file", "and its volume units");
   assert.deepEqual(result.summary.unitSystems, [unit]);
   assert.equal(result.fillUps.length, originals.length);
   assert.equal(result.rejected.length, 0);
@@ -437,7 +440,8 @@ test("a Fuelio-style sectioned file imports its Log table", () => {
   if (!result.ok) return;
   assert.equal(result.fillUps.length, 2);
   assert.deepEqual(result.summary.unitSystems, ["metric"]);
-  assert.equal(result.summary.unitSource, "file");
+  assert.equal(result.summary.distanceUnitSource, "file");
+  assert.equal(result.summary.volumeUnitSource, "file");
   assert.deepEqual(
     result.summary.mappedColumns.find((m) => m.header === "Price (optional)"),
     { header: "Price (optional)", field: "totalCost" },
@@ -681,6 +685,115 @@ test("the ok result previews the first three accepted records", () => {
   if (!result.ok) return;
   assert.equal(result.preview.length, 3);
   assert.deepEqual(result.preview, result.fillUps.slice(0, 3));
+});
+
+console.log("\nHeader units written as bare words — no parentheses needed");
+
+test("bare unit words in headers are stripped and read as the column's unit", () => {
+  // `Odometer km` / `Volume litres` without parentheses used to fail the
+  // exact alias lookup and report a missing Odometer column, even though
+  // the header-unit readers were written for exactly this shape.
+  const metric = parseFuelCsv(
+    "Date,Odometer km,Volume litres\n2026-01-01,10000,40\n",
+    opts({ fallbackUnitSystem: "imperial" }),
+  );
+  assert.ok(metric.ok, metric.ok ? "" : metric.error);
+  if (!metric.ok) return;
+  assert.equal(metric.fillUps[0]?.unitSystem, "metric");
+  assert.equal(metric.fillUps[0]?.odometer, 10000);
+  assert.equal(metric.fillUps[0]?.volume, 40);
+  assert.equal(metric.summary.distanceUnitSource, "file");
+  assert.equal(metric.summary.volumeUnitSource, "file");
+
+  const imperial = parseFuelCsv(
+    "Date,Odometer mi,Gallons\n2026-01-01,10000,10\n",
+    opts({ fallbackUnitSystem: "metric" }),
+  );
+  assert.ok(imperial.ok, imperial.ok ? "" : imperial.error);
+  if (!imperial.ok) return;
+  assert.equal(imperial.fillUps[0]?.unitSystem, "imperial");
+  assert.equal(imperial.fillUps[0]?.volume, 10);
+  assert.equal(imperial.summary.distanceUnitSource, "file");
+  assert.equal(imperial.summary.volumeUnitSource, "file");
+});
+
+test("a header that is itself a unit alias still maps as the volume column", () => {
+  // Stripping must not eat a header that already IS an alias: "Gallons" as a
+  // bare header is the volume column itself, not a unit word trailing one.
+  const result = parseFuelCsv(
+    "Date,Odometer,Litres\n2026-01-01,10000,40\n",
+    opts(),
+  );
+  assert.ok(result.ok, result.ok ? "" : result.error);
+  if (!result.ok) return;
+  assert.equal(result.summary.volumeUnitSource, "file");
+  assert.equal(result.fillUps[0]?.volume, 40, "40 litres stay 40 in a metric record system");
+});
+
+console.log("\nDecimal commas — decided once per file, not per column");
+
+test("comma-decimal evidence in one column settles every column in the file", () => {
+  // A comma-delimited European file: the odometer is dot-grouped ("12.345"
+  // is twelve thousand) and the volume carries the comma-decimal evidence
+  // ("45,5"). Deciding per column read the odometer as 12.345 — the
+  // convention belongs to the file, not to each column separately.
+  const result = parseFuelCsv(
+    'Date,Odometer,Volume\n2026-01-01,"12.345","45,5"\n',
+    opts(),
+  );
+  assert.ok(result.ok, result.ok ? "" : result.error);
+  if (!result.ok) return;
+  assert.equal(result.fillUps[0]?.odometer, 12345);
+  assert.equal(result.fillUps[0]?.volume, 45.5);
+});
+
+console.log("\nUnit sources — distance and volume are stated separately");
+
+test("both unit sources are reported when the file states both units", () => {
+  const result = parseFuelCsv(
+    "Date,Odometer (km),Volume (litres)\n2026-01-01,10000,40\n",
+    opts({ fallbackUnitSystem: "imperial" }),
+  );
+  assert.ok(result.ok);
+  if (!result.ok) return;
+  assert.equal(result.summary.distanceUnitSource, "file");
+  assert.equal(result.summary.volumeUnitSource, "file");
+});
+
+test("a stated distance unit does not make an assumed volume unit look stated", () => {
+  // The volume merely followed the distance unit, so reporting one shared
+  // "stated in the file" flag told the user both were stated when only the
+  // distance unit was.
+  const result = parseFuelCsv(
+    "Date,Odometer (km),Volume\n2026-01-01,10000,40\n",
+    opts({ fallbackUnitSystem: "imperial" }),
+  );
+  assert.ok(result.ok);
+  if (!result.ok) return;
+  assert.equal(result.summary.distanceUnitSource, "file");
+  assert.equal(result.summary.volumeUnitSource, "fallback");
+});
+
+test("both unit sources fall back when the file states neither", () => {
+  const result = parseFuelCsv(
+    "Date,Odometer,Volume\n2026-01-01,10000,40\n",
+    opts(),
+  );
+  assert.ok(result.ok);
+  if (!result.ok) return;
+  assert.equal(result.summary.distanceUnitSource, "fallback");
+  assert.equal(result.summary.volumeUnitSource, "fallback");
+});
+
+test("a stated volume unit alone is reported separately from an assumed distance unit", () => {
+  const result = parseFuelCsv(
+    "Date,Odometer,Volume (gallons)\n2026-01-01,10000,10\n",
+    opts(),
+  );
+  assert.ok(result.ok);
+  if (!result.ok) return;
+  assert.equal(result.summary.distanceUnitSource, "fallback");
+  assert.equal(result.summary.volumeUnitSource, "file");
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

@@ -1,7 +1,7 @@
 import Constants from "expo-constants";
 import * as Haptics from "expo-haptics";
 import { useFocusEffect, useRouter } from "expo-router";
-import React, { memo, useCallback, useEffect, useMemo, useState } from "react";
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Linking,
@@ -767,6 +767,7 @@ interface ImportSheetProps {
   existingFillUps: readonly FillUp[];
   activeVehicleId: string | null;
   activeVehicleName: string | null;
+  vehicles: readonly { id: string; name: string }[];
   unitSystem: UnitSystem;
   importError: string | null;
   onError: (message: string) => void;
@@ -787,6 +788,7 @@ function ImportSheet({
   existingFillUps,
   activeVehicleId,
   activeVehicleName,
+  vehicles,
   unitSystem,
   importError,
   onError,
@@ -798,13 +800,29 @@ function ImportSheet({
   const [parseError, setParseError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState(false);
+  const [restoredFillUpCount, setRestoredFillUpCount] = useState<number | null>(null);
+
+  // A generation counter for the sheet's async work. Cancel stays live
+  // while a pick or an import is in flight; without a guard, closing and
+  // reopening before the promise settles let the stale result jump the
+  // fresh sheet to "review" or "done" over nothing. Bumped on every
+  // close and open; a handler whose captured generation is stale does
+  // nothing.
+  const generationRef = useRef(0);
+  useEffect(() => {
+    if (visible) generationRef.current += 1;
+  }, [visible]);
 
   // Pasted text is a staging area, not storage: closing the sheet clears it,
   // so a backup pasted once is never silently re-offered on the next open.
   // Every close path in the sheet goes through here for that reason.
   const handleClose = useCallback(() => {
+    generationRef.current += 1;
     setText("");
     setParseError(null);
+    setBusy(false);
+    setPicking(false);
+    setRestoredFillUpCount(null);
     onClose();
   }, [onClose]);
 
@@ -874,15 +892,18 @@ function ImportSheet({
   );
 
   const chooseFile = useCallback(() => {
+    const generation = generationRef.current;
     setPicking(true);
     setParseError(null);
     pickTextFile().then(
       (picked) => {
+        if (generation !== generationRef.current) return;
         setPicking(false);
         if (picked.canceled) return;
         reviewText(picked.text);
       },
       (e: unknown) => {
+        if (generation !== generationRef.current) return;
         setPicking(false);
         setParseError(
           e instanceof Error
@@ -896,13 +917,25 @@ function ImportSheet({
   const confirmBackup = useCallback(
     (mode: ImportMode) => {
       if (reviewed?.kind !== "backup") return;
+      const generation = generationRef.current;
+      const parsed = reviewed.parsed;
       setBusy(true);
-      onRunBackup(reviewed.parsed, mode).then(
+      onRunBackup(parsed, mode).then(
         () => {
+          if (generation !== generationRef.current) return;
           setBusy(false);
+          // The count actually written: a merge writes the backup's
+          // fill-ups PLUS the device-only ones held for it, so reporting
+          // only `fillUpCount` undercounted every merge that carried any.
+          setRestoredFillUpCount(
+            mode === "merge"
+              ? parsed.fillUps.length + parsed.deviceOnlyFillUps.length
+              : parsed.summary.fillUpCount,
+          );
           onStage("done");
         },
         (e: unknown) => {
+          if (generation !== generationRef.current) return;
           // The screen owns the error so the banner above the sheet survives a
           // failed restore; swallowing it here would re-enable the button with
           // no explanation of why nothing happened.
@@ -916,13 +949,16 @@ function ImportSheet({
 
   const confirmCsv = useCallback(() => {
     if (reviewed?.kind !== "csv") return;
+    const generation = generationRef.current;
     setBusy(true);
     onRunCsv(reviewed.result).then(
       () => {
+        if (generation !== generationRef.current) return;
         setBusy(false);
         onStage("done");
       },
       (e: unknown) => {
+        if (generation !== generationRef.current) return;
         setBusy(false);
         onError(e instanceof Error ? e.message : "The import did not finish.");
       },
@@ -932,6 +968,35 @@ function ImportSheet({
   const backupParsed = reviewed?.kind === "backup" ? reviewed.parsed : null;
   const backupSummary = backupParsed?.summary ?? null;
   const csvResult = reviewed?.kind === "csv" ? reviewed.result : null;
+
+  // Where the CSV's fill-ups will actually go, derived from the parsed
+  // result rather than assumed to be the active vehicle: a row naming a
+  // vehicle this device knows keeps that vehicle, so importing vehicle
+  // B's export while A is active writes to B — and the review must say so.
+  const csvDestinationText = useMemo(() => {
+    if (csvResult === null) return activeVehicleName ?? "the active vehicle";
+    const counts = new Map<string, number>();
+    for (const fillUp of csvResult.fillUps) {
+      counts.set(fillUp.vehicleId, (counts.get(fillUp.vehicleId) ?? 0) + 1);
+    }
+    if (counts.size === 0) return "no vehicle (nothing to add)";
+    return [...counts.entries()]
+      .map(([vehicleId, count]) => {
+        const name = vehicles.find((v) => v.id === vehicleId)?.name ?? vehicleId;
+        return `${name} (${countLabel(count, "fill-up", "fill-ups")})`;
+      })
+      .join(", ");
+  }, [csvResult, vehicles, activeVehicleName]);
+
+  const systemWord = (u: UnitSystem): string => (u === "metric" ? "Metric" : "Imperial");
+  const csvDistanceUnitText =
+    csvResult !== null && csvResult.summary.unitSystems.length > 0
+      ? csvResult.summary.unitSystems.map(systemWord).join(", ")
+      : systemWord(unitSystem);
+  const csvVolumeUnitText =
+    csvResult !== null && csvResult.summary.volumeUnitSystems.length > 0
+      ? csvResult.summary.volumeUnitSystems.map(systemWord).join(", ")
+      : systemWord(unitSystem);
 
   return (
     <Modal
@@ -1088,6 +1153,14 @@ function ImportSheet({
                 />
               ) : null}
 
+              {backupSummary.fillUpCount === 0 ? (
+                <Notice
+                  tone="warning"
+                  icon={sym("exclamationmark.triangle.fill", "alert-triangle")}
+                  message="Replace isn't offered for this backup: nothing in it would survive a replace, because every fill-up belongs to a vehicle that exists only on this device. Merge keeps these fill-ups."
+                />
+              ) : null}
+
               {backupSummary.unknownVehicleCount > 0 ? (
                 <Notice
                   tone="warning"
@@ -1141,14 +1214,16 @@ function ImportSheet({
                 onPress={() => confirmBackup("merge")}
                 accessibilityHint="Adds the backup to what is already here, keeping both"
               />
-              <Button
-                label="Replace Everything"
-                icon="trash"
-                variant="destructive"
-                loading={busy}
-                onPress={() => confirmBackup("replace")}
-                accessibilityHint="Overwrites the data on this device with the backup"
-              />
+              {backupSummary.fillUpCount > 0 ? (
+                <Button
+                  label="Replace Everything"
+                  icon="trash"
+                  variant="destructive"
+                  loading={busy}
+                  onPress={() => confirmBackup("replace")}
+                  accessibilityHint="Overwrites the data on this device with the backup"
+                />
+              ) : null}
               <Button label="Keep What I Have" variant="ghost" onPress={handleClose} />
             </View>
           ) : null}
@@ -1178,17 +1253,18 @@ function ImportSheet({
                 <Txt variant="headline">How this file was read</Txt>
                 <View style={styles.readLines}>
                   <Txt variant="footnote" color="textSecondary">
-                    {csvResult.summary.unitSource === "file"
-                      ? `Units: ${
-                          csvResult.summary.unitSystems.length > 0
-                            ? csvResult.summary.unitSystems
-                                .map((u) => (u === "metric" ? "Metric" : "Imperial"))
-                                .join(", ")
-                            : unitSystem === "metric"
-                              ? "Metric"
-                              : "Imperial"
-                        } (stated in the file)`
-                      : `Units: ${unitSystem === "metric" ? "Metric" : "Imperial"} (assumed from your settings, because the file does not state them)`}
+                    {`Distance: ${csvDistanceUnitText} (${
+                      csvResult.summary.distanceUnitSource === "file"
+                        ? "stated in the file"
+                        : "assumed from your settings"
+                    })`}
+                  </Txt>
+                  <Txt variant="footnote" color="textSecondary">
+                    {`Volume: ${csvVolumeUnitText} (${
+                      csvResult.summary.volumeUnitSource === "file"
+                        ? "stated in the file"
+                        : "assumed from your settings"
+                    })`}
                   </Txt>
                   <Txt variant="footnote" color="textSecondary">
                     Dates:{" "}
@@ -1199,7 +1275,7 @@ function ImportSheet({
                         : "month first"}
                   </Txt>
                   <Txt variant="footnote" color="textSecondary">
-                    Fill-ups go to: {activeVehicleName ?? "the active vehicle"}
+                    Fill-ups go to: {csvDestinationText}
                   </Txt>
                   {csvResult.summary.assignedToTargetCount > 0 ? (
                     <Txt variant="footnote" color="textSecondary">
@@ -1240,6 +1316,14 @@ function ImportSheet({
                         ? "day first (03/04/2026 is 3 April)"
                         : "month first (03/04/2026 is March 4)"
                     }, because every date in it was ambiguous.`}
+                  />
+                ) : null}
+                {csvResult.summary.volumeUnitSource === "fallback" &&
+                csvResult.summary.distanceUnitSource === "file" ? (
+                  <Notice
+                    tone="warning"
+                    icon={sym("exclamationmark.triangle.fill", "alert-triangle")}
+                    message="The file states its distance unit but not its volume unit, so the volume unit was assumed to follow the distance unit. If that is wrong, the volumes were converted into the wrong unit — check the preview below."
                   />
                 ) : null}
               </Card>
@@ -1302,7 +1386,7 @@ function ImportSheet({
                     variant="primary"
                     loading={busy}
                     onPress={confirmCsv}
-                    accessibilityHint={`Adds ${formatNumber(csvResult.summary.fillUpCount)} fill-ups from this CSV file to ${activeVehicleName ?? "the active vehicle"}`}
+                    accessibilityHint={`Adds ${formatNumber(csvResult.summary.fillUpCount)} fill-ups from this CSV file to ${csvDestinationText}`}
                   />
                   <Button label="Cancel" variant="ghost" onPress={handleClose} />
                 </>
@@ -1332,7 +1416,7 @@ function ImportSheet({
                     ? sym("exclamationmark.triangle.fill", "alert-triangle")
                     : sym("checkmark.circle.fill", "check-circle")
                 }
-                message={`Restored ${formatNumber(backupSummary.fillUpCount)} fill-ups${
+                message={`Restored ${formatNumber(restoredFillUpCount ?? backupSummary.fillUpCount)} fill-ups${
                   backupSummary.hasSettings
                     ? ` and ${formatNumber(backupSummary.vehicleCount)} vehicles`
                     : ""
@@ -2488,6 +2572,7 @@ export default function SettingsScreen() {
         existingFillUps={allFillUps}
         activeVehicleId={activeVehicleId}
         activeVehicleName={activeVehicleName}
+        vehicles={vehicles}
         unitSystem={unitSystem}
         importError={importError}
         onError={setImportError}

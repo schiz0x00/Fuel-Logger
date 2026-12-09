@@ -168,7 +168,11 @@ overrides:
   # too, but it is a major version the parent does not ask for.
   "minimatch@3>brace-expansion": "1.1.21"
   "minimatch@9>brace-expansion": "2.1.7"
-  "minimatch@10>brace-expansion": "2.1.7"
+  # minimatch@10 asks for ^5.0.5 and calls the NAMED export `expand`, which
+  # 2.x does not have: with 2.1.7 here every brace pattern
+  # (`*.{ts,tsx}`) threw "expand is not a function" inside
+  # @expo/fingerprint and glob@13.
+  "minimatch@10>brace-expansion": "5.0.9"
   "minimatch@11>brace-expansion": "5.0.9"
   proxy-addr: "2.0.8"
   source-map-js: "1.2.2"

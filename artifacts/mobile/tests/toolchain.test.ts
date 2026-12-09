@@ -83,6 +83,39 @@ test("query-string, as expo-router resolves it, can parse an encoded query", () 
   assert.equal(queryString.stringify({ id: "a b" }), "id=a%20b");
 });
 
+test("minimatch, as @expo/fingerprint resolves it, can expand a brace pattern", () => {
+  // minimatch 10 calls brace-expansion's named `expand`. A 2.x pin under it
+  // installed cleanly and threw on the first `{a,b}` pattern.
+  const fingerprint = requireFrom(requireFrom(require, "expo"), "@expo/fingerprint");
+  const { minimatch } = fingerprint("minimatch") as {
+    minimatch(path: string, pattern: string): boolean;
+  };
+  assert.equal(minimatch("index.ts", "*.{ts,tsx}"), true);
+  assert.equal(minimatch("index.js", "*.{ts,tsx}"), false);
+});
+
+test("the Xcode project writer can still mint ids and read plists", () => {
+  // `xcode` asks for uuid ^7 and is given 11, and its plist reader asks for
+  // xmldom ^0.9 and is given 0.8: both pins are outside the parent's range
+  // and work only because of how they are called (a named `v4`, and a MIME
+  // type passed to parseFromString). This is the call, so a future pin
+  // that breaks it fails here and not in an iOS build.
+  const xcode = requireFrom(
+    requireFrom(requireFrom(require, "expo"), "@expo/config-plugins"),
+    "xcode",
+  );
+  const uuid = xcode("uuid") as { v4(): string };
+  assert.match(uuid.v4(), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  const simplePlist = requireFrom(xcode, "simple-plist");
+  const plist = simplePlist("plist") as { parse(xml: string): unknown };
+  assert.deepEqual(
+    { ...(plist.parse(
+      '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>A</key><string>b</string></dict></plist>',
+    ) as Record<string, unknown>) },
+    { A: "b" },
+  );
+});
+
 console.log("\nLocal config plugins");
 
 test("every local plugin app.json names exists and exports a function", () => {

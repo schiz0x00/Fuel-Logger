@@ -20,7 +20,11 @@ import {
 } from "@/utils/analytics";
 import type { FillUp } from "@/types";
 import { computeForecast } from "@/utils/forecast";
-import { costBarWindow } from "@/components/stats-utils";
+import {
+  costBarWindow,
+  priceSeriesSelection,
+  sliceRange,
+} from "@/components/stats-utils";
 import {
   bestEconomyCaption,
   budgetSeedDigits,
@@ -257,6 +261,83 @@ test("the same local day compares equal all day; the next local day does not", (
   assert.equal(isSameLocalDay(startOfDay, endOfDay), true, "00:01 and 23:59 are the same day");
   assert.equal(isSameLocalDay(endOfDay, nextDay), false, "the next local day is a new day");
   assert.equal(isSameLocalDay(endOfDay, prevDay), false, "the previous local day is not today");
+});
+
+console.log("\nP1 — the price chart plots the same population as the average-price statistic");
+
+test("the price series takes full tanks only when the range holds any, and indices map back to the chain", () => {
+  // computeStats.avgPricePerUnit averages full tanks only, so plotting
+  // partials against that average drew a line persistently off its own
+  // dashed reference. The selection hands back chain indices — not copies —
+  // so a plotted point still maps to the record it came from.
+  const chain = chainOf([
+    { odometer: 0, date: "2026-01-01" },
+    { odometer: 100, date: "2026-01-08", isPartial: true },
+    { odometer: 300, date: "2026-01-15" },
+    { odometer: 400, date: "2026-01-20", isPartial: true },
+    { odometer: 600, date: "2026-02-01" },
+  ]);
+  const selection = priceSeriesSelection(chain);
+  assert.deepEqual(selection.indices, [0, 2, 4], "full tanks only");
+  assert.equal(selection.omittedPartials, 2, "both partials are reported as left out");
+  assert.ok(
+    selection.indices.every((i) => chain[i].isFullTank),
+    "every selected index maps back to a full tank in the chain",
+  );
+  assert.equal(
+    chain[selection.indices[1]].fillUp.date,
+    "2026-01-15",
+    "the second plotted point is the second full tank, not the partial beside it",
+  );
+});
+
+test("the price series falls back to every fill-up when the range holds no full tank", () => {
+  // A range of nothing but top-ups: the statistic has no full tank to average,
+  // and the chart would draw nothing at all rather than show the prices paid.
+  // The same fallback summariseStations uses per station applies here.
+  const chain = chainOf([
+    { odometer: 1000, date: "2026-01-01", isPartial: true },
+    { odometer: 1100, date: "2026-01-08", isPartial: true },
+  ]);
+  const selection = priceSeriesSelection(chain);
+  assert.deepEqual(selection.indices, [0, 1], "every fill-up, partials included");
+  assert.equal(selection.omittedPartials, 0, "nothing was left out");
+  assert.deepEqual(priceSeriesSelection([]).indices, [], "an empty range selects nothing");
+  assert.equal(priceSeriesSelection([]).omittedPartials, 0);
+});
+
+console.log("\nP2 — a range reports the tanks completed in it, first tank included");
+
+test("a tank filled inside the range keeps its reading; a tank filled before the range contributes nothing", () => {
+  // A tank's economy belongs to the day it was filled. The Jan 1 tank is
+  // outside a 30-day range ending Feb 15, so it contributes no record — but
+  // the Jan 20 tank inside the range keeps the reading measured from it,
+  // rather than showing a gap for an interval that mostly happened in range.
+  const chain = chainOf([
+    { odometer: 1000, date: "2026-01-01" },
+    { odometer: 1300, date: "2026-01-20" },
+    { odometer: 1600, date: "2026-02-10" },
+  ]);
+  const now = new Date(2026, 1, 15).getTime();
+  const sliced = sliceRange(chain, "30d", now);
+  assert.deepEqual(
+    sliced.map((d) => d.fillUp.date),
+    ["2026-01-20", "2026-02-10"],
+    "only tanks filled inside the range are in it",
+  );
+  assert.equal(
+    sliced[0].efficiency,
+    30,
+    "the first tank in the range keeps its economy figure, measured from the full tank before the range",
+  );
+  assert.equal(
+    sliced.reduce((sum, d) => sum + d.fillUp.totalCost, 0),
+    70,
+    "spend stays exact to the range: the pre-range tank's cost is not in it",
+  );
+
+  const beforeOnly = sliceRange(chainOf([{ odometer: 1000, date: "2025-12-01" }]), "30d", now);
+  assert.equal(beforeOnly.length, 0, "a tank filled before the range contributes nothing");
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

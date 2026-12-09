@@ -38,6 +38,8 @@ import {
   distanceFullLabel,
   type UnitSystem,
 } from "@/utils/units";
+import { confirmDestructive } from "@/utils/confirm";
+import { intervalMonthsError, maintenanceDateError } from "@/utils/formRules";
 import { useDismiss } from "@/hooks/useDismiss";
 import { formatPlain } from "@/utils/intl";
 
@@ -491,10 +493,9 @@ function numericError(raw: string): string | null {
 }
 
 function dateError(raw: string): string | null {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw.trim())) return "Use YYYY-MM-DD";
-  const d = new Date(`${raw.trim()}T00:00:00`);
-  if (Number.isNaN(d.getTime())) return "Not a real date";
-  return null;
+  // A NaN check admits 2026-02-30: Date rolls it over to 2 March instead of
+  // failing, so the day has to be checked against the month's real length.
+  return maintenanceDateError(raw);
 }
 
 interface ReminderErrors {
@@ -543,12 +544,8 @@ function validateReminder(values: {
     }
   }
 
-  if (values.intervalMonths.trim() !== "") {
-    const months = parseLocalizedNumber(values.intervalMonths);
-    if (months === null || months <= 0) {
-      errors.months = "Must be above 0";
-    }
-  }
+  const monthsError = intervalMonthsError(values.intervalMonths);
+  if (monthsError !== null) errors.months = monthsError;
 
   // Optional: blank means "start from my most recent reading".
   if (values.lastOdometer.trim() !== "") {
@@ -677,6 +674,33 @@ const HistoryRow = memo(function HistoryRow({
           </Txt>
         ) : null}
       </View>
+      {swipeEnabled ? null : (
+        // Swipe is disabled on web, so a swipe-only delete left web users
+        // with no way to remove a record at all.
+        <View
+          style={[
+            styles.removeBar,
+            {
+              backgroundColor: groupSurface(theme),
+              borderTopColor: theme.colors.separator,
+              borderTopWidth: theme.platform.hairlineWidth,
+            },
+          ]}
+        >
+          <Touchable
+            onPress={onDelete}
+            scaleOnPress={false}
+            haptic="medium"
+            accessibilityRole="button"
+            accessibilityLabel={`Delete the ${record.name} record from ${formatDate(record.date)}`}
+            style={{ minHeight: theme.isAndroid ? 40 : 32 }}
+          >
+            <Txt variant="caption" color="bad">
+              DELETE
+            </Txt>
+          </Touchable>
+        </View>
+      )}
     </ReanimatedSwipeable>
   );
 });
@@ -1104,6 +1128,30 @@ export default function MaintenanceScreen() {
     );
   }
 
+  // A present-but-unknown reminderId matches nothing: falling through to the
+  // forms would let a save create a record against a reminder the user
+  // believed they were logging this service under.
+  if (
+    typeof params.reminderId === "string" &&
+    params.reminderId !== "" &&
+    paramReminder === null
+  ) {
+    return (
+      <View
+        style={[styles.container, { backgroundColor: theme.colors.background }]}
+      >
+        <ScrollView contentContainerStyle={styles.scroll}>
+          <EmptyState
+            icon={sym("exclamationmark.circle", "alert-circle")}
+            title="Reminder not found"
+            message="It may have been deleted, or belong to a different vehicle."
+            action={<Button label="Close" onPress={() => dismiss()} fullWidth={false} />}
+          />
+        </ScrollView>
+      </View>
+    );
+  }
+
   // ── render ───────────────────────────────────────────────────────────────
 
   return (
@@ -1404,7 +1452,7 @@ export default function MaintenanceScreen() {
                 ]}
               >
                 <Txt variant="caption" color="textTertiary" style={styles.flex}>
-                  {serviceErrors.date === null && serviceErrors.date === undefined
+                  {maintenanceDateError(serviceDate) === null
                     ? `Reads as ${formatDate(serviceDate)}`
                     : "Enter a date as YYYY-MM-DD"}
                 </Txt>
@@ -1512,8 +1560,15 @@ export default function MaintenanceScreen() {
                   first={index === 0}
                   onLogService={() => beginServiceFor(reminder)}
                   onRemove={() => {
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-                    deleteMaintenanceReminder(reminder.id);
+                    confirmDestructive(
+                      `Remove “${reminder.name}”?`,
+                      "This removes the reminder. Your service history is kept.",
+                      "Remove",
+                      () => {
+                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                        deleteMaintenanceReminder(reminder.id);
+                      },
+                    );
                   }}
                 />
               );
@@ -1527,7 +1582,9 @@ export default function MaintenanceScreen() {
           footer={
             vehicleRecords.length > 0 && swipeEnabled
               ? "Swipe a record to delete it. Deleting a record does not change any reminder."
-              : "Every service you have logged for this vehicle."
+              : vehicleRecords.length > 0
+                ? "Tap DELETE on a record to remove it. Deleting a record does not change any reminder."
+                : "Every service you have logged for this vehicle."
           }
         >
           {vehicleRecords.length === 0 ? (
@@ -1544,8 +1601,15 @@ export default function MaintenanceScreen() {
                 unitSystem={unitSystem}
                 swipeEnabled={swipeEnabled}
                 onDelete={() => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-                  deleteMaintenanceRecord(record.id);
+                  confirmDestructive(
+                    "Delete this service record?",
+                    `This deletes the ${record.name} record from ${formatDate(record.date)}. Deleting a record does not change any reminder.`,
+                    "Delete",
+                    () => {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                      deleteMaintenanceRecord(record.id);
+                    },
+                  );
                 }}
               />
             ))

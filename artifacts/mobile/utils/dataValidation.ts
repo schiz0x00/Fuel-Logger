@@ -40,7 +40,7 @@ const UNIT_SYSTEMS = ["imperial", "metric"] as const;
  */
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
-function isRealCalendarDate(value: string): boolean {
+export function isRealCalendarDate(value: string): boolean {
   // The stored shape is a calendar date, but a payload written by an older
   // build may carry a time suffix — the schema truncates to the first ten
   // characters, so the check is made on those ten.

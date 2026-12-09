@@ -1,5 +1,8 @@
 import * as Haptics from "expo-haptics";
-import { useLocalSearchParams } from "expo-router";
+import { useLocalSearchParams, useNavigation } from "expo-router";
+// PINNED TO expo-router 57.0.28, as in app/log.tsx: the only way to intercept
+// swipe-to-dismiss on a form sheet. tests/imports.test.ts asserts the path.
+import { usePreventRemove } from "expo-router/build/react-navigation/core/usePreventRemove";
 import React, { useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -16,6 +19,7 @@ import { useScreenInsets } from "@/components/layout";
 import {
   Button,
   Card,
+  EmptyState,
   Icon,
   InsetGroup,
   SectionHeader,
@@ -28,7 +32,9 @@ import { useTheme, type Theme } from "@/theme";
 import { FUEL_TYPE_OPTIONS } from "@/utils/co2";
 import { DEFAULT_FUEL_TYPE, type FuelType } from "@/types";
 import { volumeFullLabel, type UnitSystem } from "@/utils/units";
-import { formatNumber, parseLocalizedNumber } from "@/utils/localeNumber";
+import { formatNumber, parseLocalizedNumber, sameNumber } from "@/utils/localeNumber";
+import { confirmDestructive } from "@/utils/confirm";
+import { tankSizeInputInvalid } from "@/utils/formRules";
 import { useDismiss } from "@/hooks/useDismiss";
 
 /**
@@ -351,6 +357,8 @@ function ScreenLoading({ label }: { label: string }) {
 }
 
 export default function VehicleScreen() {
+  const theme = useTheme();
+  const dismiss = useDismiss();
   const { vehicles, loading } = useSettings();
   const { id } = useLocalSearchParams<{ id?: string }>();
 
@@ -375,6 +383,24 @@ export default function VehicleScreen() {
     ? (vehicles.find((v) => v.id === id) ?? null)
     : null;
 
+  // A present-but-unknown id is not "no id": resolving it to null would open
+  // an auto-focused Add Vehicle form, and saving would create a new vehicle
+  // the user believed they were editing.
+  if (typeof id === "string" && id !== "" && existingVehicle === null) {
+    return (
+      <View
+        style={[styles.container, styles.notFound, { backgroundColor: theme.colors.background }]}
+      >
+        <EmptyState
+          icon={sym("exclamationmark.circle", "alert-circle")}
+          title="Vehicle not found"
+          message="It may have been deleted."
+          action={<Button label="Close" onPress={() => dismiss()} fullWidth={false} />}
+        />
+      </View>
+    );
+  }
+
   // Keying on the vehicle id remounts the form when the target changes, so
   // every field resets from scratch.
   return (
@@ -389,6 +415,7 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
   const theme = useTheme();
   const { bottom: bottomPad } = useScreenInsets();
   const dismiss = useDismiss();
+  const navigation = useNavigation();
   const {
     addVehicle,
     updateVehicle,
@@ -399,7 +426,7 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
     vehicles,
     unitSystem,
   } = useSettings();
-  const { allFillUps, deleteFillUpsForVehicle } = useFuel();
+  const { allFillUps, deleteFillUpsForVehicle, loading: fuelLoading } = useFuel();
 
   const isEditing = vehicle !== null;
   const archived = vehicle?.archived === true;
@@ -425,6 +452,10 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
   const [nameTouched, setNameTouched] = useState(false);
   const [tankSizeTouched, setTankSizeTouched] = useState(false);
   const [confirm, setConfirm] = useState<ConfirmSpec | null>(null);
+  const [settled, setSettled] = useState(false);
+  // Set the moment the form is saved or explicitly discarded, so the
+  // unsaved-changes guard lets the navigation through in the same tick.
+  const settledRef = useRef(false);
 
   const makeRef = useRef<TextInputType>(null);
   const modelRef = useRef<TextInputType>(null);
@@ -449,25 +480,58 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
     return null;
   }, [tankSize, tankSizeTouched, submitted]);
 
-  const canSave = name.trim() !== "" && tankSizeError === null;
+  // The un-gated check, not the display memo: `tankSizeError` only speaks
+  // once the field was touched or a save attempted, so garbage typed and
+  // never blurred validated as empty and was silently dropped.
+  const canSave = name.trim() !== "" && !tankSizeInputInvalid(tankSize);
+
+  // ── dirty tracking ───────────────────────────────────────────────────────
+
+  const dirty = useMemo(() => {
+    if (settled) return false;
+    return (
+      name !== (vehicle?.name ?? "") ||
+      make !== (vehicle?.make ?? "") ||
+      model !== (vehicle?.model ?? "") ||
+      year !== (vehicle?.year ?? "") ||
+      fuelType !== (vehicle?.fuelType ?? DEFAULT_FUEL_TYPE) ||
+      !sameNumber(tankSize, vehicle?.tankSize) ||
+      (tankSize.trim() !== "" &&
+        tankSizeUnit !== (vehicle?.tankSizeUnit ?? unitSystem))
+    );
+  }, [settled, vehicle, name, make, model, year, fuelType, tankSize, tankSizeUnit, unitSystem]);
+
+  usePreventRemove(dirty, ({ data }) => {
+    const action = data.action;
+    if (settledRef.current) {
+      navigation.dispatch(action);
+      return;
+    }
+    // confirmDestructive, not Alert.alert: Alert is a no-op on web, so the
+    // guard was inert in the browser build — the pattern app/log.tsx uses.
+    confirmDestructive(
+      "Discard changes?",
+      "This vehicle has edits that have not been saved.",
+      "Discard",
+      () => {
+        settledRef.current = true;
+        navigation.dispatch(action);
+      },
+    );
+  });
 
   // ── save ─────────────────────────────────────────────────────────────────
 
-  const handleSave = () => {
+  /**
+   * Writes the pending edits if they are valid. Returns false without
+   * writing (and shows the errors) when they are not, so an in-form action
+   * that dismisses can refuse to leave rather than drop the edits.
+   */
+  const persistVehicle = (): boolean => {
     setSubmitted(true);
-    // Read the tank value directly rather than through `tankSizeError`: that
-    // memo is gated on `tankSizeTouched || submitted`, and this handler runs
-    // before the `submitted` update has re-rendered, so a field that was typed
-    // into and never blurred validated as empty and was silently dropped.
-    const rawTankForSave = tankSize.trim();
-    const parsedForSave =
-      rawTankForSave === "" ? null : parseLocalizedNumber(rawTankForSave);
-    const tankInvalid =
-      parsedForSave !== null &&
-      !(parsedForSave > 0);
-    if (name.trim() === "" || tankInvalid) {
+    if (name.trim() === "" || tankSizeInputInvalid(tankSize)) {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-      return;
+      return false;
     }
 
     const rawTank = tankSize.trim();
@@ -497,8 +561,34 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
       });
     }
 
+    return true;
+  };
+
+  const handleSave = () => {
+    if (!persistVehicle()) return;
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    settledRef.current = true;
+    setSettled(true);
     dismiss();
+  };
+
+  const handleCancel = () => {
+    if (!dirty) {
+      settledRef.current = true;
+      setSettled(true);
+      dismiss();
+      return;
+    }
+    confirmDestructive(
+      "Discard changes?",
+      "This vehicle has edits that have not been saved.",
+      "Discard",
+      () => {
+        settledRef.current = true;
+        setSettled(true);
+        dismiss();
+      },
+    );
   };
 
   // ── vehicle actions ──────────────────────────────────────────────────────
@@ -511,7 +601,9 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
   }, [allFillUps, vehicle]);
 
   const requestDelete = () => {
-    if (!vehicle) return;
+    // Until the fill-up history has loaded the count below is a guess, and
+    // confirming would cascade against an empty list.
+    if (!vehicle || fuelLoading) return;
     const count = `${fillUpCount} ${fillUpCount === 1 ? "fill-up" : "fill-ups"}`;
     const isLast = vehicles.length === 1;
 
@@ -531,21 +623,26 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
       deleteFillUpsForVehicle(vehicle.id);
       deleteVehicle(vehicle.id);
       setConfirm(null);
+      settledRef.current = true;
+      setSettled(true);
       dismiss();
     };
 
     if (!isLast) {
       setConfirm({
         title: `Delete “${vehicle.name}”?`,
-        message: `This deletes the vehicle and the ${count} recorded against it. There is no way back from inside Fuel Logger. Archiving keeps everything and just hides the vehicle from the picker.`,
+        message: `This deletes the vehicle, the ${count} recorded against it, and its trips, reminders and service history. There is no way back from inside Fuel Logger. Archiving keeps everything and just hides the vehicle from the picker.`,
         confirmLabel: "Delete",
         destructive: true,
         onConfirm: performDelete,
         alternative: {
           label: "Archive instead",
           onPress: () => {
-            setVehicleArchived(vehicle.id, true);
             setConfirm(null);
+            if (!persistVehicle()) return;
+            setVehicleArchived(vehicle.id, true);
+            settledRef.current = true;
+            setSettled(true);
             dismiss();
           },
         },
@@ -555,13 +652,13 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
 
     setConfirm({
       title: "This is your only vehicle",
-      message: `Deleting “${vehicle.name}” deletes its ${count} too. Every screen will read as empty, and there is no way back from inside Fuel Logger. Archiving does the same job without any of that.`,
+      message: `Deleting “${vehicle.name}” deletes its ${count}, and its trips, reminders and service history, too. Every screen will read as empty, and there is no way back from inside Fuel Logger. Archiving does the same job without any of that.`,
       confirmLabel: "Continue",
       destructive: true,
       onConfirm: () => {
         setConfirm({
           title: `Permanently delete “${vehicle.name}”?`,
-          message: `This deletes the vehicle and the ${count} recorded against it. This cannot be undone from inside Fuel Logger.`,
+          message: `This deletes the vehicle, the ${count} recorded against it, and its trips, reminders and service history. This cannot be undone from inside Fuel Logger.`,
           confirmLabel: "Delete",
           destructive: true,
           onConfirm: performDelete,
@@ -773,8 +870,13 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
               icon={sym("checkmark.circle", "check-circle")}
               disabled={activeVehicleId === vehicle.id}
               onPress={() => {
+                // Save pending edits first: dismissing without them dropped
+                // a rename the user had just typed.
+                if (!persistVehicle()) return;
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                 setActiveVehicleId(vehicle.id);
+                settledRef.current = true;
+                setSettled(true);
                 dismiss();
               }}
             />
@@ -787,16 +889,24 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
               }
               icon={sym("archivebox", "archive")}
               onPress={() => {
+                if (!persistVehicle()) return;
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
                 setVehicleArchived(vehicle.id, !archived);
+                settledRef.current = true;
+                setSettled(true);
                 dismiss();
               }}
             />
             <ActionRow
               title="Delete this vehicle"
-              subtitle={`${fillUpCount} ${fillUpCount === 1 ? "fill-up" : "fill-ups"} will stop being shown. Archiving is the safer option.`}
+              subtitle={
+                fuelLoading
+                  ? "Loading fill-ups…"
+                  : `${fillUpCount} ${fillUpCount === 1 ? "fill-up" : "fill-ups"}, and its trips, reminders and service history, will be deleted. Archiving is the safer option.`
+              }
               icon={sym("trash", "trash-2")}
               destructive
+              disabled={fuelLoading}
               onPress={requestDelete}
             />
           </FormGroup>
@@ -814,7 +924,7 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
           <Button
             label="Cancel"
             variant="ghost"
-            onPress={() => dismiss()}
+            onPress={handleCancel}
           />
         ) : null}
       </KeyboardAwareScrollViewCompat>
@@ -887,6 +997,7 @@ function SegmentedUnits({
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  notFound: { alignItems: "center", justifyContent: "center", padding: 32 },
   loading: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12 },
   scroll: { padding: 16, gap: 24 },
   group: { gap: 8 },

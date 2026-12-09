@@ -333,3 +333,97 @@ test.describe("importing", () => {
     await expect(page.getByText(/Imported Station/).first()).toBeVisible();
   });
 });
+
+// AsyncStorage on web is window.localStorage, under the keys in
+// utils/storage.ts. Seeding there and reloading is how a corrupt or
+// pre-existing store is arranged before the app reads it.
+const FILL_UPS_KEY = "@fuel_logger/fillups/v2";
+const SETTINGS_KEY = "@fuel_logger/settings/v2";
+
+async function seedStorage(page: Page, key: string, value: string) {
+  await page.goto("/");
+  await page.evaluate(
+    ([k, v]) => localStorage.setItem(k, v),
+    [key, value] as const,
+  );
+  await page.goto("/");
+}
+
+test.describe("corrupt storage and missing records", () => {
+  test("unreadable stored history blocks the app until Start Fresh is confirmed", async ({ page }) => {
+    const corrupt = "this is not json {{{";
+    await seedStorage(page, FILL_UPS_KEY, corrupt);
+
+    await expect(page.getByText("Stored data could not be read")).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Dashboard" })).toHaveCount(0);
+
+    // Retrying re-reads the same corrupt text, so the screen stays.
+    await page.getByRole("button", { name: "Try Again" }).click();
+    await page.waitForTimeout(800);
+    await expect(page.getByText("Stored data could not be read")).toBeVisible();
+
+    await page.getByRole("button", { name: "Start Fresh" }).first().click();
+    await expect(page.getByText("Start Fresh?")).toBeVisible();
+    // The dialog's confirm button carries the same label as the row that
+    // opened it; it is the last of the two.
+    await page.getByRole("button", { name: "Start Fresh" }).last().click();
+
+    const usable = page
+      .getByRole("button", { name: "Get started" })
+      .or(page.getByRole("tab", { name: "Dashboard" }));
+    await expect(usable.first()).toBeVisible();
+    await expect
+      .poll(() => page.evaluate((k) => localStorage.getItem(k), FILL_UPS_KEY))
+      .not.toBe(corrupt);
+  });
+
+  test("unknown vehicle and trip ids show not-found screens, not blank forms", async ({ page }) => {
+    await onboard(page);
+
+    await page.goto("/vehicle?id=does-not-exist");
+    await expect(page.getByText("Vehicle not found")).toBeVisible();
+    await expect(page.getByRole("button", { name: /^(Add Vehicle|Save Changes)$/ })).toHaveCount(0);
+
+    await page.goto("/trip?id=does-not-exist");
+    await expect(page.getByText("Trip not found")).toBeVisible();
+  });
+
+  test("archiving the active vehicle makes the other vehicle active", async ({ page }) => {
+    const vehicle = (id: string, name: string) => ({
+      id,
+      name,
+      make: "",
+      model: "",
+      year: "",
+      fuelType: "gasoline",
+      archived: false,
+    });
+    const settings = {
+      unitSystem: "imperial",
+      currency: "USD",
+      vehicles: [vehicle("v-first", "First Vehicle"), vehicle("v-second", "Second Vehicle")],
+      activeVehicleId: "v-first",
+      remindersEnabled: false,
+      reminderDaysBefore: 2,
+      maintenanceReminders: [],
+      maintenanceRecords: [],
+      trips: [],
+      monthlyBudget: null,
+      colorScheme: "system",
+      hasCompletedOnboarding: true,
+      odometerReminderEnabled: false,
+    };
+    await seedStorage(
+      page,
+      SETTINGS_KEY,
+      JSON.stringify({ v: 2, savedAt: Date.now(), data: settings }),
+    );
+
+    await expect(page.getByRole("button", { name: /Showing First Vehicle/ })).toBeVisible();
+
+    await page.goto("/vehicle?id=v-first");
+    await page.getByRole("button", { name: "Archive this vehicle" }).click();
+
+    await expect(page.getByRole("button", { name: /Showing Second Vehicle/ })).toBeVisible();
+  });
+});

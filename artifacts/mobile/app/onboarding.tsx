@@ -16,6 +16,7 @@ import { useMoney } from "@/hooks/useMoney";
 import { currencySymbol } from "@/utils/currency";
 import type { UnitSystem } from "@/utils/units";
 import { distanceLabel, efficiencyLabel, priceLabel, volumeLabel } from "@/utils/units";
+import { formatNumber } from "@/utils/localeNumber";
 import { useTheme } from "@/theme";
 
 /**
@@ -63,8 +64,8 @@ export default function OnboardingScreen() {
 
   const sampleEfficiency =
     units === "imperial"
-      ? (SAMPLE.distance / SAMPLE.volume).toFixed(1)
-      : ((SAMPLE.volume / SAMPLE.distance) * 100).toFixed(1);
+      ? formatNumber(SAMPLE.distance / SAMPLE.volume, 1)
+      : formatNumber((SAMPLE.volume / SAMPLE.distance) * 100, 1);
 
   // The welcome copy sits next to a glyph standing in for "money". A user
   // whose fuel is priced in euros should not meet a dollar sign on the very

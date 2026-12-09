@@ -49,7 +49,7 @@ import {
   summariseStations,
 } from "@/utils/analytics";
 import { computeForecast } from "@/utils/forecast";
-import { isSuspiciousReading } from "@/utils/displayRules";
+import { isSameLocalDay, isSuspiciousReading } from "@/utils/displayRules";
 import { useSettings } from "@/context/SettingsContext";
 import { useMoney } from "@/hooks/useMoney";
 import {
@@ -140,7 +140,11 @@ export default function StatsScreen() {
   const [now, setNow] = useState(() => Date.now());
   useFocusEffect(
     useCallback(() => {
-      setNow(Date.now());
+      // Only a new local day replaces the instant: on the same day every
+      // answer is unchanged, and a fresh timestamp would invalidate every
+      // memo below for nothing.
+      const candidate = Date.now();
+      setNow((prev) => (isSameLocalDay(prev, candidate) ? prev : candidate));
     }, []),
   );
 
@@ -306,7 +310,7 @@ export default function StatsScreen() {
           valueText:
             d.efficiency === null
               ? "No reading for this tank"
-              : `${d.efficiency.toFixed(1)} ${eff}`,
+              : `${number(d.efficiency, 1)} ${eff}`,
           detail:
             d.distance === null
               ? "Nothing to measure against yet"
@@ -489,7 +493,7 @@ export default function StatsScreen() {
   const economyAverage =
     rangeStats.averageEfficiency === null
       ? null
-      : `${rangeStats.averageEfficiency.toFixed(1)} ${eff} average`;
+      : `${number(rangeStats.averageEfficiency, 1)} ${eff} average`;
 
   const priceAverage =
     rangeStats.avgPricePerUnit === null
@@ -647,7 +651,7 @@ export default function StatsScreen() {
                 value={
                   rangeStats.averageEfficiency === null
                     ? "—"
-                    : rangeStats.averageEfficiency.toFixed(1)
+                    : number(rangeStats.averageEfficiency, 1)
                 }
                 unit={eff}
                 label="Average economy"
@@ -738,7 +742,7 @@ export default function StatsScreen() {
               ? null
               : {
                   value: stats.averageEfficiency,
-                  label: `lifetime avg ${stats.averageEfficiency.toFixed(1)}`,
+                  label: `lifetime avg ${number(stats.averageEfficiency, 1)}`,
                 }
           }
           anomalies={economyAnomalies}

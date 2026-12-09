@@ -489,10 +489,10 @@ function DashboardBody() {
             ]}
             accessible
             accessibilityRole="text"
-            accessibilityLabel={`Some records were left out while loading. ${readWarning} What is shown may be incomplete.`}
+            accessibilityLabel={`${readWarning} What is shown may be incomplete.`}
           >
             <Txt variant="footnote" style={{ color: theme.colors.text }}>
-              {`Some records were left out while loading — ${readWarning}. What is shown may be incomplete.`}
+              {`${readWarning} What is shown may be incomplete.`}
             </Txt>
           </View>
         )}

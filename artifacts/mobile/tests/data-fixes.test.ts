@@ -107,12 +107,15 @@ test("an unknown activeVehicleId falls back to the first non-archived vehicle", 
   assert.equal(parsed.activeVehicleId, "b");
 });
 
-test("an unknown activeVehicleId with only archived vehicles uses the first vehicle", () => {
+test("an unknown activeVehicleId with only archived vehicles becomes null", () => {
+  // Same rule as an archived active vehicle (and as settingsOps'
+  // resolveActiveVehicleId): an archived vehicle is never active while
+  // no non-archived vehicle exists to take its place.
   const parsed = normalizeSettings({
     activeVehicleId: "ghost",
     vehicles: [{ id: "a", archived: true }, { id: "b", archived: true }],
   });
-  assert.equal(parsed.activeVehicleId, "a");
+  assert.equal(parsed.activeVehicleId, null);
 });
 
 test("an archived active vehicle switches to the first non-archived one", () => {

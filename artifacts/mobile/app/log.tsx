@@ -1383,7 +1383,12 @@ function LogForm({ record }: { record: FillUp | null }) {
   const showOdometerError = (touched.odometer || attempted) && odometerError !== null;
   const showVolumeError = (touched.volume || attempted) && volumeError !== null;
   const showPriceError = (touched.price || attempted) && priceError !== null;
-  const showTotalError = (touched.total || attempted) && totalError !== null;
+  // The unacknowledged mismatch shows at once, while the user is still in
+  // the field: it offers a choice between two numbers, and deferring it to
+  // blur would strand them on the next field with no prompt to resolve.
+  const showTotalError =
+    totalError !== null &&
+    (touched.total || attempted || (totalMismatch && !totalOverrideConfirmed));
 
   const goesBackwards = odometer !== null && history.lastOdo !== null && odometer < history.lastOdo;
 

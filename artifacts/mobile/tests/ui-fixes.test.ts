@@ -30,6 +30,7 @@ import {
   isFutureCalendarDate,
   isOdometerResetReading,
   isSuspiciousReading,
+  isSameLocalDay,
   latestOdometer,
 } from "@/utils/displayRules";
 import { formatNumber, parseLocalizedNumber } from "@/utils/localeNumber";
@@ -244,6 +245,18 @@ test("more than two decimals survive the seed; zero-decimal currencies stay whol
     const seeded = formatNumber(value, budgetSeedDigits(value, digits));
     assert.equal(parseLocalizedNumber(seeded), value, `${value} seeded as "${seeded}"`);
   }
+});
+
+console.log("\nX5 — refreshing the stats clock within the same local day changes nothing");
+
+test("the same local day compares equal all day; the next local day does not", () => {
+  const startOfDay = new Date(2026, 11, 9, 0, 1).getTime();
+  const endOfDay = new Date(2026, 11, 9, 23, 59).getTime();
+  const nextDay = new Date(2026, 11, 10, 0, 1).getTime();
+  const prevDay = new Date(2026, 11, 8, 23, 59).getTime();
+  assert.equal(isSameLocalDay(startOfDay, endOfDay), true, "00:01 and 23:59 are the same day");
+  assert.equal(isSameLocalDay(endOfDay, nextDay), false, "the next local day is a new day");
+  assert.equal(isSameLocalDay(endOfDay, prevDay), false, "the previous local day is not today");
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

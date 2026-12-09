@@ -73,6 +73,24 @@ export function currentMonthKey(now: number): string {
   return `${d.getFullYear()}-${d.getMonth() + 1}`;
 }
 
+/**
+ * Whether two instants fall on the same LOCAL calendar day.
+ *
+ * A screen that refreshes its clock on every focus should only replace the
+ * stored instant when the day has actually turned over: swapping in a new
+ * timestamp on the same day invalidates every memo keyed on it, for no
+ * change in any answer the screen gives.
+ */
+export function isSameLocalDay(a: number, b: number): boolean {
+  const da = new Date(a);
+  const db = new Date(b);
+  return (
+    da.getFullYear() === db.getFullYear() &&
+    da.getMonth() === db.getMonth() &&
+    da.getDate() === db.getDate()
+  );
+}
+
 const WHOLE = new Intl.NumberFormat(undefined, {
   maximumFractionDigits: 0,
 });

@@ -106,14 +106,32 @@ function niceTicks(min: number, max: number, count = 4): number[] {
   return out;
 }
 
+// Axis labels are short by design, so grouping stays off: "10000" at zero
+// decimals, never "10,000" running into the plot.
+const TICK_0 = new Intl.NumberFormat(undefined, {
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 0,
+  useGrouping: false,
+});
+const TICK_1 = new Intl.NumberFormat(undefined, {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+  useGrouping: false,
+});
+const TICK_2 = new Intl.NumberFormat(undefined, {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+  useGrouping: false,
+});
+
 export function formatTick(value: number, unit?: string): string {
   const abs = Math.abs(value);
   let text: string;
-  if (abs >= 1000) text = `${(value / 1000).toFixed(abs >= 10000 ? 0 : 1)}k`;
-  else if (abs >= 10) text = value.toFixed(0);
-  else if (abs >= 1) text = value.toFixed(1);
+  if (abs >= 1000) text = `${(abs >= 10000 ? TICK_0 : TICK_1).format(value / 1000)}k`;
+  else if (abs >= 10) text = TICK_0.format(value);
+  else if (abs >= 1) text = TICK_1.format(value);
   else if (abs === 0) text = "0";
-  else text = value.toFixed(2);
+  else text = TICK_2.format(value);
   return unit ? `${text} ${unit}` : text;
 }
 

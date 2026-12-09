@@ -377,19 +377,18 @@ export function normalizeSettingsWithReport(
   //
   // An archived vehicle cannot be the active one when a non-archived
   // vehicle exists, for the same reason the picker hides it. When every
-  // vehicle is archived the archived active id clears to null rather
-  // than staying selected; only an id that names no vehicle at all
-  // falls back to the first vehicle in the list.
+  // vehicle is archived there is no active vehicle at all. This is the
+  // same three-line rule as resolveActiveVehicleId in utils/settingsOps
+  // (which imports from here, so the twin is restated, not imported):
+  // the active vehicle if it exists and is not archived, else the first
+  // non-archived vehicle, else null.
   const activeVehicle = vehicles.find((v) => v.id === scalar.activeVehicleId);
   let activeVehicleId: string | null;
   if (activeVehicle && activeVehicle.archived !== true) {
     activeVehicleId = activeVehicle.id;
-  } else if (activeVehicle) {
-    const fallback = vehicles.find((v) => v.archived !== true);
-    activeVehicleId = fallback ? fallback.id : null;
   } else {
     const fallback = vehicles.find((v) => v.archived !== true);
-    activeVehicleId = fallback ? fallback.id : (vehicles[0]?.id ?? null);
+    activeVehicleId = fallback ? fallback.id : null;
   }
 
   return {

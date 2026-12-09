@@ -77,43 +77,43 @@ function RootNav() {
       {storageBlocked ? (
         <StorageFailure />
       ) : (
-      <OnboardingGate>
-        <Stack
-          screenOptions={{
-            // The tabs under a modal form do not re-render while it is open.
-            freezeOnBlur: true,
-            headerBackTitle: "Back",
-            headerStyle: { backgroundColor: theme.colors.background },
-            headerTintColor: theme.colors.primary,
-            headerTitleStyle: { color: theme.colors.text },
-            headerShadowVisible: false,
-            contentStyle: { backgroundColor: theme.colors.background },
-          }}
-        >
-          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-          <Stack.Screen
-            name="onboarding"
-            options={{ headerShown: false, gestureEnabled: false }}
-          />
-          <Stack.Screen
-            name="log"
-            options={{ title: "Fill-Up", presentation: "modal" }}
-          />
-          <Stack.Screen
-            name="vehicle"
-            options={{ title: "Vehicle", presentation: "modal" }}
-          />
-          <Stack.Screen
-            name="maintenance"
-            options={{ title: "Service", presentation: "modal" }}
-          />
-          <Stack.Screen name="trip" options={{ title: "Trip", presentation: "modal" }} />
-          <Stack.Screen
-            name="legal/[doc]"
-            options={{ title: "Legal", presentation: "card" }}
-          />
-        </Stack>
-      </OnboardingGate>
+        <OnboardingGate>
+          <Stack
+            screenOptions={{
+              // The tabs under a modal form do not re-render while it is open.
+              freezeOnBlur: true,
+              headerBackTitle: "Back",
+              headerStyle: { backgroundColor: theme.colors.background },
+              headerTintColor: theme.colors.primary,
+              headerTitleStyle: { color: theme.colors.text },
+              headerShadowVisible: false,
+              contentStyle: { backgroundColor: theme.colors.background },
+            }}
+          >
+            <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+            <Stack.Screen
+              name="onboarding"
+              options={{ headerShown: false, gestureEnabled: false }}
+            />
+            <Stack.Screen
+              name="log"
+              options={{ title: "Fill-Up", presentation: "modal" }}
+            />
+            <Stack.Screen
+              name="vehicle"
+              options={{ title: "Vehicle", presentation: "modal" }}
+            />
+            <Stack.Screen
+              name="maintenance"
+              options={{ title: "Service", presentation: "modal" }}
+            />
+            <Stack.Screen name="trip" options={{ title: "Trip", presentation: "modal" }} />
+            <Stack.Screen
+              name="legal/[doc]"
+              options={{ title: "Legal", presentation: "card" }}
+            />
+          </Stack>
+        </OnboardingGate>
       )}
     </View>
   );

@@ -60,7 +60,8 @@ function sourceFiles(dir: string): string[] {
  * `Platform.select`, an `{ ios, android }` pair, a bare `Glyph` constant, a
  * bare `icon`/`name` prop, and the Feather argument of the screens'
  * `sym(sf, feather)` helpers. Route names in `_layout.tsx` files are also
- * `name="..."` and are skipped.
+ * `name="..."` and are skipped as routes — the tab bar layout is the one
+ * exception, read separately below for its `android:` glyph names only.
  */
 const PATTERNS = [
   /default:\s*"([a-z0-9.-]+)"/g,
@@ -93,7 +94,73 @@ test("every glyph drawn on Android and web exists in Feather", () => {
       }
     }
   }
+  // The tab bar layout is skipped above because its route names are also
+  // `name="..."`, but its tab specs carry the Android glyphs under
+  // `android:` — those are glyphs, routes are not, so only that one key
+  // is read from that one file.
+  const tabLayout = join(APP_ROOT, "app/(tabs)/_layout.tsx");
+  const tabSource = readFileSync(tabLayout, "utf8");
+  for (const match of tabSource.matchAll(/android:\s*"([a-z0-9.-]+)"/g)) {
+    if (!feather.has(match[1])) {
+      const line = tabSource.slice(0, match.index).split("\n").length;
+      unknown.push(`app/(tabs)/_layout.tsx:${line} "${match[1]}"`);
+    }
+  }
   assert.deepEqual(unknown, [], `not Feather glyphs:\n       ${unknown.join("\n       ")}`);
+});
+
+test("every bare icon name is mapped to an SF Symbol or is an SF name itself", () => {
+  // A bare name handed to Icon (directly, or through Button/EmptyState/FAB/
+  // DecoIcon) is looked up in the Feather-to-SF map on iOS, and a name that
+  // is neither a key of that map nor an SF Symbol name itself — SF names
+  // carry a dot, like "exclamationmark.circle" — reaches SymbolView
+  // unchanged and renders as nothing. "alert-circle" shipped exactly that
+  // way into the legal empty state. Keys are read from the map's own
+  // source, so this fails when a new bare name arrives without its entry.
+  const uiSource = readFileSync(join(APP_ROOT, "components/ui.tsx"), "utf8");
+  const mapStart = uiSource.indexOf("const SF_SYMBOL_BY_FEATHER");
+  const mapEnd = uiSource.indexOf("\n};", mapStart);
+  assert.ok(
+    mapStart >= 0 && mapEnd > mapStart,
+    "SF_SYMBOL_BY_FEATHER not found in components/ui.tsx",
+  );
+  const sfKeys = new Set(
+    [...uiSource.slice(mapStart, mapEnd).matchAll(/^\s*(?:"([^"]+)"|([A-Za-z0-9_-]+)):/gm)].map(
+      (m) => m[1] ?? m[2],
+    ),
+  );
+
+  // The same bare-literal shapes the Feather test collects, minus the
+  // already-resolved pairs (`sym(sf, feather)`, Platform.select halves,
+  // `android:` values), which never reach the map as a bare name.
+  const BARE_PATTERNS = [
+    /\b(?:icon|name|glyph)=\{?"([a-z0-9.-]+)"/g,
+    /\b(?:icon|glyph):\s*"([a-z0-9.-]+)"/g,
+    /Glyph\s*=\s*"([a-z0-9.-]+)"/g,
+  ];
+
+  const missing: string[] = [];
+  const files = [
+    ...sourceFiles(join(APP_ROOT, "app")),
+    ...sourceFiles(join(APP_ROOT, "components")),
+  ].filter((f) => !f.endsWith("_layout.tsx"));
+  for (const file of files) {
+    const source = readFileSync(file, "utf8");
+    for (const pattern of BARE_PATTERNS) {
+      for (const match of source.matchAll(pattern)) {
+        const name = match[1];
+        if (!sfKeys.has(name) && !name.includes(".")) {
+          const line = source.slice(0, match.index).split("\n").length;
+          missing.push(`${relative(APP_ROOT, file)}:${line} "${name}"`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(
+    missing,
+    [],
+    `bare icon names with no SF Symbol mapping:\n       ${missing.join("\n       ")}`,
+  );
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

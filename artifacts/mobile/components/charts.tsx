@@ -285,6 +285,15 @@ export function LineChart({
 
   const activePoint = active !== null ? points[active] : null;
 
+  // Release is not the only end of a scrub: when the parent ScrollView
+  // takes the gesture the responder is terminated, not released, and
+  // clearing only on release left the crosshair and the readout frozen
+  // on the last point touched.
+  const clearScrub = () => {
+    setActive(null);
+    onScrub?.(null, -1);
+  };
+
   return (
     <View
       onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
@@ -292,10 +301,8 @@ export function LineChart({
       onMoveShouldSetResponder={() => true}
       onResponderGrant={(e) => handleTouch(e.nativeEvent.locationX)}
       onResponderMove={(e) => handleTouch(e.nativeEvent.locationX)}
-      onResponderRelease={() => {
-        setActive(null);
-        onScrub?.(null, -1);
-      }}
+      onResponderRelease={clearScrub}
+      onResponderTerminate={clearScrub}
       accessible
       accessibilityRole="image"
       accessibilityLabel={`Line chart. ${points.length} points, ranging ${withUnit(format, pointMin, unit)} to ${withUnit(format, pointMax, unit)}.`}

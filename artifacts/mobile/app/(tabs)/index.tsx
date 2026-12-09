@@ -41,7 +41,12 @@ import {
   subscribeToStorageStatus,
   type StorageStatus,
 } from "@/utils/storage";
-import { todayIso, trustedAverageEfficiency } from "@/utils/analytics";
+import { parseIsoDate, todayIso, trustedAverageEfficiency } from "@/utils/analytics";
+import {
+  isFutureCalendarDate,
+  isSuspiciousReading,
+  latestOdometer,
+} from "@/utils/displayRules";
 import type { DerivedFillUp } from "@/utils/analytics";
 import { useMoney } from "@/hooks/useMoney";
 import { useSettings } from "@/context/SettingsContext";
@@ -80,6 +85,11 @@ const whole = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
 const oneDp = new Intl.NumberFormat(undefined, {
   minimumFractionDigits: 1,
   maximumFractionDigits: 1,
+});
+const dateLong = new Intl.DateTimeFormat(undefined, {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
 });
 
 /**
@@ -122,12 +132,14 @@ const alertGlyph = Platform.select({
   default: "alert-triangle",
 });
 
-/** Newest entry carrying an economy reading, plus whether the pipeline flagged it. */
+/** Newest entry carrying an economy reading, plus whether it looks wrong. */
 function latestMeasured(chain: DerivedFillUp[]) {
   for (let i = chain.length - 1; i >= 0; i -= 1) {
     const entry = chain[i];
     if (entry.efficiency !== null) {
-      return { efficiency: entry.efficiency, isAnomaly: entry.isAnomaly };
+      // Suspicious, not merely flagged: an odometer reset is flagged too, and
+      // it is correct data that must never be reported as a bad reading.
+      return { efficiency: entry.efficiency, isSuspicious: isSuspiciousReading(entry) };
     }
   }
   return null;
@@ -224,6 +236,7 @@ function DashboardBody() {
   const [storageStatus, setStorageStatus] = useState<StorageStatus>(getStorageStatus);
   useEffect(() => subscribeToStorageStatus(setStorageStatus), []);
   const readError = storageStatus.lastReadError;
+  const readWarning = storageStatus.lastReadWarning;
 
   const retryRead = useCallback(() => {
     Haptics.selectionAsync();
@@ -306,14 +319,14 @@ function DashboardBody() {
   // explicit one here cannot be preserved through compilation.
   const latestReading = latestMeasured(chain);
 
-  /** Latest odometer in the display unit system, for the service intervals. */
-  const currentOdometer = useMemo(() => {
-    let latest: number | null = null;
-    for (const d of chain) {
-      if (latest === null || d.odometer > latest) latest = d.odometer;
-    }
-    return latest;
-  }, [chain]);
+  /**
+   * Latest odometer in the display unit system, for the service intervals.
+   * The chronologically last reading, as maintenance.tsx reads it: the
+   * largest reading ever recorded survives an odometer replacement forever,
+   * and every interval measured from it — including the one "Log service"
+   * stores — is wrong by the whole reset.
+   */
+  const currentOdometer = useMemo(() => latestOdometer(chain), [chain]);
 
   const vehicleReminders = useMemo(
     () => maintenanceReminders.filter((r) => r.vehicleId === activeVehicleId),
@@ -461,6 +474,29 @@ function DashboardBody() {
           </View>
         )}
 
+        {readWarning === null ? null : (
+          // A read that dropped records it could not use: the data on screen is
+          // usable but incomplete, and the next write would make the loss
+          // permanent — so it is said plainly, without blocking the screen the
+          // way a failed read does. Same visual language as the error above.
+          <View
+            style={[
+              styles.readErrorBanner,
+              {
+                backgroundColor: theme.colors.fill,
+                borderColor: theme.colors.warning,
+              },
+            ]}
+            accessible
+            accessibilityRole="text"
+            accessibilityLabel={`Some records were left out while loading. ${readWarning} What is shown may be incomplete.`}
+          >
+            <Txt variant="footnote" style={{ color: theme.colors.text }}>
+              {`Some records were left out while loading — ${readWarning}. What is shown may be incomplete.`}
+            </Txt>
+          </View>
+        )}
+
         {showLargeTitle ? (
           // Hidden from VoiceOver: the bar's title above carries the same name
           // and is always in the accessibility tree, so exposing both would
@@ -479,9 +515,10 @@ function DashboardBody() {
         <Hero
           unitSystem={unitSystem}
           efficiency={latestReading ? latestReading.efficiency : null}
-          isAnomaly={latestReading ? latestReading.isAnomaly : false}
+          isSuspicious={latestReading ? latestReading.isSuspicious : false}
           usual={usual}
           daysSinceLastFillUp={stats.daysSinceLastFillUp}
+          latestFillUpDate={stats.lastFillUpDate}
           hasAnyFillUps={chain.length > 0}
         />
 
@@ -658,18 +695,21 @@ function vehicleSubtitle(vehicle: Vehicle): string | null {
 function Hero({
   unitSystem,
   efficiency,
-  isAnomaly,
+  isSuspicious,
   usual,
   daysSinceLastFillUp,
+  latestFillUpDate,
   hasAnyFillUps,
 }: {
   unitSystem: UnitSystem;
   /** The newest economy reading in the chain, or null if there is not one yet. */
   efficiency: number | null;
-  /** The pipeline flagged that reading as untrustworthy. Never rank by it. */
-  isAnomaly: boolean;
+  /** That reading looks wrong against the vehicle's history. Never rank by it. */
+  isSuspicious: boolean;
   usual: number | null;
   daysSinceLastFillUp: number | null;
+  /** The latest fill-up's stored date, named when it is dated in the future. */
+  latestFillUpDate: string | null;
   hasAnyFillUps: boolean;
 }) {
   const theme = useTheme();
@@ -682,7 +722,7 @@ function Hero({
   // same reading is worse than either of them being cautious.
   const canCompare =
     hasReading &&
-    !isAnomaly &&
+    !isSuspicious &&
     usual !== null &&
     usual > 0 &&
     Math.abs((efficiency as number) - usual) >= MEANINGFUL_DELTA;
@@ -694,7 +734,7 @@ function Hero({
   // colour carries the judgement, so a metric user reads "0.4 below your
   // usual" in green and knows lower is better for them without being told.
   const tone = !canCompare
-    ? isAnomaly && hasReading
+    ? isSuspicious && hasReading
       ? theme.colors.warning
       : theme.colors.textSecondary
     : diff > 0 === higherIsBetter
@@ -702,7 +742,7 @@ function Hero({
       : theme.colors.bad;
 
   const deltaGlyph = !canCompare
-    ? isAnomaly && hasReading
+    ? isSuspicious && hasReading
       ? alertGlyph
       : arrowRightGlyph
     : diff > 0
@@ -716,7 +756,7 @@ function Hero({
     ? `${oneDp.format(Math.abs(diff))} ${
         diff > 0 ? "above" : "below"
       } your usual`
-    : isAnomaly && hasReading
+    : isSuspicious && hasReading
       ? "Check this reading"
       : hasReading && usual !== null
         ? "Level with your usual"
@@ -724,11 +764,24 @@ function Hero({
 
   const valueText = hasReading ? oneDp.format(efficiency as number) : "—";
 
+  // A future-dated latest fill-up has a known date and no days-since figure;
+  // saying "date unknown" for it would be wrong in the plainest way, so the
+  // formatted date is named instead.
+  const latestDate = latestFillUpDate !== null ? parseIsoDate(latestFillUpDate) : null;
+  const futureText =
+    latestFillUpDate !== null &&
+    latestDate !== null &&
+    isFutureCalendarDate(latestFillUpDate, todayIso())
+      ? `Last fill-up dated ${dateLong.format(latestDate)}, in the future`
+      : null;
+
   const when =
     daysSinceLastFillUp === null
-      ? hasAnyFillUps
-        ? "Last fill-up date unknown"
-        : "Nothing logged yet"
+      ? futureText !== null
+        ? futureText
+        : hasAnyFillUps
+          ? "Last fill-up date unknown"
+          : "Nothing logged yet"
       : daysSinceLastFillUp === 0
         ? "Filled up today"
         : daysSinceLastFillUp === 1
@@ -749,7 +802,7 @@ function Hero({
 
   const comparisonSpoken = canCompare
     ? `${deltaText}.`
-    : isAnomaly && hasReading
+    : isSuspicious && hasReading
       ? "That reading is flagged as a possible typo, so it is not compared with your usual."
       : usual !== null
         ? "Level with your usual."

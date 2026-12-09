@@ -80,6 +80,58 @@ export function rangeCutoffDate(days: number, now: number): string {
   return `${d.getFullYear()}-${month}-${day}`;
 }
 
+export interface CostBarWindow {
+  /** An instant inside the newest month the window must reach. */
+  anchor: number;
+  /** How many monthly buckets back from the anchor the window spans. */
+  count: number;
+}
+
+function monthIndex(date: Date): number {
+  return date.getFullYear() * 12 + date.getMonth();
+}
+
+/**
+ * The monthly window the cost chart is drawn in, for one range.
+ *
+ * `bucketByMonth` builds its window backwards from its anchor, so anchoring
+ * at "now" drops every record outside the trailing window — an old-only
+ * history opened today drew three empty buckets for Oct–Dec while the spend
+ * stat beside it showed the money, and a future-dated record landed in no
+ * bar at all. Anchoring breaks that: "all" anchors at the NEWEST record and
+ * sizes the window to the span; a bounded range anchors at the later of now
+ * and the newest in-range record, sized to cover both the range length and
+ * the span back to the oldest record in it. Every record in the chain is
+ * therefore inside a bucket, and the bars sum to the range's spend.
+ */
+export function costBarWindow(
+  chain: DerivedFillUp[],
+  key: RangeKey,
+  now: number,
+): CostBarWindow {
+  if (chain.length === 0) return { anchor: now, count: 1 };
+  let first = Infinity;
+  let last = -Infinity;
+  for (const d of chain) {
+    if (!Number.isFinite(d.timestamp)) continue;
+    if (d.timestamp < first) first = d.timestamp;
+    if (d.timestamp > last) last = d.timestamp;
+  }
+  if (!Number.isFinite(first) || !Number.isFinite(last)) {
+    return { anchor: now, count: 1 };
+  }
+  const days = rangeOption(key).days;
+  const anchorDate = days === null || last > now ? new Date(last) : new Date(now);
+  let count = monthIndex(anchorDate) - monthIndex(new Date(first)) + 1;
+  if (days !== null) {
+    // A 30-day window touches two calendar months; a 365-day one touches
+    // thirteen. Rounding down would hide in-range spend.
+    const base = Math.ceil(days / 30.44) + 1;
+    if (base > count) count = base;
+  }
+  return { anchor: anchorDate.getTime(), count: Math.max(1, count) };
+}
+
 /** How many months the data actually spans, for choosing a bucket width. */
 export function monthsSpanned(chain: DerivedFillUp[]): number {
   if (chain.length === 0) return 0;

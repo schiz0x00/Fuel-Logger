@@ -130,6 +130,16 @@ function DataQualityImpl({
               </Text>
             </View>
           ))}
+          {futureDated.length > 4 ? (
+            <Text
+              style={[
+                theme.type.caption,
+                { color: theme.colors.textTertiary, marginTop: 8 },
+              ]}
+            >
+              and {futureDated.length - 4} more in this range
+            </Text>
+          ) : null}
         </View>
       ) : null}
 

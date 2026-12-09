@@ -7,6 +7,7 @@ import { number } from "@/components/stats-utils";
 import { useMoney } from "@/hooks/useMoney";
 import { distanceLabel, volumeLabel, type UnitSystem } from "@/utils/units";
 import { formatDaysUntil, formatShortDate, type ForecastResult } from "@/utils/forecast";
+import { forecastTone } from "@/utils/displayRules";
 import { useTheme } from "@/theme";
 
 /**
@@ -56,12 +57,11 @@ function ForecastCardImpl({
     );
   }
 
-  const due = forecast.daysUntilNextFillUp !== null && forecast.daysUntilNextFillUp < 2;
-  const soon =
-    forecast.daysUntilNextFillUp !== null &&
-    forecast.daysUntilNextFillUp >= 2 &&
-    forecast.daysUntilNextFillUp < 5;
-  const tone = due ? "bad" : soon ? "warning" : "good";
+  // An unknown date is neutral, never the "not due" green: with only partial
+  // fill-ups logged there is no tank interval to count down from, and the
+  // copy below says what is needed rather than implying all is well.
+  const tone = forecastTone(forecast.daysUntilNextFillUp);
+  const dateUnknown = forecast.daysUntilNextFillUp === null;
 
   return (
     <Card>
@@ -72,9 +72,11 @@ function ForecastCardImpl({
             When is the next fill-up?
           </Text>
           <Text style={[theme.type.caption, { color: theme.colors.textSecondary }]}>
-            {forecast.nextFillUpDate
-              ? `Around ${formatShortDate(forecast.nextFillUpDate)}`
-              : "Based on how often you fill up"}
+            {dateUnknown
+              ? "Full tanks are needed for this estimate — a partial fill-up does not end a tank"
+              : forecast.nextFillUpDate
+                ? `Around ${formatShortDate(forecast.nextFillUpDate)}`
+                : "Based on how often you fill up"}
           </Text>
         </View>
       </View>

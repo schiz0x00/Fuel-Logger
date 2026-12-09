@@ -38,7 +38,8 @@ import { useTheme, type Theme } from "@/theme";
 import { sortFillUps, type DerivedFillUp } from "@/utils/analytics";
 import type { ColorSchemePreference, PersistedSettings, Vehicle } from "@/types";
 import { getFuelTypeOption } from "@/utils/co2";
-import { CURRENCY_OPTIONS, currencySymbol } from "@/utils/currency";
+import { CURRENCY_OPTIONS, currencyFractionDigits, currencySymbol } from "@/utils/currency";
+import { budgetSeedDigits } from "@/utils/displayRules";
 import { parseBackup, type ParsedBackup } from "@/utils/dataValidation";
 import { ReattachDialog } from "@/components/ReattachDialog";
 import { ConfirmDialog, type ConfirmSpec } from "@/components/ConfirmDialog";
@@ -364,7 +365,16 @@ function BudgetControl({
     // of "120.50" came back as 12050, a hundred-fold inflation of the
     // user's budget. This is the one rule utils/localeNumber.ts exists to
     // enforce, and this field was breaking it.
-    monthlyBudget !== null ? formatNumber(monthlyBudget, 2) : "",
+    // Seeded at the precision the stored value actually has, not the
+    // currency's usual two: a budget carrying more (12.3456, from an import)
+    // came back rounded on remount and the next blur stored the rounded
+    // number, while a zero-decimal currency showed decimals it does not use.
+    monthlyBudget !== null
+      ? formatNumber(
+          monthlyBudget,
+          budgetSeedDigits(monthlyBudget, currencyFractionDigits(code)),
+        )
+      : "",
   );
   const [error, setError] = useState<string | null>(null);
 
@@ -1204,6 +1214,14 @@ export default function SettingsScreen() {
     return match ? `${match.symbol} ${match.label}` : currency;
   }, [currency]);
 
+  // The CSV export holds the active vehicle's history only (`chain` is scoped
+  // to it), so the row names that vehicle: with several vehicles, an unnamed
+  // "Export Fill-Up History" does not say which history the file will hold.
+  const activeVehicleName = useMemo(
+    () => vehicles.find((v) => v.id === activeVehicleId)?.name ?? null,
+    [vehicles, activeVehicleId],
+  );
+
   // One pass over the history, not one per row.
   const fillUpCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -1684,7 +1702,7 @@ export default function SettingsScreen() {
           </View>
         ) : null}
 
-        {orphaned.counts.size > 0 && vehicles.length > 0 ? (
+        {orphaned.counts.size > 0 ? (
           <View style={styles.orphanActions}>
             {[...orphaned.counts.keys()].map((orphanId) => (
               <Button
@@ -1919,11 +1937,16 @@ export default function SettingsScreen() {
             subtitle={
               chain.length === 0
                 ? "Nothing to export yet"
-                : `${chain.length} ${chain.length === 1 ? "entry" : "entries"} as a spreadsheet (.csv)`
+                : `${chain.length} ${chain.length === 1 ? "entry" : "entries"} for ${
+                    activeVehicleName ?? "the active vehicle"
+                  } as a spreadsheet (.csv)`
             }
             icon={sym("tablecells", "grid")}
             onPress={runExportCsv}
             disabled={chain.length === 0}
+            accessibilityHint={`Exports ${
+              activeVehicleName ?? "the active vehicle"
+            }'s fill-up history as a CSV file`}
           />
           <SettingRow
             title="Export Full Backup"
@@ -2036,7 +2059,9 @@ export default function SettingsScreen() {
       <ReattachDialog
         visible={reattach !== null}
         count={reattach ? (orphaned.counts.get(reattach) ?? 0) : 0}
-        vehicles={vehicles}
+        // Non-archived only: records moved onto an archived vehicle stay
+        // invisible, while the dialog promises they will reappear.
+        vehicles={activeVehicles}
         onPick={(targetId) => {
           if (reattach) performReattach(reattach, targetId);
         }}

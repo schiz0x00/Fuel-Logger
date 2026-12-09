@@ -1,4 +1,4 @@
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import React, { useCallback, useMemo, useState } from "react";
 import {
   ActivityIndicator,
@@ -24,6 +24,7 @@ import {
   type RangeKey,
   type SeriesPoint,
   bucketByYear,
+  costBarWindow,
   describeTrend,
   monthsSpanned,
   number,
@@ -48,6 +49,7 @@ import {
   summariseStations,
 } from "@/utils/analytics";
 import { computeForecast } from "@/utils/forecast";
+import { isSuspiciousReading } from "@/utils/displayRules";
 import { useSettings } from "@/context/SettingsContext";
 import { useMoney } from "@/hooks/useMoney";
 import {
@@ -91,7 +93,10 @@ function anomalyPointsIn(
 ): Set<number> {
   const set = new Set<number>();
   indices.forEach((chainIndex, plottedIndex) => {
-    if (chain[chainIndex]?.isAnomaly) set.add(plottedIndex);
+    // Suspicious only: a reset is flagged in the chain but is correct data,
+    // so it is never marked as a point that should not be trusted.
+    const entry = chain[chainIndex];
+    if (entry && isSuspiciousReading(entry)) set.add(plottedIndex);
   });
   return set;
 }
@@ -127,9 +132,17 @@ export default function StatsScreen() {
   const { format, formatCompact, formatUnit } = useMoney();
 
   const [range, setRange] = useState<RangeKey>("1y");
-  // Read once. A range boundary that moved between two renders of the same
-  // screen would put a fill-up in one chart and out of the next.
-  const [now] = useState(() => Date.now());
+  // One stable instant per render pass: a range boundary that moved between
+  // two renders of the same screen would put a fill-up in one chart and out
+  // of the next. Refreshed when the screen regains focus, though — tab
+  // screens stay mounted, so a mount-only instant left the next day's
+  // fill-up "dated in the future" and every range a day stale.
+  const [now, setNow] = useState(() => Date.now());
+  useFocusEffect(
+    useCallback(() => {
+      setNow(Date.now());
+    }, []),
+  );
 
   const eff = efficiencyLabel(unitSystem);
   const dist = distanceLabel(unitSystem);
@@ -240,8 +253,11 @@ export default function StatsScreen() {
     [rangeChain, now, tankCapacity],
   );
 
+  // Suspicious readings only. A reset is flagged in the chain with its own
+  // reason and is correct data; counting it under "readings look wrong" and
+  // inviting the user to fix it would be a lie about a right reading.
   const anomalies = useMemo(
-    () => rangeChain.filter((d) => d.isAnomaly),
+    () => rangeChain.filter((d) => isSuspiciousReading(d)),
     [rangeChain],
   );
 
@@ -263,7 +279,7 @@ export default function StatsScreen() {
   const anomalyIndices = useMemo(() => {
     const set = new Set<number>();
     rangeChain.forEach((d, i) => {
-      if (d.isAnomaly) set.add(i);
+      if (isSuspiciousReading(d)) set.add(i);
     });
     return set;
   }, [rangeChain]);
@@ -416,19 +432,21 @@ export default function StatsScreen() {
         data = years.map((y) => ({ label: y.label, value: y.cost }));
         unitWord = "year";
       } else {
-        const count = Math.min(12, Math.max(1, months));
-        data = bucketByMonth(rangeChain, count, now)
+        // Anchored at the newest record and sized to the span, so an old-only
+        // history still bars every record instead of drawing empty buckets
+        // for the months ending today.
+        const window = costBarWindow(rangeChain, range, now);
+        data = bucketByMonth(rangeChain, window.count, window.anchor)
           .filter((b) => b.count > 0)
           .map((b) => ({ label: b.label, value: b.cost }));
         unitWord = "month";
       }
     } else {
-      const days = rangeOption(range).days ?? 365;
-      // A 30-day window touches two calendar months; a 365-day one touches
-      // thirteen. Rounding down would hide in-range spend, which is the one
-      // thing a cost chart must never do.
-      const count = Math.ceil(days / 30.44) + 1;
-      data = bucketByMonth(rangeChain, count, now)
+      // Anchored at the later of now and the newest in-range record, sized to
+      // cover the range and the span to its oldest record — a future-dated
+      // record is in the spend total, so it must be in a bar too.
+      const window = costBarWindow(rangeChain, range, now);
+      data = bucketByMonth(rangeChain, window.count, window.anchor)
         .filter((b) => b.count > 0)
         .map((b) => ({ label: b.label, value: b.cost }));
       unitWord = "month";

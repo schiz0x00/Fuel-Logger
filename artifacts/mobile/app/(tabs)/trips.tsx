@@ -74,6 +74,11 @@ function formatDistanceValue(value: number): string {
   return formatDecimal(value);
 }
 
+const oneDp = new Intl.NumberFormat(undefined, {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
+
 /**
  * Four numbers read as one sentence, so VoiceOver announces them together
  * instead of making the user swipe through four fragments.
@@ -89,8 +94,10 @@ function TripFigures({ view, unitSystem }: { view: TripView; unitSystem: UnitSys
   // the guard used to give, and it carries the user's currency into the spoken
   // label below — the sentence and the figure cannot disagree.
   const cost = formatMoney(view.cost);
+  // Intl, not toFixed: "12.3" in a comma-decimal locale reads back as a
+  // different number, visually and in the spoken label below.
   const efficiency =
-    view.stats.avgEfficiency === null ? "—" : view.stats.avgEfficiency.toFixed(1);
+    view.stats.avgEfficiency === null ? "—" : oneDp.format(view.stats.avgEfficiency);
   const count = view.stats.fillUpCount;
 
   return (

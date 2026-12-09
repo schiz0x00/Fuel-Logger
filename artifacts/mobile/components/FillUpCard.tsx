@@ -10,6 +10,10 @@ import { useMoney } from "@/hooks/useMoney";
 import { useTheme } from "@/theme";
 import type { DerivedFillUp } from "@/utils/analytics";
 import {
+  isOdometerResetReading,
+  isSuspiciousReading,
+} from "@/utils/displayRules";
+import {
   distanceLabel,
   efficiencyLabel,
   isHigherBetter,
@@ -177,6 +181,10 @@ function FillUpCardComponent({
   const swipeRef = useRef<SwipeableMethods>(null);
 
   const { fillUp, efficiency, distance, isAnomaly, isFullTank } = entry;
+  // Flagged is not the same as wrong: a reset is flagged with its own reason
+  // and is correct data, so only a history anomaly is shown as suspicious.
+  const suspicious = isSuspiciousReading(entry);
+  const odometerReset = isOdometerResetReading(entry);
 
   const dateText = formatDate(fillUp.date);
   const volumeText = `${oneDp.format(entry.volume)} ${volumeLabel(unitSystem)}`;
@@ -312,6 +320,11 @@ function FillUpCardComponent({
     );
   }
   if (deltaText) spokenParts.push(deltaText);
+  // The spoken label carries the same flags the pill shows: a visible
+  // "CHECK READING" that VoiceOver never mentions is a warning sighted users
+  // get and blind users do not.
+  if (suspicious) spokenParts.push("Check reading");
+  if (odometerReset) spokenParts.push("Odometer reset");
   if (fillUp.station) spokenParts.push(`at ${fillUp.station}`);
 
   const rowBody = (
@@ -346,7 +359,7 @@ function FillUpCardComponent({
               </Txt>
             </View>
           )}
-          {isAnomaly ? (
+          {suspicious ? (
             <View
               style={[
                 styles.pill,
@@ -363,6 +376,23 @@ function FillUpCardComponent({
                   CHECK READING
                 </Txt>
               </View>
+            </View>
+          ) : odometerReset ? (
+            // Neutral, and without the warning icon: a reset is correct, so
+            // this explains the missing economy figure instead of alarming.
+            <View
+              style={[
+                styles.pill,
+                {
+                  backgroundColor: theme.colors.fill,
+                  paddingHorizontal: theme.space.sm,
+                  paddingVertical: theme.space.xs,
+                },
+              ]}
+            >
+              <Txt variant="micro" color="textSecondary" style={styles.pillText}>
+                ODOMETER RESET
+              </Txt>
             </View>
           ) : null}
         </View>
@@ -397,7 +427,7 @@ function FillUpCardComponent({
           >
             <Txt
               variant="footnote"
-              color={isAnomaly ? "warning" : "text"}
+              color={suspicious ? "warning" : "text"}
               numberOfLines={1}
             >
               {oneDp.format(efficiency as number)} {efficiencyLabel(unitSystem)}
@@ -414,9 +444,11 @@ function FillUpCardComponent({
           </View>
         ) : (
           <Txt variant="caption" color="textTertiary" style={styles.note}>
-            {isFullTank
-              ? "No measurable interval since the last full tank"
-              : "Partial fill — added to the next full tank"}
+            {odometerReset
+              ? "Odometer reset — no economy figure for this interval"
+              : isFullTank
+                ? "No measurable interval since the last full tank"
+                : "Partial fill — added to the next full tank"}
           </Txt>
         )}
 

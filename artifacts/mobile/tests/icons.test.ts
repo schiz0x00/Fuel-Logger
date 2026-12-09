@@ -69,6 +69,11 @@ const PATTERNS = [
   /\b(?:icon|name|glyph)=\{?"([a-z0-9.-]+)"/g,
   /\b(?:icon|glyph):\s*"([a-z0-9.-]+)"/g,
   /\b(?:sym|icon|iconName)\(\s*"[^"]+",\s*"([^"]+)"\s*\)/g,
+  // The one-argument `iconName("…")` of components/stats-Deco takes a Feather
+  // name outright — there is no second, feather half for the pattern above to
+  // capture, so an SF Symbol name passed there reached Feather unchanged and
+  // rendered as a "?" box on Android and web.
+  /\biconName\(\s*"([a-z0-9.-]+)"\s*\)/g,
 ];
 
 test("every glyph drawn on Android and web exists in Feather", () => {

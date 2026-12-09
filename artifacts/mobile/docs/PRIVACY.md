@@ -10,7 +10,7 @@ We collect nothing. We do not run analytics, we do not track you, we do not use 
 
 ## What the app stores
 
-Everything is stored on your device only, in the app's private storage area.
+Everything is stored on your device only. It is kept in the app's private storage area, apart from the home-screen widget summary described below, which also stays on your device.
 
 | Data | Why | Where it lives |
 | --- | --- | --- |
@@ -20,6 +20,8 @@ Everything is stored on your device only, in the app's private storage area.
 | Trips (name, dates, odometer readings, cost, notes) | Grouping fill-ups by journey | On device |
 | Preferences (units, theme, monthly budget) | Settings you chose | On device |
 | Local notifications you scheduled | Fill-up reminders | On device |
+
+If you add the optional home-screen widget, it shows a summary of your data — your latest fuel economy, last fill-up and next expected fill-up — on your own device, and nothing leaves your device for it. The summary is visible on your home screen to anyone who can see it, without opening the app. On iPhone, the summary — not the full history — is kept in a storage area shared only between Fuel Logger and its own widget. On Android, the widget reads the app's own storage in the background a few times a day to stay current.
 
 ## What leaves your device
 
@@ -55,7 +57,7 @@ Fuel Logger is not directed at children under 13 and does not knowingly collect 
 
 ## Security
 
-All data is stored in the operating system's private app sandbox. On iOS this is protected by the app's bundle identifier; on Android by the app's signing key. We recommend protecting your device with a screen lock, particularly if your fill-up history is sensitive to you.
+All data is stored in the operating system's private app sandbox, apart from the home-screen widget summary described above. On iOS this is protected by the app's bundle identifier; on Android by the app's signing key. We recommend protecting your device with a screen lock, particularly if your fill-up history is sensitive to you.
 
 > Exported backups are unencrypted. A CSV or JSON file you export is readable by anything that can read that file. Store it accordingly.
 

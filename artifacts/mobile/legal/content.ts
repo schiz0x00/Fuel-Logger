@@ -43,7 +43,7 @@ const PRIVACY: LegalDoc = {
     { kind: "h2", text: "What the app stores" },
     {
       kind: "p",
-      text: "Everything is stored on your device only, in the app's private storage area.",
+      text: "Everything is stored on your device only. It is kept in the app's private storage area, apart from the home-screen widget summary described below, which also stays on your device.",
     },
     {
       kind: "table",
@@ -76,6 +76,10 @@ const PRIVACY: LegalDoc = {
         ],
         ["Local notifications you scheduled", "Fill-up reminders", "On device"],
       ],
+    },
+    {
+      kind: "p",
+      text: "If you add the optional home-screen widget, it shows a summary of your data — your latest fuel economy, last fill-up and next expected fill-up — on your own device, and nothing leaves your device for it. The summary is visible on your home screen to anyone who can see it, without opening the app. On iPhone, the summary — not the full history — is kept in a storage area shared only between Fuel Logger and its own widget. On Android, the widget reads the app's own storage in the background a few times a day to stay current.",
     },
     { kind: "h2", text: "What leaves your device" },
     {
@@ -135,7 +139,7 @@ const PRIVACY: LegalDoc = {
     { kind: "h2", text: "Security" },
     {
       kind: "p",
-      text: "All data is stored in the operating system's private app sandbox. On iOS this is protected by the app's bundle identifier; on Android by the app's signing key. We recommend protecting your device with a screen lock, particularly if your fill-up history is sensitive to you.",
+      text: "All data is stored in the operating system's private app sandbox, apart from the home-screen widget summary described above. On iOS this is protected by the app's bundle identifier; on Android by the app's signing key. We recommend protecting your device with a screen lock, particularly if your fill-up history is sensitive to you.",
     },
     {
       kind: "callout",

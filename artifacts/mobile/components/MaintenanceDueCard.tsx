@@ -1,3 +1,4 @@
+import { useFocusEffect } from "expo-router";
 import React, { memo, useCallback, useMemo, useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { confirmAction, confirmDestructive } from "@/utils/confirm";
@@ -10,6 +11,7 @@ import {
   evaluateReminders,
   parseIsoDate,
 } from "@/utils/analytics";
+import { isSameLocalDay } from "@/utils/displayRules";
 import { distanceLabel, convertDistance, type UnitSystem } from "@/utils/units";
 
 /**
@@ -113,10 +115,19 @@ function MaintenanceDueCardComponent({
 }: MaintenanceDueCardProps) {
   const theme = useTheme();
 
-  // The reference time for the calendar trigger, captured once per mount
-  // for the same reason the maintenance screen captures its own: the
-  // due-status text must not change under a re-render.
-  const [now] = useState(() => Date.now());
+  // The reference time for the calendar trigger. Captured at mount, then
+  // refreshed when the screen gains focus — but only when the local
+  // calendar day has turned over: the dashboard stays mounted, so a
+  // mount-only instant left "due in 1 day by date" frozen until restart,
+  // while swapping the timestamp within a day would invalidate every
+  // memo keyed on it for no change in any answer.
+  const [now, setNow] = useState(() => Date.now());
+  useFocusEffect(
+    useCallback(() => {
+      const candidate = Date.now();
+      setNow((prev) => (isSameLocalDay(prev, candidate) ? prev : candidate));
+    }, []),
+  );
 
   // The unit the odometer arrives in. evaluateReminders converts into each
   // reminder's own unit system, so a metric odometer checked against a

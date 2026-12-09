@@ -62,8 +62,13 @@ function RootNav() {
   // A failed read blocks the navigator outright: what is on screen is
   // not the user's data, and mounting the onboarding gate here would
   // redirect against the defaults a failed settings load fell back to.
-  const storageBlocked =
-    (!fuel.loading && fuel.loadFailed) || (!settings.loading && settings.loadFailed);
+  // Block on `loadFailed` alone, never `!loading && loadFailed`: tapping
+  // "Try Again" sets loading, and gating on it lifted the block before the
+  // retry's outcome was known, mounting the navigator over the defaults a
+  // failed load fell back to. `loadFailed` is false during the first
+  // launch's load and is cleared only by a successful load, a replace, or
+  // a reset — so during a retry it stays set and the block stays up.
+  const storageBlocked = fuel.loadFailed || settings.loadFailed;
 
   useEffect(() => {
     if (storageBlocked) {

@@ -626,5 +626,38 @@ test("a station named like a number is still text, and a negative total is still
   assert.ok(body.includes(",-12.50,"), "a real number is written bare, so the column can be summed");
 });
 
+console.log("\nCSV export flags — a reset is correct data, not a reading to check");
+
+test("the Flagged column says 'odometer reset' for a reset and 'check reading' only for a history anomaly", () => {
+  // A reset is correct data (README rule 5), so the export must not call it
+  // a bad reading. Only a history anomaly — a typo against the vehicle's own
+  // economy — earns "check reading".
+  const resetChain = deriveChain(
+    [
+      f({ odometer: 50000, date: "2026-01-01" }),
+      f({ odometer: 50200, date: "2026-01-15" }),
+      f({ odometer: 100, date: "2026-01-20" }),
+      f({ odometer: 400, date: "2026-01-25" }),
+    ],
+    "imperial",
+  );
+  assert.equal(resetChain[2].anomalyReason, "odometer_reset", "setup: the reset record");
+  const resetRows = buildCsv(resetChain, "imperial", "USD").split("\r\n");
+  const flagOf = (rows: string[], i: number) => rows[i]?.split(",")[14];
+  assert.equal(flagOf(resetRows, 3), "odometer reset", "the reset row is explained, not flagged as wrong");
+  assert.equal(flagOf(resetRows, 2), "", "an ordinary row carries no flag");
+
+  // A steady history, then one tank implying 300 mpg: a dropped digit.
+  const specs: { odometer: number; date: string }[] = [];
+  for (let i = 0; i < 6; i++) {
+    specs.push({ odometer: i * 300, date: `2026-0${i + 1}-01` });
+  }
+  specs.push({ odometer: 1500 + 3000, date: "2026-07-01" });
+  const historyChain = deriveChain(specs.map((s) => f(s)), "imperial");
+  assert.equal(historyChain[6].anomalyReason, "history", "setup: the implausible tank");
+  const historyRows = buildCsv(historyChain, "imperial", "USD").split("\r\n");
+  assert.equal(flagOf(historyRows, 7), "check reading", "a genuine anomaly still says check reading");
+});
+
 console.log(`\n${passed} passed, ${failed} failed\n`);
 if (failed > 0) process.exit(1);

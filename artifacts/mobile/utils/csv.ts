@@ -144,7 +144,14 @@ export function buildCsv(
       num(d.efficiency, 2),
       d.efficiency === null ? "" : efficiencyLabel(displayUnit),
       d.isFullTank ? "yes" : "partial",
-      d.isAnomaly ? "check reading" : "",
+      // A reset is correct data (README rule 5), so it is named as one
+      // rather than flagged as a reading to check; only a history anomaly
+      // is a bad reading.
+      d.anomalyReason === "history"
+        ? "check reading"
+        : d.anomalyReason === "odometer_reset"
+          ? "odometer reset"
+          : "",
       d.fillUp.station ?? "",
       d.fillUp.fuelGrade ?? "",
       d.fillUp.tripId ?? "",

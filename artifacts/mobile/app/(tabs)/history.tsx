@@ -5,6 +5,7 @@ import React, {
   useDeferredValue,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import {
@@ -43,6 +44,10 @@ import { useSettings } from "@/context/SettingsContext";
 import { useMoney } from "@/hooks/useMoney";
 import { useTheme } from "@/theme";
 import { parseIsoDate, type DerivedFillUp } from "@/utils/analytics";
+import {
+  isOdometerResetReading,
+  isSuspiciousReading,
+} from "@/utils/displayRules";
 import { confirmDestructive, showAlert } from "@/utils/confirm";
 import { shareCsv } from "@/utils/exportCsv";
 import { loadJSON, queueWrite } from "@/utils/storage";
@@ -278,6 +283,10 @@ export default function HistoryScreen() {
   const [filterSheet, setFilterSheet] = useState(false);
   const [actionRow, setActionRow] = useState<HistoryRow | null>(null);
   const [exporting, setExporting] = useState(false);
+  // The synchronous twin of `exporting`: state does not update between two
+  // taps, so the ref is what actually stops a second export racing the first
+  // onto the same file.
+  const exportingRef = useRef(false);
 
   // Read the saved sort/filter once, then mirror every change back. The write
   // is gated on the read having landed so a cold start cannot overwrite the
@@ -378,7 +387,11 @@ export default function HistoryScreen() {
       const flags: string[] = [];
       if (isPartial) flags.push("Partial fill");
       if (isFirstFullTank) flags.push("First full tank");
-      if (derived.isAnomaly) flags.push("Check reading");
+      // Suspicious means a history anomaly. A reset is flagged alongside it in
+      // the chain but is correct data, so it is named neutrally rather than
+      // told to "check" a reading that is right.
+      if (isSuspiciousReading(derived)) flags.push("Check reading");
+      if (isOdometerResetReading(derived)) flags.push("Odometer reset");
       const metaParts: string[] = [];
       if (station.length > 0) metaParts.push(station);
       if (gradeLabel !== null) metaParts.push(gradeLabel);
@@ -553,7 +566,8 @@ export default function HistoryScreen() {
   );
 
   const handleExport = useCallback(() => {
-    if (exportRows.length === 0) return;
+    if (exportRows.length === 0 || exportingRef.current) return;
+    exportingRef.current = true;
     setExporting(true);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     // No try/catch, no finally: Hermes V1 cannot lower either, and the whole
@@ -563,6 +577,7 @@ export default function HistoryScreen() {
       (error: unknown) => (error instanceof Error ? error : new Error("Export failed.")),
     );
     failure.then((error) => {
+      exportingRef.current = false;
       setExporting(false);
       if (!error) {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -1118,7 +1133,7 @@ const Toolbar = React.memo(function Toolbar({
             }
             label={exporting ? "Exporting…" : "CSV"}
             hint={`Exports the ${count} fill-ups currently shown as a CSV file`}
-            disabled={count === 0}
+            disabled={count === 0 || exporting}
             onPress={onOpenExport}
           />
         </View>

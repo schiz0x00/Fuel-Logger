@@ -5,6 +5,7 @@ import { Button, Card } from "@/components/ui";
 import { DecoIcon } from "@/components/stats-Deco";
 import { longDate, number } from "@/components/stats-utils";
 import type { DerivedFillUp } from "@/utils/analytics";
+import { isSuspiciousReading } from "@/utils/displayRules";
 import { efficiencyLabel, type UnitSystem } from "@/utils/units";
 import { useTheme } from "@/theme";
 
@@ -32,11 +33,16 @@ function AnomaliesImpl({
   onReview: () => void;
 }) {
   const theme = useTheme();
-  if (anomalies.length === 0) return null;
+  // Only history anomalies are "readings that look wrong". A reset is flagged
+  // in the same chain but is correct data — counting it here would invite the
+  // user to fix a reading that is right — so the count and list are filtered
+  // here as well as by the caller.
+  const suspicious = anomalies.filter((d) => isSuspiciousReading(d));
+  if (suspicious.length === 0) return null;
 
   const eff = efficiencyLabel(unitSystem);
-  const shown = anomalies.slice(-MAX_SHOWN);
-  const hidden = anomalies.length - shown.length;
+  const shown = suspicious.slice(-MAX_SHOWN);
+  const hidden = suspicious.length - shown.length;
 
   return (
     <Card style={{ borderColor: theme.colors.warning }}>
@@ -44,9 +50,9 @@ function AnomaliesImpl({
         <DecoIcon name="alert-triangle" size={18} color={theme.colors.warning} />
         <View style={styles.headerText}>
           <Text style={[theme.type.headline, { color: theme.colors.text }]}>
-            {anomalies.length === 1
+            {suspicious.length === 1
               ? "1 reading looks wrong"
-              : `${anomalies.length} readings look wrong`}
+              : `${suspicious.length} readings look wrong`}
           </Text>
           <Text
             style={[theme.type.caption, { color: theme.colors.textSecondary }]}

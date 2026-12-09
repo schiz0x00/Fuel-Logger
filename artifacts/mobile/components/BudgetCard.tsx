@@ -5,6 +5,7 @@ import { Icon, Touchable, Txt } from "@/components/ui";
 import { useMoney } from "@/hooks/useMoney";
 import { useTheme } from "@/theme";
 import { type DerivedFillUp, bucketByMonth } from "@/utils/analytics";
+import { currentMonthKey } from "@/utils/displayRules";
 
 /**
  * The monthly budget, as one slim row rather than a card.
@@ -43,7 +44,16 @@ function BudgetCardComponent({ monthlyBudget, chain, onEdit }: BudgetCardProps) 
 
   // One bucket, one month. bucketByMonth already backfills the missing
   // months, so an empty month is an honest zero rather than a hole.
-  const thisMonth = useMemo(() => bucketByMonth(chain, 1)[0], [chain]);
+  //
+  // The current month is a dependency, computed fresh each render: keyed on
+  // the chain alone, a screen left open over midnight at month end showed the
+  // new month's label over last month's spend.
+  const monthKey = currentMonthKey(new Date().getTime());
+  const thisMonth = useMemo(() => {
+    const [year, month] = monthKey.split("-").map(Number);
+    const anchor = new Date(year, (month ?? 1) - 1, 1).getTime();
+    return bucketByMonth(chain, 1, anchor)[0];
+  }, [chain, monthKey]);
   const spent = thisMonth ? thisMonth.cost : 0;
   const loggedCount = thisMonth ? thisMonth.count : 0;
 

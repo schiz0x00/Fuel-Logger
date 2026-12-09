@@ -19,6 +19,10 @@ import { Icon } from "@/components/ui";
 const SF_SYMBOLS: Record<string, string> = {
   "alert-triangle": "exclamationmark.triangle",
   "bar-chart-2": "chart.bar",
+  // Feather's fuel glyph is "droplet"; SF Symbols calls the same glyph
+  // "fuelpump", which Feather has never heard of — handing it to Feather
+  // renders a "?" box on Android and web.
+  droplet: "fuelpump",
   "map-pin": "mappin.and.ellipse",
   tool: "wrench.and.screwdriver",
 };

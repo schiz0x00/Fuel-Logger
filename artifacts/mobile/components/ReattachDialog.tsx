@@ -69,6 +69,24 @@ export function ReattachDialog({
               }}
             />
             <ScrollView style={styles.list} bounces={false}>
+              {vehicles.length === 0 ? (
+                // No vehicle is offered rather than an empty list: only
+                // non-archived vehicles are passed in, because records moved
+                // onto an archived vehicle would stay invisible while this
+                // dialog promises they reappear. Say what to do instead.
+                <View style={styles.option}>
+                  <Text
+                    style={[
+                      theme.type.subhead,
+                      { color: theme.colors.textSecondary },
+                    ]}
+                  >
+                    There is no vehicle to attach these to yet. Restore an
+                    archived vehicle, or add a new one, and then reattach
+                    these fill-ups to it.
+                  </Text>
+                </View>
+              ) : null}
               {vehicles.map((vehicle) => (
                 <Touchable
                   key={vehicle.id}

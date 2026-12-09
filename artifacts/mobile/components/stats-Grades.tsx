@@ -65,7 +65,7 @@ function GradesImpl({
           Which grade costs you more?
         </Text>
         <EmptyState
-          icon={iconName("fuelpump")}
+          icon={iconName("droplet")}
           title="No grades recorded yet"
           message={`Choose the grade when you log a fill-up and this compares what each one costs you per ${vol}.`}
         />
@@ -90,7 +90,7 @@ function GradesImpl({
             Average unit price by grade, cheapest first
           </Text>
         </View>
-        <DecoIcon name={iconName("fuelpump")} size={18} color={theme.colors.textTertiary} />
+        <DecoIcon name={iconName("droplet")} size={18} color={theme.colors.textTertiary} />
       </View>
 
       <View style={styles.list}>

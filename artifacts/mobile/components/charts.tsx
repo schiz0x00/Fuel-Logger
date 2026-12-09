@@ -14,6 +14,7 @@ import Svg, {
 
 import { EmptyState, Touchable } from "@/components/ui";
 import { iconName } from "@/components/stats-Deco";
+import { chartDomain } from "@/utils/displayRules";
 import { useTheme } from "@/theme";
 
 /**
@@ -229,8 +230,14 @@ export function LineChart({
     return <ChartEmpty message={emptyMessage} />;
   }
 
-  const rawMin = Math.min(...values);
-  const rawMax = Math.max(...values);
+  const pointMin = Math.min(...values);
+  const pointMax = Math.max(...values);
+  // The reference is folded into the domain before padding: drawn from the
+  // ranged points alone, a lifetime average outside this range sat off the
+  // plot — line and label gone — while the caption still announced it.
+  const domain = chartDomain(values, reference?.value ?? null);
+  const rawMin = domain !== null ? domain.min : pointMin;
+  const rawMax = domain !== null ? domain.max : pointMax;
   const pad = (rawMax - rawMin) * 0.15;
   const min = rawMin - (pad || Math.abs(rawMin) * 0.05 || 1);
   const max = rawMax + (pad || Math.abs(rawMax) * 0.05 || 1);
@@ -273,7 +280,7 @@ export function LineChart({
       }}
       accessible
       accessibilityRole="image"
-      accessibilityLabel={`Line chart. ${points.length} points, ranging ${withUnit(format, rawMin, unit)} to ${withUnit(format, rawMax, unit)}.`}
+      accessibilityLabel={`Line chart. ${points.length} points, ranging ${withUnit(format, pointMin, unit)} to ${withUnit(format, pointMax, unit)}.`}
     >
       {activePoint && active !== null ? (
         <View style={styles.tooltip} pointerEvents="none">

@@ -5,6 +5,7 @@ import { Icon, InsetGroup, SectionHeader, Touchable, Txt } from "@/components/ui
 import { useMoney } from "@/hooks/useMoney";
 import { useTheme } from "@/theme";
 import type { DerivedFillUp, FuelStats } from "@/utils/analytics";
+import { bestEconomyCaption } from "@/utils/displayRules";
 import {
   distanceLabel,
   efficiencyLabel,
@@ -173,10 +174,9 @@ function LifetimeSummaryCardComponent({
       best.value === null
         ? "Not enough data yet"
         : `${oneDp.format(best.value)} ${effLabel}`,
-    caption:
-      best.measured < 2
-        ? "Best economy — two full tanks needed"
-        : `best economy across ${best.measured} measured tanks`,
+    // "Needed" only when there is no value: beside a real figure from one
+    // measured tank it contradicts the number it sits under.
+    caption: bestEconomyCaption(best.value, best.measured),
   };
 
   const costMeasure: Measure = {

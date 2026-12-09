@@ -4,7 +4,11 @@ import {
   trustedAverageEfficiency,
   type DerivedFillUp,
 } from "@/utils/analytics";
-import { isFutureCalendarDate, isSuspiciousReading } from "@/utils/displayRules";
+import {
+  isFutureCalendarDate,
+  isSuspiciousReading,
+  latestMeasuredIsAtNewestFillUp,
+} from "@/utils/displayRules";
 import { computeForecast } from "@/utils/forecast";
 import { formatDayMonthYear, formatMonthDay } from "@/utils/intl";
 import { formatNumber } from "@/utils/localeNumber";
@@ -22,10 +26,10 @@ import { efficiencyLabel, volumeLabel, type UnitSystem } from "@/utils/units";
  * The next fill-up is a calendar DATE ("Next fill-up around 14 Dec"), never
  * a countdown. A widget is redrawn rarely, so "in 2 days" goes stale
  * overnight while a future date stays true until the forecast itself moves.
- * Once the projected date has passed, though, the forecast clamps it to
- * "now" — the day this summary was built — so printing that date would go
- * stale the next morning. That case prints "Fill-up due about now" instead,
- * which stays true however long the widget sits undrawn.
+ * Once the projected date is today or earlier, though, printing that date
+ * would go stale the next morning — the forecast clamps a passed date to
+ * "now", and a fraction of today is still today. That case prints "Fill-up
+ * due about now" instead, which stays true however long the widget sits.
  */
 
 // One fraction digit, always shown — the same presentation as the
@@ -123,15 +127,32 @@ export function buildWidgetSummary(input: WidgetSummaryInput): WidgetSummary {
   }
 
   const forecast = computeForecast(chain, now);
+  // Due about now is a CALENDAR judgement, not a fractional one: a forecast
+  // 0.3 days out whose projected instant is still today prints today's date,
+  // which is wrong tomorrow on a widget that may not redraw. So the projected
+  // date is due once its calendar day is today or earlier, however much of
+  // today is left of it.
+  const projected = forecast.nextFillUpDate;
+  const dueAboutNow =
+    projected !== null &&
+    forecast.daysUntilNextFillUp !== null &&
+    (forecast.daysUntilNextFillUp <= 0 ||
+      !isFutureCalendarDate(todayIso(projected), todayIso(new Date(now))));
   const nextFillUpText =
-    forecast.nextFillUpDate === null
+    projected === null
       ? ""
-      : forecast.daysUntilNextFillUp !== null &&
-          forecast.daysUntilNextFillUp <= 0
+      : dueAboutNow
         ? "Fill-up due about now"
-        : `Next fill-up around ${formatMonthDay(forecast.nextFillUpDate)}`;
+        : `Next fill-up around ${formatMonthDay(projected)}`;
 
   const latest = latestMeasured(chain);
+
+  // When the newest fill-up is a partial, the figure below scans back to the
+  // newest MEASURED tank — an older fill-up than the date beside it. The
+  // caption names that tank, so the figure is not attributed to the partial.
+  const measuredCaption = latestMeasuredIsAtNewestFillUp(chain)
+    ? "Last fill-up economy"
+    : "Last full tank economy";
 
   // Nothing measured yet. The wording is the dashboard hero's, so the
   // widget and the screen tell the same story about the same history:
@@ -183,7 +204,7 @@ export function buildWidgetSummary(input: WidgetSummaryInput): WidgetSummary {
       vehicleName,
       headlineValue: "—",
       headlineUnit: unit,
-      headlineCaption: "Last fill-up economy",
+      headlineCaption: measuredCaption,
       message,
       lastFillUpText,
       nextFillUpText,
@@ -197,12 +218,12 @@ export function buildWidgetSummary(input: WidgetSummaryInput): WidgetSummary {
     vehicleName,
     headlineValue: oneDp.format(latest.efficiency),
     headlineUnit: unit,
-    headlineCaption: "Last fill-up economy",
+    headlineCaption: measuredCaption,
     message: "",
     lastFillUpText,
     nextFillUpText,
     isEmpty: false,
     hasVehicle: true,
-    accessibilityLabel: `${displayName}. Last fill-up economy ${oneDp.format(latest.efficiency)} ${unit}.${lastFillUpText === "" ? "" : ` ${lastFillUpText}.`}${nextFillUpText === "" ? "" : ` ${nextFillUpText}.`}`,
+    accessibilityLabel: `${displayName}. ${measuredCaption} ${oneDp.format(latest.efficiency)} ${unit}.${lastFillUpText === "" ? "" : ` ${lastFillUpText}.`}${nextFillUpText === "" ? "" : ` ${nextFillUpText}.`}`,
   };
 }

@@ -48,6 +48,14 @@ function f(partial: Partial<FillUp> & { odometer: number }): FillUp {
 
 const NOW = new Date(2026, 1, 20, 12).getTime(); // 20 Feb 2026, local
 
+// The module formats its headline figure with this exact formatter, so every
+// expected figure below is built the same way: a hard-coded "30.0" fails on a
+// machine whose locale uses a decimal comma, for no defect in the module.
+const oneDp = new Intl.NumberFormat(undefined, {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
+
 console.log("\nWidget summary — empty and not-enough states");
 
 test("empty history says nothing is logged yet, in the dashboard's words", () => {
@@ -136,7 +144,7 @@ test("a normal imperial history shows the last tank, the last fill and a calenda
     now: NOW,
   });
   assert.equal(summary.isEmpty, false);
-  assert.equal(summary.headlineValue, "30.0");
+  assert.equal(summary.headlineValue, oneDp.format(30));
   assert.equal(summary.headlineUnit, "mpg");
   assert.equal(summary.headlineCaption, "Last fill-up economy");
   assert.equal(summary.message, "");
@@ -146,7 +154,7 @@ test("a normal imperial history shows the last tank, the last fill and a calenda
   assert.ok(summary.nextFillUpText.startsWith("Next fill-up around "), summary.nextFillUpText);
   assert.ok(summary.nextFillUpText.includes("26"), summary.nextFillUpText);
   assert.ok(!/in \d+ days/i.test(summary.nextFillUpText), summary.nextFillUpText);
-  assert.ok(summary.accessibilityLabel.includes("30.0 mpg"), summary.accessibilityLabel);
+  assert.ok(summary.accessibilityLabel.includes(`${oneDp.format(30)} mpg`), summary.accessibilityLabel);
   assert.ok(summary.accessibilityLabel.includes("Roadster"), summary.accessibilityLabel);
 });
 
@@ -167,7 +175,7 @@ test("a metric history shows L/100km through the same summary", () => {
     now: NOW,
   });
   assert.equal(summary.isEmpty, false);
-  assert.equal(summary.headlineValue, "3.3");
+  assert.equal(summary.headlineValue, oneDp.format((10 / 300) * 100));
   assert.equal(summary.headlineUnit, "L/100km");
   assert.ok(summary.lastFillUpText.includes("10 L"), summary.lastFillUpText);
 });
@@ -197,8 +205,8 @@ test("a suspicious latest reading is not presented as the economy", () => {
     activeVehicle: { name: "Roadster" },
     now,
   });
-  assert.notEqual(summary.headlineValue, "150.0", "the typo must not be the headline");
-  assert.equal(summary.headlineValue, "30.0", "the usual stands in for it");
+  assert.notEqual(summary.headlineValue, oneDp.format(150), "the typo must not be the headline");
+  assert.equal(summary.headlineValue, oneDp.format(30), "the usual stands in for it");
   assert.equal(summary.headlineCaption, "Your usual economy");
   assert.ok(/flagged|check/i.test(summary.message), summary.message);
   assert.equal(summary.isEmpty, false);
@@ -224,7 +232,7 @@ test("an odometer reset is measured from the reset, not flagged as a typo", () =
     activeVehicle: { name: "Roadster" },
     now: new Date(2026, 0, 27, 12).getTime(),
   });
-  assert.equal(summary.headlineValue, "20.0");
+  assert.equal(summary.headlineValue, oneDp.format(20));
   assert.equal(summary.headlineCaption, "Last fill-up economy");
   assert.equal(summary.message, "");
 });
@@ -410,6 +418,28 @@ test("no branch's accessibility label contains an empty sentence or starts with 
     [f({ odometer: 1000, date: "2026-01-01", volume: 10 })],
     "imperial",
   );
+  const suspiciousAloneSummary = buildWidgetSummary({
+    chain: suspiciousAlone,
+    unitSystem: "imperial",
+    currency: "USD",
+    activeVehicle: { name: "Roadster" },
+    now: suspiciousNow,
+  });
+  // The substance of the suspicious-with-no-usual branch, not just its
+  // punctuation: no figure stands in, the user is told to check the reading,
+  // and the flagged figure itself appears in none of the summary's strings.
+  assert.equal(suspiciousAloneSummary.headlineValue, "—");
+  assert.equal(suspiciousAloneSummary.message, "Check this reading");
+  assert.equal(suspiciousAloneSummary.isEmpty, true);
+  const flaggedFigure = oneDp.format(150);
+  for (const value of Object.values(suspiciousAloneSummary)) {
+    if (typeof value === "string") {
+      assert.ok(
+        !value.includes(flaggedFigure),
+        `flagged figure ${flaggedFigure} leaked into "${value}"`,
+      );
+    }
+  }
   const summaries = [
     buildWidgetSummary({
       chain: [],
@@ -446,13 +476,7 @@ test("no branch's accessibility label contains an empty sentence or starts with 
       activeVehicle: { name: "Roadster" },
       now: suspiciousNow,
     }),
-    buildWidgetSummary({
-      chain: suspiciousAlone,
-      unitSystem: "imperial",
-      currency: "USD",
-      activeVehicle: { name: "Roadster" },
-      now: suspiciousNow,
-    }),
+    suspiciousAloneSummary,
     buildWidgetSummary({
       chain: normalHistory(),
       unitSystem: "imperial",
@@ -481,6 +505,60 @@ test("no branch's accessibility label contains an empty sentence or starts with 
     assert.ok(!label.includes(". ."), label);
     assert.ok(!label.startsWith("."), label);
   }
+});
+
+test("a chain ending in a partial captions the measured figure as the last full tank's", () => {
+  // The newest fill-up is a partial with no figure of its own, so the
+  // headline scans back to the newest measured tank. Calling that figure
+  // "last fill-up" economy beside the partial's date misattributes it.
+  const chain = deriveChain(
+    [
+      f({ odometer: 1000, date: "2026-01-01" }),
+      f({ odometer: 1300, date: "2026-01-15" }),
+      f({ odometer: 1400, date: "2026-01-20", volume: 5, totalCost: 17.5, isPartial: true }),
+    ],
+    "imperial",
+  );
+  const summary = buildWidgetSummary({
+    chain,
+    unitSystem: "imperial",
+    currency: "USD",
+    activeVehicle: { name: "Roadster" },
+    now: NOW,
+  });
+  assert.equal(summary.headlineValue, oneDp.format(30));
+  assert.equal(summary.headlineCaption, "Last full tank economy");
+  assert.ok(
+    summary.accessibilityLabel.includes(
+      `Last full tank economy ${oneDp.format(30)} mpg`,
+    ),
+    summary.accessibilityLabel,
+  );
+});
+
+test("a forecast due later today is due about now, not a date that is already today", () => {
+  // Intervals of 13, 13 and 14 days average 13.3 days (the forecast rounds
+  // to one decimal), so the projected instant is 10 Feb + 13.3 days — the
+  // morning of 23 Feb. Read at 01:00 that day the fill-up is due in a
+  // fraction of a day whose projected DATE is today: printing it would be
+  // wrong tomorrow on a widget that may not redraw.
+  const chain = deriveChain(
+    [
+      f({ odometer: 1000, date: "2026-01-01" }),
+      f({ odometer: 1300, date: "2026-01-14" }),
+      f({ odometer: 1600, date: "2026-01-27" }),
+      f({ odometer: 1900, date: "2026-02-10" }),
+    ],
+    "imperial",
+  );
+  const summary = buildWidgetSummary({
+    chain,
+    unitSystem: "imperial",
+    currency: "USD",
+    activeVehicle: { name: "Roadster" },
+    now: new Date(2026, 1, 23, 1).getTime(),
+  });
+  assert.equal(summary.nextFillUpText, "Fill-up due about now");
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

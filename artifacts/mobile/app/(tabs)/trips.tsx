@@ -23,9 +23,12 @@ import {
   type StorageStatus,
   subscribeToStorageStatus,
 } from "@/utils/storage";
+import ReadWarningBanner from "@/components/ReadWarningBanner";
 import {
   computeTripStats,
   formatTripDateRange,
+  tripCostBreakdown,
+  type TripCostBreakdown,
   type TripStats,
 } from "@/utils/tripStats";
 import { formatDayMonthYear, formatDecimal } from "@/utils/intl";
@@ -49,8 +52,7 @@ type TripView = {
   odometerFrom: number | null;
   odometerTo: number | null;
   distance: number | null;
-  cost: number | null;
-  fuelCost: number | null;
+  breakdown: TripCostBreakdown;
 };
 
 type ListItem =
@@ -93,7 +95,16 @@ function TripFigures({ view, unitSystem }: { view: TripView; unitSystem: UnitSys
   // The formatter renders an em dash for a null cost, which is the same answer
   // the guard used to give, and it carries the user's currency into the spoken
   // label below — the sentence and the figure cannot disagree.
-  const cost = formatMoney(view.cost);
+  const cost = formatMoney(view.breakdown.total);
+  // Spoken in step with the composition note under the figures: the total
+  // alone would leave a screen-reader user with the sum but not its parts.
+  const composition =
+    view.breakdown.fuel === null ||
+    view.breakdown.other === null ||
+    view.breakdown.fuel === 0 ||
+    view.breakdown.other === 0
+      ? null
+      : `${formatMoney(view.breakdown.fuel)} fuel + ${formatMoney(view.breakdown.other)} other costs`;
   // Intl, not toFixed: "12.3" in a comma-decimal locale reads back as a
   // different number, visually and in the spoken label below.
   const efficiency =
@@ -105,7 +116,7 @@ function TripFigures({ view, unitSystem }: { view: TripView; unitSystem: UnitSys
       style={styles.figureRow}
       accessible
       accessibilityRole="text"
-      accessibilityLabel={`${count} ${count === 1 ? "fill-up" : "fill-ups"}, ${distance} ${distLabel}, ${cost} total, ${efficiency} ${effLabel}`}
+      accessibilityLabel={`${count} ${count === 1 ? "fill-up" : "fill-ups"}, ${distance} ${distLabel}, ${cost} total${composition === null ? "" : ` (${composition})`}, ${efficiency} ${effLabel}`}
     >
       <View style={styles.figure} accessible={false}>
         <Txt variant="title3" color="text">
@@ -179,6 +190,7 @@ const TripCard = React.memo(function TripCard({
       : formatDayMonthYear(new Date(trip.createdAt));
 
   const duration = stats.days === null ? null : stats.days;
+  const otherCost = view.breakdown.other;
 
   return (
     <Card style={styles.card}>
@@ -240,13 +252,21 @@ const TripCard = React.memo(function TripCard({
             No fill-ups assigned yet. Select this trip when you log fuel and its distance
             and cost will appear here.
           </Txt>
+          {otherCost === null ? null : (
+            <Txt variant="footnote" color="textSecondary" style={styles.fuelNote}>
+              {`${formatMoney(otherCost)} in other costs recorded for this trip.`}
+            </Txt>
+          )}
         </View>
       ) : (
         <View style={styles.cardFigures}>
           <TripFigures view={view} unitSystem={unitSystem} />
-          {view.fuelCost === null || view.cost === null || view.fuelCost === view.cost ? null : (
+          {view.breakdown.fuel === null ||
+          view.breakdown.other === null ||
+          view.breakdown.fuel === 0 ||
+          view.breakdown.other === 0 ? null : (
             <Txt variant="caption" color="textTertiary" center style={styles.fuelNote}>
-              {`${formatMoney(view.fuelCost)} of ${formatMoney(view.cost)} is fuel; the rest is what you logged for the trip.`}
+              {`${formatMoney(view.breakdown.fuel)} fuel + ${formatMoney(view.breakdown.other)} other costs`}
             </Txt>
           )}
         </View>
@@ -377,15 +397,20 @@ export default function TripsScreen() {
             );
       const span = from !== null && to !== null && to - from >= 0 ? to - from : null;
       const distance = span ?? (stats.totalDistance > 0 ? stats.totalDistance : null);
-      const fuelCost = stats.totalCost > 0 ? stats.totalCost : null;
+      // The typed trip cost is BESIDES the fuel assigned to the trip, so the
+      // total is the two added — never the typed cost standing in for it.
+      const breakdown = tripCostBreakdown({
+        fuelCost: stats.totalCost,
+        fillUpCount: stats.fillUpCount,
+        otherCost: trip.cost ?? null,
+      });
       return {
         trip,
         stats,
         odometerFrom: from,
         odometerTo: to,
         distance,
-        cost: trip.cost ?? fuelCost,
-        fuelCost,
+        breakdown,
       };
     });
 
@@ -546,34 +571,37 @@ export default function TripsScreen() {
         initialNumToRender={6}
         windowSize={9}
         ListHeaderComponent={
-          // Only when there is something to be wrong about: with no items the
-          // full error state below carries the message and the retry.
-          readError === null || items.length === 0 ? null : (
-            <View
-              style={[
-                styles.errorBanner,
-                { backgroundColor: theme.colors.fill, borderColor: theme.colors.warning },
-              ]}
-              accessible
-              accessibilityRole="text"
-              accessibilityLabel={`Could not read your data. ${readError} These trips may be out of date.`}
-            >
-              <Txt variant="footnote" style={{ color: theme.colors.text }}>
-                {`Could not read your data — ${readError}. What is shown may be out of date.`}
-              </Txt>
-              <Touchable
-                onPress={retry}
-                scaleOnPress={false}
-                accessibilityRole="button"
-                accessibilityLabel="Try reading your data again"
-                style={styles.errorRetry}
+          <View style={styles.listHeader}>
+            <ReadWarningBanner />
+            {/* Only when there is something to be wrong about: with no items the
+                full error state below carries the message and the retry. */}
+            {readError === null || items.length === 0 ? null : (
+              <View
+                style={[
+                  styles.errorBanner,
+                  { backgroundColor: theme.colors.fill, borderColor: theme.colors.warning },
+                ]}
+                accessible
+                accessibilityRole="text"
+                accessibilityLabel={`Could not read your data. ${readError} These trips may be out of date.`}
               >
-                <Txt variant="footnote" style={{ color: theme.colors.primary }}>
-                  Try Again
+                <Txt variant="footnote" style={{ color: theme.colors.text }}>
+                  {`Could not read your data — ${readError}. What is shown may be out of date.`}
                 </Txt>
-              </Touchable>
-            </View>
-          )
+                <Touchable
+                  onPress={retry}
+                  scaleOnPress={false}
+                  accessibilityRole="button"
+                  accessibilityLabel="Try reading your data again"
+                  style={styles.errorRetry}
+                >
+                  <Txt variant="footnote" style={{ color: theme.colors.primary }}>
+                    Try Again
+                  </Txt>
+                </Touchable>
+              </View>
+            )}
+          </View>
         }
         ListEmptyComponent={
           readError !== null ? (
@@ -636,6 +664,7 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   list: { padding: 16, gap: 12 },
   listEmpty: { flexGrow: 1, justifyContent: "center" },
+  listHeader: { gap: 12 },
   sectionHeader: { marginTop: 4 },
   loading: { alignItems: "center", gap: 10, paddingVertical: 48 },
   errorBanner: {

@@ -42,9 +42,11 @@ import {
   type StorageStatus,
 } from "@/utils/storage";
 import { parseIsoDate, todayIso, trustedAverageEfficiency } from "@/utils/analytics";
+import ReadWarningBanner from "@/components/ReadWarningBanner";
 import {
   isFutureCalendarDate,
   isSuspiciousReading,
+  latestMeasuredIsAtNewestFillUp,
   latestOdometer,
 } from "@/utils/displayRules";
 import type { DerivedFillUp } from "@/utils/analytics";
@@ -236,7 +238,6 @@ function DashboardBody() {
   const [storageStatus, setStorageStatus] = useState<StorageStatus>(getStorageStatus);
   useEffect(() => subscribeToStorageStatus(setStorageStatus), []);
   const readError = storageStatus.lastReadError;
-  const readWarning = storageStatus.lastReadWarning;
 
   const retryRead = useCallback(() => {
     Haptics.selectionAsync();
@@ -474,28 +475,7 @@ function DashboardBody() {
           </View>
         )}
 
-        {readWarning === null ? null : (
-          // A read that dropped records it could not use: the data on screen is
-          // usable but incomplete, and the next write would make the loss
-          // permanent — so it is said plainly, without blocking the screen the
-          // way a failed read does. Same visual language as the error above.
-          <View
-            style={[
-              styles.readErrorBanner,
-              {
-                backgroundColor: theme.colors.fill,
-                borderColor: theme.colors.warning,
-              },
-            ]}
-            accessible
-            accessibilityRole="text"
-            accessibilityLabel={`${readWarning} What is shown may be incomplete.`}
-          >
-            <Txt variant="footnote" style={{ color: theme.colors.text }}>
-              {`${readWarning} What is shown may be incomplete.`}
-            </Txt>
-          </View>
-        )}
+        <ReadWarningBanner />
 
         {showLargeTitle ? (
           // Hidden from VoiceOver: the bar's title above carries the same name
@@ -515,6 +495,9 @@ function DashboardBody() {
         <Hero
           unitSystem={unitSystem}
           efficiency={latestReading ? latestReading.efficiency : null}
+          readingIsAtLatestFillUp={
+            latestReading !== null && latestMeasuredIsAtNewestFillUp(chain)
+          }
           isSuspicious={latestReading ? latestReading.isSuspicious : false}
           usual={usual}
           daysSinceLastFillUp={stats.daysSinceLastFillUp}
@@ -695,6 +678,7 @@ function vehicleSubtitle(vehicle: Vehicle): string | null {
 function Hero({
   unitSystem,
   efficiency,
+  readingIsAtLatestFillUp,
   isSuspicious,
   usual,
   daysSinceLastFillUp,
@@ -704,6 +688,12 @@ function Hero({
   unitSystem: UnitSystem;
   /** The newest economy reading in the chain, or null if there is not one yet. */
   efficiency: number | null;
+  /**
+   * Whether that reading belongs to the newest fill-up. When the newest
+   * fill-up is a partial, the reading is scanned back from an older full
+   * tank, and the caption names that tank instead of the partial beside it.
+   */
+  readingIsAtLatestFillUp: boolean;
   /** That reading looks wrong against the vehicle's history. Never rank by it. */
   isSuspicious: boolean;
   usual: number | null;
@@ -808,8 +798,13 @@ function Hero({
         ? "Level with your usual."
         : "Not enough measured fill-ups yet to compare with a usual.";
 
+  const economyCaption =
+    hasReading && !readingIsAtLatestFillUp
+      ? "Last full tank economy"
+      : "Last fill-up economy";
+
   const spoken = hasReading
-    ? `Last fill-up economy ${oneDp.format(
+    ? `${economyCaption} ${oneDp.format(
         efficiency as number,
       )} ${effLabel}. ${comparisonSpoken} ${when}.${usualSpoken}`
     : `No fuel economy reading yet. ${
@@ -829,7 +824,7 @@ function Hero({
       accessibilityLabel={spoken}
     >
       <Txt variant="micro" color="textTertiary" style={styles.heroLabel}>
-        LAST FILL-UP ECONOMY
+        {economyCaption.toUpperCase()}
       </Txt>
 
       <View

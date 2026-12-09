@@ -13,7 +13,8 @@ import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { ErrorBoundary } from "@/components/ErrorBoundary";
-import { FuelProvider } from "@/context/FuelContext";
+import { StorageFailure } from "@/components/StorageFailure";
+import { FuelProvider, useFuel } from "@/context/FuelContext";
 import { SettingsProvider, useSettings } from "@/context/SettingsContext";
 import { useReminders } from "@/hooks/useReminders";
 import { useTheme } from "@/theme";
@@ -55,10 +56,27 @@ function OnboardingGate({ children }: { children: React.ReactNode }) {
 
 function RootNav() {
   const theme = useTheme();
+  const fuel = useFuel();
+  const settings = useSettings();
+
+  // A failed read blocks the navigator outright: what is on screen is
+  // not the user's data, and mounting the onboarding gate here would
+  // redirect against the defaults a failed settings load fell back to.
+  const storageBlocked =
+    (!fuel.loading && fuel.loadFailed) || (!settings.loading && settings.loadFailed);
+
+  useEffect(() => {
+    if (storageBlocked) {
+      void SplashScreen.hideAsync();
+    }
+  }, [storageBlocked]);
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
       <StatusBar style={theme.isDark ? "light" : "dark"} />
+      {storageBlocked ? (
+        <StorageFailure />
+      ) : (
       <OnboardingGate>
         <Stack
           screenOptions={{
@@ -96,6 +114,7 @@ function RootNav() {
           />
         </Stack>
       </OnboardingGate>
+      )}
     </View>
   );
 }

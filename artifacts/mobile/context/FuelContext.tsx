@@ -4,6 +4,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
@@ -14,13 +15,16 @@ import {
   type DerivedFillUp,
   type FuelStats,
 } from "@/utils/analytics";
-import { normalizeFillUps } from "@/utils/dataValidation";
+import { normalizeFillUpsWithReport } from "@/utils/dataValidation";
 import { createId } from "@/utils/id";
+import { formatNumber } from "@/utils/localeNumber";
 import {
   errorMessage,
   loadJSON,
   queueWrite,
+  removeStorageKey,
   reportReadError,
+  reportReadWarning,
   StorageKeys,
 } from "@/utils/storage";
 import { useSettings } from "./SettingsContext";
@@ -75,8 +79,21 @@ interface FuelContextValue {
   mergeFillUps: (fillUps: FillUp[]) => Promise<void>;
   getById: (id: string) => FillUp | undefined;
   loading: boolean;
+  /**
+   * The last load failed, so what is on screen is not the stored history.
+   * While this is set, ordinary mutations neither change state nor write:
+   * saving one fill-up against the empty fallback would replace the
+   * still-intact stored history with that one record.
+   */
+  loadFailed: boolean;
   /** Re-reads history from storage. The way back from a failed read. */
   reload: () => void;
+  /**
+   * Deletes the unreadable stored history and starts again from empty.
+   * The explicit recovery beside `replaceAll`; nothing here is reachable
+   * until the user confirms it.
+   */
+  resetUnreadable: () => Promise<void>;
 }
 
 const FuelContext = createContext<FuelContextValue | null>(null);
@@ -85,27 +102,61 @@ export function FuelProvider({ children }: { children: React.ReactNode }) {
   const { unitSystem, activeVehicleId, kgPerLitre } = useSettings();
   const [allFillUps, setAllFillUps] = useState<FillUp[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  // Whether the last load succeeded. A ref, not the state above, because
+  // `commit` reads it from inside updaters and callbacks that were created
+  // before the state settled. A key that was never written is a success.
+  const loadSucceededRef = useRef(false);
   // Bumped by reload() to re-run the load effect, which is the only way back
   // from a payload AsyncStorage could not hand back.
   const [loadToken, setLoadToken] = useState(0);
 
   const reload = useCallback(() => setLoadToken((token) => token + 1), []);
 
+  const resetUnreadable = useCallback(async () => {
+    try {
+      await removeStorageKey(StorageKeys.fillUps);
+    } catch (_) {}
+    loadSucceededRef.current = true;
+    setLoadFailed(false);
+    setAllFillUps([]);
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    loadSucceededRef.current = false;
+    // Captured from the migrator so the success handler knows what the
+    // non-reporting load used to drop silently.
+    let droppedCount = 0;
+    const migrate = (raw: unknown): FillUp[] => {
+      const report = normalizeFillUpsWithReport(raw);
+      droppedCount = report.rejected.length;
+      return report.items;
+    };
     // A rejection handler is mandatory, not defensive: chaining only .then
     // would skip the completion step below, and `loading` would stay true for
     // the life of the app with an unhandled rejection on top.
-    loadJSON(StorageKeys.fillUps, normalizeFillUps, [])
+    loadJSON(StorageKeys.fillUps, migrate, [])
       .then(
         (data) => {
           if (cancelled) return;
+          loadSucceededRef.current = true;
+          setLoadFailed(false);
           setAllFillUps(data);
           reportReadError(StorageKeys.fillUps, null);
+          reportReadWarning(
+            StorageKeys.fillUps,
+            droppedCount > 0
+              ? `${formatNumber(droppedCount)} fill-up${droppedCount === 1 ? "" : "s"} could not be read and were left out.`
+              : null,
+          );
         },
         (error: unknown) => {
           if (cancelled) return;
+          loadSucceededRef.current = false;
+          setLoadFailed(true);
+          reportReadWarning(StorageKeys.fillUps, null);
           reportReadError(
             StorageKeys.fillUps,
             errorMessage(error, "Could not read your fill-up history"),
@@ -142,8 +193,13 @@ export function FuelProvider({ children }: { children: React.ReactNode }) {
     [chain, unitSystem, kgPerLitre],
   );
 
+  // The one guarded writer. Until a load has succeeded, an ordinary
+  // mutation must not change state and must not write: against the empty
+  // fallback left by a failed read, one save would queue a write that
+  // replaces the still-intact stored history with a single record.
   const commit = useCallback(
     (mutate: (prev: FillUp[]) => FillUp[]) => {
+      if (!loadSucceededRef.current) return;
       setAllFillUps((prev) => {
         const next = mutate(prev);
         queueWrite(StorageKeys.fillUps, next);
@@ -235,6 +291,13 @@ export function FuelProvider({ children }: { children: React.ReactNode }) {
    * `normalizeFillUps` itself rather than pushing that cost back here.
    */
   const replaceAll = useCallback(async (fillUps: FillUp[]) => {
+    // The explicit recovery action: replacing the history wholesale is
+    // the user choosing to write, so it is allowed past a failed load
+    // and marks the provider loaded.
+    loadSucceededRef.current = true;
+    setLoadFailed(false);
+    reportReadError(StorageKeys.fillUps, null);
+    reportReadWarning(StorageKeys.fillUps, null);
     queueWrite(StorageKeys.fillUps, fillUps);
     setAllFillUps(fillUps);
   }, []);
@@ -284,7 +347,9 @@ export function FuelProvider({ children }: { children: React.ReactNode }) {
       mergeFillUps,
       getById,
       loading,
+      loadFailed,
       reload,
+      resetUnreadable,
     }),
     [
       allFillUps,
@@ -299,7 +364,9 @@ export function FuelProvider({ children }: { children: React.ReactNode }) {
       mergeFillUps,
       getById,
       loading,
+      loadFailed,
       reload,
+      resetUnreadable,
     ],
   );
 

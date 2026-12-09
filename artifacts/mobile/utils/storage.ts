@@ -41,6 +41,14 @@ export interface StorageStatus {
    * quiet warning and a screen that must say so.
    */
   lastReadError: string | null;
+  /**
+   * A read that succeeded but dropped records it could not read. Unlike
+   * `lastReadError` this does not block the app — the data that was read
+   * is usable — but the loss must be sayable, because the next write
+   * makes it permanent. Reported per key like `lastReadError`, and
+   * cleared on a clean load.
+   */
+  lastReadWarning: string | null;
   lastSavedAt: number | null;
   pendingWrites: number;
 }
@@ -50,6 +58,7 @@ type Listener = (status: StorageStatus) => void;
 const status: StorageStatus = {
   lastError: null,
   lastReadError: null,
+  lastReadWarning: null,
   lastSavedAt: null,
   pendingWrites: 0,
 };
@@ -101,6 +110,21 @@ export function reportReadError(key: string, message: string | null): void {
   const next = readErrors.size === 0 ? null : [...readErrors.values()][0];
   if (status.lastReadError === next) return;
   status.lastReadError = next;
+  emit();
+}
+
+/**
+ * Records the outcome of a read that dropped records, per key like
+ * `reportReadError`. Pass null on a clean load to clear that key's warning.
+ */
+const readWarnings = new Map<string, string>();
+
+export function reportReadWarning(key: string, message: string | null): void {
+  if (message === null) readWarnings.delete(key);
+  else readWarnings.set(key, message);
+  const next = readWarnings.size === 0 ? null : [...readWarnings.values()][0];
+  if (status.lastReadWarning === next) return;
+  status.lastReadWarning = next;
   emit();
 }
 
@@ -192,19 +216,40 @@ function flush(): void {
   status.pendingWrites = 0;
   emit();
 
-  for (const entry of entries) {
+  // An error from this flush survives later successes in the same flush:
+  // the fill-ups write failing must not be reported as "saved" because
+  // the settings write behind it landed. The error clears only when a
+  // whole flush completes with no failure, here at its last entry.
+  let flushFailed = false;
+  entries.forEach((entry, index) => {
     queue = queue
       .then(entry.run)
       .then(() => {
         status.lastSavedAt = Date.now();
-        status.lastError = null;
+        if (!flushFailed && index === entries.length - 1) {
+          status.lastError = null;
+        }
         emit();
       })
       .catch((e: unknown) => {
+        flushFailed = true;
         status.lastError = e instanceof Error ? e.message : "Write failed";
         emit();
       });
-  }
+  });
+}
+
+/**
+ * Removes one key outright, and drops any write still queued for it so a
+ * debounced flush cannot resurrect what was just removed.
+ */
+export async function removeStorageKey(key: string): Promise<void> {
+  pending.delete(key);
+  status.pendingWrites = pending.size;
+  emit();
+  await AsyncStorage.removeItem(key);
+  reportReadError(key, null);
+  reportReadWarning(key, null);
 }
 
 /** Forces any debounced writes out now. Call before backgrounding the app. */
@@ -231,6 +276,18 @@ if (Platform.OS !== "web") {
   AppState.addEventListener("change", (next) => {
     if (next === "active") return;
     void flushWrites();
+  });
+} else if (typeof window !== "undefined" && typeof document !== "undefined") {
+  // Web has no AppState: closing the tab inside the debounce window used
+  // to lose the edit entirely. `pagehide` is the last reliable chance to
+  // flush before unload, and becoming hidden usually precedes it.
+  window.addEventListener("pagehide", () => {
+    void flushWrites();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      void flushWrites();
+    }
   });
 }
 

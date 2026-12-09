@@ -1,5 +1,5 @@
 import * as Haptics from "expo-haptics";
-import { Stack, useLocalSearchParams, useNavigation } from "expo-router";
+import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 // PINNED TO expo-router 57.0.28. Not re-exported from the package root,
 // and expo-router's package.json has no "exports" field, so deep paths are
 // not gated by semver: an upgrade can move or remove this file without a
@@ -7,7 +7,7 @@ import { Stack, useLocalSearchParams, useNavigation } from "expo-router";
 // still exists, so a restructure breaks the build rather than the app.
 import { usePreventRemove } from "expo-router/build/react-navigation/core/usePreventRemove";
 import React, { useMemo, useRef, useState } from "react";
-import { Platform, StyleSheet, TextInput, View } from "react-native";
+import { ActivityIndicator, Platform, StyleSheet, TextInput, View } from "react-native";
 
 import { KeyboardAwareScrollViewCompat } from "@/components/KeyboardAwareScrollViewCompat";
 import { useScreenInsets } from "@/components/layout";
@@ -299,6 +299,7 @@ function PresetChip({ label, selected, onPress }: { label: string; selected: boo
 
 function TripForm({ trip }: { trip: Trip | null }) {
   const theme = useTheme();
+  const router = useRouter();
   const dismiss = useDismiss();
   const navigation = useNavigation();
   const { bottom } = useScreenInsets({ presentation: "sheet" });
@@ -522,6 +523,19 @@ function TripForm({ trip }: { trip: Trip | null }) {
           icon={icon("car", "truck")}
           title="No vehicle selected"
           message="Pick a vehicle in Settings before starting a trip."
+          action={
+            <Button
+              label="Go to Settings"
+              onPress={() => {
+                settledRef.current = true;
+                setSettled(true);
+                dismiss();
+                router.push("/(tabs)/settings");
+              }}
+              fullWidth={false}
+              icon="settings"
+            />
+          }
         />
       </View>
     );
@@ -705,13 +719,21 @@ function TripForm({ trip }: { trip: Trip | null }) {
 
 export default function TripScreen() {
   const theme = useTheme();
+  const dismiss = useDismiss();
+  const icon = useIconName();
   const { id } = useLocalSearchParams<{ id?: string }>();
-  const { trips } = useSettings();
+  const { trips, loading } = useSettings();
 
   const trip = useMemo(() => {
     if (typeof id !== "string" || id === "") return null;
     return trips.find((t) => t.id === id) ?? null;
   }, [id, trips]);
+
+  // A present-but-unknown id is not "no id": resolving it to null would open
+  // a New Trip form, and saving would create a trip the user believed they
+  // were editing. Only an absent id opens the create form.
+  const missing =
+    !loading && typeof id === "string" && id !== "" && trip === null;
 
   return (
     <>
@@ -722,7 +744,22 @@ export default function TripScreen() {
           animation: theme.isIOS ? "default" : "slide_from_bottom",
         }}
       />
-      <TripForm key={trip?.id ?? "new-trip"} trip={trip} />
+      {loading ? (
+        <View style={[styles.centered, { backgroundColor: theme.colors.background }]}>
+          <ActivityIndicator color={theme.colors.primary} />
+        </View>
+      ) : missing ? (
+        <View style={[styles.centered, { backgroundColor: theme.colors.background }]}>
+          <EmptyState
+            icon={icon("exclamationmark.circle", "alert-circle")}
+            title="Trip not found"
+            message="It may have been deleted, or belong to a different vehicle."
+            action={<Button label="Close" onPress={() => dismiss()} fullWidth={false} />}
+          />
+        </View>
+      ) : (
+        <TripForm key={trip?.id ?? "new-trip"} trip={trip} />
+      )}
     </>
   );
 }

@@ -3,7 +3,8 @@ import React from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { useScreenInsets } from "@/components/layout";
-import { Txt } from "@/components/ui";
+import { Button, EmptyState, Txt } from "@/components/ui";
+import { useDismiss } from "@/hooks/useDismiss";
 import { LEGAL_DOCS, LAST_UPDATED, type LegalDoc } from "@/legal/content";
 import { useTheme } from "@/theme";
 
@@ -18,10 +19,28 @@ import { useTheme } from "@/theme";
 
 export default function LegalScreen() {
   const theme = useTheme();
+  const dismiss = useDismiss();
   const { scrollTop, scrollBottom } = useScreenInsets();
   const { doc } = useLocalSearchParams<{ doc?: string }>();
 
-  const key = doc === "terms" ? "terms" : "privacy";
+  // An unknown doc must not silently show the Privacy document: a reader
+  // following a Terms link would be reading (and agreeing to) the wrong text.
+  if (doc !== "privacy" && doc !== "terms") {
+    return (
+      <View
+        style={[styles.notFound, { backgroundColor: theme.colors.background }]}
+      >
+        <EmptyState
+          icon="alert-circle"
+          title="Document not found"
+          message="This legal document does not exist."
+          action={<Button label="Go back" onPress={() => dismiss()} fullWidth={false} />}
+        />
+      </View>
+    );
+  }
+
+  const key = doc;
   const document: LegalDoc = LEGAL_DOCS[key];
 
   return (
@@ -217,6 +236,7 @@ function Block({ block }: { block: LegalDoc["blocks"][number] }) {
 }
 
 const styles = StyleSheet.create({
+  notFound: { flex: 1, alignItems: "center", justifyContent: "center", padding: 32 },
   content: { paddingHorizontal: 20 },
   bulletRow: { flexDirection: "row", alignItems: "flex-start" },
   callout: { padding: 14 },

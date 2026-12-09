@@ -42,7 +42,6 @@ import { useMoney } from "@/hooks/useMoney";
 import { useTheme } from "@/theme";
 import type { FillUp, FuelGrade } from "@/types";
 import {
-  convertPricePerUnit,
   summariseStations,
   todayIso,
   trustedAverageFillDistance,
@@ -56,7 +55,6 @@ import {
 import { confirmDestructive } from "@/utils/confirm";
 import {
   computeEfficiency,
-  convertDistance,
   convertVolume,
   distanceLabel,
   efficiencyLabel,
@@ -66,6 +64,7 @@ import {
 } from "@/utils/units";
 import type { UnitSystem } from "@/utils/units";
 import { useDismiss } from "@/hooks/useDismiss";
+import { soleGradeForStation } from "@/utils/formRules";
 
 // ─── Numbers ────────────────────────────────────────────────────────────────
 //
@@ -183,8 +182,8 @@ function relativeDayLabel(iso: string): string {
   if (days === 0) return "Today";
   if (days === -1) return "Yesterday";
   if (days === 1) return "Tomorrow";
-  if (days < 0 && days >= -6) return `${-days} days ago`;
-  if (days > 1 && days <= 6) return `In ${days} days`;
+  if (days < 0 && days >= -6) return `${formatNumber(-days)} days ago`;
+  if (days > 1 && days <= 6) return `In ${formatNumber(days)} days`;
   return formatDay(RELATIVE_DAY, target);
 }
 
@@ -778,7 +777,7 @@ function CalendarSheet({
                             : theme.colors.text,
                       }}
                     >
-                      {day}
+                      {formatNumber(day)}
                     </Txt>
                   </Touchable>
                 </View>
@@ -916,17 +915,17 @@ function EconomyPreview({
         style={styles.previewValueRow}
         accessible
         accessibilityRole="text"
-        accessibilityLabel={`This fill-up records ${efficiency.toFixed(1)} ${unit}`}
+        accessibilityLabel={`This fill-up records ${formatNumber(efficiency, 1)} ${unit}`}
       >
         <Txt variant="display" color="text">
-          {efficiency.toFixed(1)}
+          {formatNumber(efficiency, 1)}
         </Txt>
         <Txt variant="subhead" color="textSecondary" style={styles.previewUnit}>
           {unit}
         </Txt>
       </View>
       <Txt variant="caption" color="textSecondary">
-        {formatNumber(distance, 1)} {distanceLabel(unitSystem)} on {consumed.toFixed(2)}{" "}
+        {formatNumber(distance, 1)} {distanceLabel(unitSystem)} on {formatNumber(consumed, 2)}{" "}
         {volumeLabel(unitSystem)}
       </Txt>
       {delta === null || average === null ? (
@@ -943,7 +942,7 @@ function EconomyPreview({
             />
           </Decorative>
           <Txt variant="footnote" color="textSecondary" style={styles.comparisonText}>
-            {`Matches your usual ${average.toFixed(1)} ${unit}`}
+            {`Matches your usual ${formatNumber(average, 1)} ${unit}`}
           </Txt>
         </View>
       ) : (
@@ -966,8 +965,8 @@ function EconomyPreview({
               color: better === true ? theme.colors.good : theme.colors.bad,
             }}
           >
-            {better === true ? "Better" : "Worse"} than your usual {average.toFixed(1)}{" "}
-            {unit} — by {Math.abs(delta).toFixed(1)}
+            {better === true ? "Better" : "Worse"} than your usual {formatNumber(average, 1)}{" "}
+            {unit} — by {formatNumber(Math.abs(delta), 1)}
           </Txt>
         </View>
       )}
@@ -1000,7 +999,7 @@ function PersonalBestSheet({
           </Txt>
           <View style={styles.previewValueRow}>
             <Txt variant="display" color="primary">
-              {value.toFixed(1)}
+              {formatNumber(value, 1)}
             </Txt>
             <Txt variant="subhead" color="textSecondary" style={styles.previewUnit}>
               {unit}
@@ -1008,7 +1007,7 @@ function PersonalBestSheet({
           </View>
           {previous !== null ? (
             <Txt variant="footnote" color="textSecondary" center>
-              Previous best {previous.toFixed(1)} {unit}
+              Previous best {formatNumber(previous, 1)} {unit}
             </Txt>
           ) : null}
           <Button label="Done" onPress={onDone} style={styles.personalBestButton} />
@@ -1090,19 +1089,10 @@ function LogForm({ record }: { record: FillUp | null }) {
     for (const entry of chain) {
       if (entry.fillUp.id === record.id) return entry;
     }
-    // A record belonging to another vehicle is not in this vehicle's chain, but
-    // it is still editable — so fall back to converting it directly rather than
-    // opening an empty form that would blank the history on save.
-    return {
-      odometer: convertDistance(record.odometer, record.unitSystem, unitSystem),
-      volume: convertVolume(record.volume, record.unitSystem, unitSystem),
-      pricePerUnit: convertPricePerUnit(
-        record.pricePerUnit,
-        record.unitSystem,
-        unitSystem,
-      ),
-    };
-  }, [chain, record, unitSystem]);
+    // The screen above only hands this form a record belonging to the active
+    // vehicle, so a record missing from the chain has no seed to show.
+    return null;
+  }, [chain, record]);
 
   /**
    * The same values rounded the way the fields will round them. Held as one
@@ -1147,7 +1137,7 @@ function LogForm({ record }: { record: FillUp | null }) {
   const [tripId, setTripId] = useState<string | null>(() => record?.tripId ?? null);
   const [isCorrection, setIsCorrection] = useState(false);
 
-  const [touched, setTouched] = useState({ odometer: false, volume: false, price: false });
+  const [touched, setTouched] = useState({ odometer: false, volume: false, price: false, total: false });
   const [attempted, setAttempted] = useState(false);
   const [showCalendar, setShowCalendar] = useState(false);
   // The user's acknowledgement that a hand-entered total really is the number
@@ -1284,21 +1274,10 @@ function LogForm({ record }: { record: FillUp | null }) {
    * history contains no disagreement it is a safe thing to pre-select, which
    * is the difference between capturing a grade and capturing a useful one.
    */
-  const stationGrade = useMemo(() => {
-    const wanted = stationInput.trim().toLowerCase();
-    if (wanted === "") return null;
-    const seen = new Set<FuelGrade>();
-    for (const entry of chain) {
-      const name = entry.fillUp.station?.trim().toLowerCase();
-      if (name !== wanted) continue;
-      const g = entry.fillUp.fuelGrade;
-      if (g !== undefined) seen.add(g);
-      if (seen.size > 1) return null;
-    }
-    if (seen.size !== 1) return null;
-    const only: FuelGrade | undefined = seen.values().next().value;
-    return only === undefined ? null : only;
-  }, [chain, stationInput]);
+  const stationGrade = useMemo(
+    () => soleGradeForStation(chain.map((entry) => entry.fillUp), stationInput),
+    [chain, stationInput],
+  );
 
   const stationSummary = useMemo(() => {
     const wanted = stationInput.trim().toLowerCase();
@@ -1396,7 +1375,7 @@ function LogForm({ record }: { record: FillUp | null }) {
     if (enteredTotal === null) return "That is not a number.";
     if (enteredTotal <= 0) return "Must be greater than zero.";
     if (totalMismatch && !totalOverrideConfirmed) {
-      return `Disagrees with ${volume?.toFixed(2) ?? "—"} ${volLabel} × ${formatUnit(price)} ${prLabel}. Choose which number to keep.`;
+      return `Disagrees with ${volume === null ? "—" : formatNumber(volume, 2)} ${volLabel} × ${formatUnit(price)} ${prLabel}. Choose which number to keep.`;
     }
     return null;
   }, [totalInput, enteredTotal, totalMismatch, totalOverrideConfirmed, volume, price, volLabel, prLabel, formatUnit]);
@@ -1404,7 +1383,7 @@ function LogForm({ record }: { record: FillUp | null }) {
   const showOdometerError = (touched.odometer || attempted) && odometerError !== null;
   const showVolumeError = (touched.volume || attempted) && volumeError !== null;
   const showPriceError = (touched.price || attempted) && priceError !== null;
-  const showTotalError = totalMismatch && !totalOverrideConfirmed;
+  const showTotalError = (touched.total || attempted) && totalError !== null;
 
   const goesBackwards = odometer !== null && history.lastOdo !== null && odometer < history.lastOdo;
 
@@ -1432,7 +1411,7 @@ function LogForm({ record }: { record: FillUp | null }) {
       return "Calculated from volume and price. Type the receipt total to override it.";
     }
     const difference = enteredTotal === null ? null : enteredTotal - calculatedTotal;
-    const formula = `${volume?.toFixed(2) ?? "—"} ${volLabel} × ${formatUnit(price)} ${prLabel} = ${format(calculatedTotal)}`;
+    const formula = `${volume === null ? "—" : formatNumber(volume, 2)} ${volLabel} × ${formatUnit(price)} ${prLabel} = ${format(calculatedTotal)}`;
     if (!hasOverride) return `Calculated: ${formula}`;
     if (totalMismatch) {
       return `${formula}, but you entered ${format(enteredTotal)} — a difference of ${format(difference)}.`;
@@ -1460,7 +1439,7 @@ function LogForm({ record }: { record: FillUp | null }) {
 
   const stationHint = useMemo(() => {
     if (stationSummary !== null) {
-      return `You have paid ${formatUnit(stationSummary.avgPricePerUnit)} ${prLabel} on average over ${stationSummary.count} fill-ups.`;
+      return `You have paid ${formatUnit(stationSummary.avgPricePerUnit)} ${prLabel} on average over ${formatNumber(stationSummary.count)} fill-ups.`;
     }
     if (stationGrade !== null) {
       return `You have always used ${GRADE_LABEL[stationGrade]} here.`;
@@ -1633,7 +1612,13 @@ function LogForm({ record }: { record: FillUp | null }) {
   function chooseStation(name: string) {
     Haptics.selectionAsync();
     setStationInput(name);
-    if (stationGrade !== null) setGrade(stationGrade);
+    // The tapped name, not stationGrade: that memo reads the field as it was
+    // before this tap, when it was still empty.
+    const gradeForTapped = soleGradeForStation(
+      chain.map((entry) => entry.fillUp),
+      name,
+    );
+    if (gradeForTapped !== null) setGrade(gradeForTapped);
   }
 
   const activeTrips = useMemo(
@@ -1828,7 +1813,13 @@ function LogForm({ record }: { record: FillUp | null }) {
               label="Total"
               suffix={moneyLabel(code)}
               value={totalInput}
-              onChangeText={setTotalInput}
+              onChangeText={(v) => {
+                setTotalInput(v);
+                // Editing the total itself is a new disagreement until the
+                // user acknowledges this number, not the previous one.
+                setTotalOverrideConfirmed(false);
+              }}
+              onBlur={() => setTouched((t) => ({ ...t, total: true }))}
               placeholder={
                 calculatedTotal === null
                   ? "Auto-calculated"
@@ -2053,11 +2044,16 @@ export default function LogScreen() {
   const icon = useIconName();
   const { id } = useLocalSearchParams<{ id?: string }>();
   const { getById, loading } = useFuel();
+  const { activeVehicleId, loading: settingsLoading } = useSettings();
 
   const record = useMemo(() => {
     if (typeof id !== "string" || id === "") return null;
-    return getById(id) ?? null;
-  }, [id, getById]);
+    const found = getById(id) ?? null;
+    // A fill-up belonging to another vehicle previews and validates against
+    // the active vehicle's chain, so it is not this form's to edit.
+    if (found !== null && found.vehicleId !== activeVehicleId) return null;
+    return found;
+  }, [id, getById, activeVehicleId]);
 
   const missing = id !== undefined && record === null;
 
@@ -2073,7 +2069,7 @@ export default function LogScreen() {
           animation: theme.isIOS ? "default" : "slide_from_bottom",
         }}
       />
-      {loading ? (
+      {loading || settingsLoading ? (
         <View style={[styles.centered, { backgroundColor: theme.colors.background }]}>
           <ActivityIndicator color={theme.colors.primary} />
         </View>

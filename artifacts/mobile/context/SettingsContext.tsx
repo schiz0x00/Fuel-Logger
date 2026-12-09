@@ -4,6 +4,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { Appearance } from "react-native";
@@ -18,14 +19,25 @@ import type {
   Vehicle,
 } from "@/types";
 import { guessUnitSystemFromLocale, type UnitSystem } from "@/utils/units";
-import { DEFAULT_SETTINGS, normalizeSettings } from "@/utils/dataValidation";
+import {
+  DEFAULT_SETTINGS,
+  normalizeSettingsWithReport,
+} from "@/utils/dataValidation";
 import { getEmissionFactor } from "@/utils/co2";
 import { createId } from "@/utils/id";
+import { formatNumber } from "@/utils/localeNumber";
+import {
+  mergeSettings,
+  removeVehicle,
+  setVehicleArchivedIn,
+} from "@/utils/settingsOps";
 import {
   errorMessage,
   loadJSONWithStatus,
   queueWrite,
+  removeStorageKey,
   reportReadError,
+  reportReadWarning,
   StorageKeys,
 } from "@/utils/storage";
 
@@ -87,8 +99,21 @@ interface SettingsContextValue extends PersistedSettings {
    */
   mergeAll: (settings: PersistedSettings) => Promise<void>;
   loading: boolean;
+  /**
+   * The last load failed, so what is on screen is not the stored
+   * settings. While this is set, ordinary mutations neither change
+   * state nor write: onboarding re-running against the defaults would
+   * replace the stored settings wholesale.
+   */
+  loadFailed: boolean;
   /** Re-reads settings from storage. The way back from a failed read. */
   reload: () => void;
+  /**
+   * Deletes the unreadable stored settings and starts again from the
+   * defaults. The explicit recovery beside `replaceAll`; nothing here
+   * is reachable until the user confirms it.
+   */
+  resetUnreadable: () => Promise<void>;
 }
 
 const SettingsContext = createContext<SettingsContextValue | null>(null);
@@ -113,35 +138,50 @@ function guessUnitSystem(): UnitSystem {
   }
 }
 
-/**
- * Unions two lists of records by id, with the incoming one winning.
- *
- * Used by the merge import, so a record that exists on both sides is not
- * duplicated -- which would show the user the same fill-up twice and
- * corrupt the tank-to-tank accounting around it.
- */
-function unionById<T extends { id: string }>(current: T[], incoming: T[]): T[] {
-  const byId = new Map(current.map((item) => [item.id, item]));
-  for (const item of incoming) byId.set(item.id, item);
-  return [...byId.values()];
-}
-
 export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<PersistedSettings>(DEFAULT_SETTINGS);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  // Whether the last load succeeded. A ref, not the state above, because
+  // the writers read it from callbacks created before the state settled.
+  // A key that was never written is a success.
+  const loadSucceededRef = useRef(false);
   // Bumped by reload() to re-run the load effect, which is the only way back
   // from a payload AsyncStorage could not hand back.
   const [loadToken, setLoadToken] = useState(0);
 
   const reload = useCallback(() => setLoadToken((token) => token + 1), []);
 
+  const resetUnreadable = useCallback(async () => {
+    try {
+      await removeStorageKey(StorageKeys.settings);
+    } catch (_) {}
+    loadSucceededRef.current = true;
+    setLoadFailed(false);
+    setState(DEFAULT_SETTINGS);
+    applyColorScheme(DEFAULT_SETTINGS.colorScheme);
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    loadSucceededRef.current = false;
+    // Captured from the migrator so the success handler knows what the
+    // non-reporting load used to drop silently.
+    let droppedCount = 0;
+    const migrate = (raw: unknown): PersistedSettings => {
+      const report = normalizeSettingsWithReport(raw);
+      droppedCount =
+        report.droppedVehicles.length +
+        report.droppedReminders.length +
+        report.droppedRecords.length +
+        report.droppedTrips.length;
+      return report.settings;
+    };
     // The rejection handler is not defensive: chaining only .then would skip
     // the completion step below, and `loading` would stay true for the life of
     // the app with an unhandled rejection on top.
-    loadJSONWithStatus(StorageKeys.settings, normalizeSettings, DEFAULT_SETTINGS)
+    loadJSONWithStatus(StorageKeys.settings, migrate, DEFAULT_SETTINGS)
       .then(
         (result) => {
           if (cancelled) return;
@@ -157,12 +197,23 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
           const next: PersistedSettings = result.found
             ? result.value
             : { ...result.value, unitSystem: guessUnitSystem() };
+          loadSucceededRef.current = true;
+          setLoadFailed(false);
           setState(next);
           applyColorScheme(next.colorScheme);
           reportReadError(StorageKeys.settings, null);
+          reportReadWarning(
+            StorageKeys.settings,
+            droppedCount > 0
+              ? `${formatNumber(droppedCount)} saved setting${droppedCount === 1 ? "" : "s"} could not be read and were left out.`
+              : null,
+          );
         },
         (error: unknown) => {
           if (cancelled) return;
+          loadSucceededRef.current = false;
+          setLoadFailed(true);
+          reportReadWarning(StorageKeys.settings, null);
           reportReadError(
             StorageKeys.settings,
             errorMessage(error, "Could not read your settings"),
@@ -177,13 +228,28 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     };
   }, [loadToken]);
 
-  const update = useCallback((patch: Partial<PersistedSettings>) => {
-    setState((prev) => {
-      const next = { ...prev, ...patch };
-      queueWrite(StorageKeys.settings, next);
-      return next;
-    });
-  }, []);
+  // The one guarded writer. Until a load has succeeded, an ordinary
+  // mutation must not change state and must not write: against the
+  // DEFAULT_SETTINGS left by a failed read, onboarding completing would
+  // queue a write replacing the stored settings wholesale.
+  const commitSettings = useCallback(
+    (mutate: (prev: PersistedSettings) => PersistedSettings) => {
+      if (!loadSucceededRef.current) return;
+      setState((prev) => {
+        const next = mutate(prev);
+        queueWrite(StorageKeys.settings, next);
+        return next;
+      });
+    },
+    [],
+  );
+
+  const update = useCallback(
+    (patch: Partial<PersistedSettings>) => {
+      commitSettings((prev) => ({ ...prev, ...patch }));
+    },
+    [commitSettings],
+  );
 
   const setUnitSystem = useCallback(
     (unitSystem: UnitSystem) => update({ unitSystem }),
@@ -199,6 +265,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   );
   const setColorScheme = useCallback(
     (colorScheme: ColorSchemePreference) => {
+      if (!loadSucceededRef.current) return;
       applyColorScheme(colorScheme);
       update({ colorScheme });
     },
@@ -230,127 +297,98 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         fuelType: data.fuelType ?? DEFAULT_FUEL_TYPE,
         id: createId(),
       };
-      setState((prev) => {
-        const next: PersistedSettings = {
-          ...prev,
-          vehicles: [...prev.vehicles, vehicle],
-          activeVehicleId: prev.activeVehicleId ?? vehicle.id,
-        };
-        queueWrite(StorageKeys.settings, next);
-        return next;
-      });
+      commitSettings((prev) => ({
+        ...prev,
+        vehicles: [...prev.vehicles, vehicle],
+        activeVehicleId: prev.activeVehicleId ?? vehicle.id,
+      }));
       return vehicle;
     },
-    [],
+    [commitSettings],
   );
 
   const updateVehicle = useCallback(
     (id: string, patch: Partial<Omit<Vehicle, "id">>) => {
-      setState((prev) => {
-        const next: PersistedSettings = {
-          ...prev,
-          vehicles: prev.vehicles.map((v) => (v.id === id ? { ...v, ...patch } : v)),
-        };
-        queueWrite(StorageKeys.settings, next);
-        return next;
-      });
+      commitSettings((prev) => ({
+        ...prev,
+        vehicles: prev.vehicles.map((v) => (v.id === id ? { ...v, ...patch } : v)),
+      }));
     },
-    [],
+    [commitSettings],
   );
 
   const setVehicleArchived = useCallback(
-    (id: string, archived: boolean) => updateVehicle(id, { archived }),
-    [updateVehicle],
+    (id: string, archived: boolean) => {
+      commitSettings((prev) => setVehicleArchivedIn(prev, id, archived));
+    },
+    [commitSettings],
   );
 
   // Deleting a vehicle used to silently orphan every fill-up it owned, which
   // the user could not see or recover. Archiving is the default path; a real
   // delete is still available but has to be asked for explicitly.
-  const deleteVehicle = useCallback((id: string) => {
-    setState((prev) => {
-      const vehicles = prev.vehicles.filter((v) => v.id !== id);
-      const stillExists = vehicles.some((v) => v.id === prev.activeVehicleId);
-      const next: PersistedSettings = {
-        ...prev,
-        vehicles,
-        activeVehicleId: stillExists
-          ? prev.activeVehicleId
-          : (vehicles[0]?.id ?? null),
-      };
-      queueWrite(StorageKeys.settings, next);
-      return next;
-    });
-  }, []);
+  const deleteVehicle = useCallback(
+    (id: string) => {
+      commitSettings((prev) => removeVehicle(prev, id));
+    },
+    [commitSettings],
+  );
 
   const addMaintenanceReminder = useCallback(
     (data: Omit<MaintenanceReminder, "id">) => {
       const reminder: MaintenanceReminder = { ...data, id: createId() };
-      setState((prev) => {
-        const next: PersistedSettings = {
-          ...prev,
-          maintenanceReminders: [...prev.maintenanceReminders, reminder],
-        };
-        queueWrite(StorageKeys.settings, next);
-        return next;
-      });
+      commitSettings((prev) => ({
+        ...prev,
+        maintenanceReminders: [...prev.maintenanceReminders, reminder],
+      }));
       return reminder;
     },
-    [],
+    [commitSettings],
   );
 
   const updateMaintenanceReminder = useCallback(
     (id: string, patch: Partial<Omit<MaintenanceReminder, "id">>) => {
-      setState((prev) => {
-        const next: PersistedSettings = {
-          ...prev,
-          maintenanceReminders: prev.maintenanceReminders.map((r) =>
-            r.id === id ? { ...r, ...patch } : r,
-          ),
-        };
-        queueWrite(StorageKeys.settings, next);
-        return next;
-      });
+      commitSettings((prev) => ({
+        ...prev,
+        maintenanceReminders: prev.maintenanceReminders.map((r) =>
+          r.id === id ? { ...r, ...patch } : r,
+        ),
+      }));
     },
-    [],
+    [commitSettings],
   );
 
-  const deleteMaintenanceReminder = useCallback((id: string) => {
-    setState((prev) => {
-      const next: PersistedSettings = {
+  const deleteMaintenanceReminder = useCallback(
+    (id: string) => {
+      commitSettings((prev) => ({
         ...prev,
         maintenanceReminders: prev.maintenanceReminders.filter((r) => r.id !== id),
-      };
-      queueWrite(StorageKeys.settings, next);
-      return next;
-    });
-  }, []);
+      }));
+    },
+    [commitSettings],
+  );
 
   const addMaintenanceRecord = useCallback(
     (data: Omit<MaintenanceRecord, "id">) => {
       const record: MaintenanceRecord = { ...data, id: createId() };
-      setState((prev) => {
-        const next: PersistedSettings = {
-          ...prev,
-          maintenanceRecords: [...prev.maintenanceRecords, record],
-        };
-        queueWrite(StorageKeys.settings, next);
-        return next;
-      });
+      commitSettings((prev) => ({
+        ...prev,
+        maintenanceRecords: [...prev.maintenanceRecords, record],
+      }));
       return record;
     },
-    [],
+    [commitSettings],
   );
 
-  const deleteMaintenanceRecord = useCallback((id: string) => {
-    setState((prev) => {
-      const next: PersistedSettings = {
+  const deleteMaintenanceRecord = useCallback(
+    (id: string) => {
+      commitSettings((prev) => ({
         ...prev,
         maintenanceRecords: prev.maintenanceRecords.filter((r) => r.id !== id),
-      };
-      queueWrite(StorageKeys.settings, next);
-      return next;
-    });
-  }, []);
+      }));
+    },
+    [commitSettings],
+  );
 
   /** Logging a service both records history and resets the interval. */
   const completeMaintenance = useCallback(
@@ -372,137 +410,90 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         ...details,
         id: createId(),
       };
-      setState((prev) => {
-        const next: PersistedSettings = {
-          ...prev,
-          maintenanceRecords: [...prev.maintenanceRecords, record],
-          maintenanceReminders: prev.maintenanceReminders.map((r) =>
-            r.id === reminder.id
-              ? {
-                  ...r,
-                  lastServiceOdometer: details.odometer,
-                  lastServiceDate: details.date,
-                }
-              : r,
-          ),
-        };
-        queueWrite(StorageKeys.settings, next);
-        return next;
-      });
+      commitSettings((prev) => ({
+        ...prev,
+        maintenanceRecords: [...prev.maintenanceRecords, record],
+        maintenanceReminders: prev.maintenanceReminders.map((r) =>
+          r.id === reminder.id
+            ? {
+                ...r,
+                lastServiceOdometer: details.odometer,
+                lastServiceDate: details.date,
+              }
+            : r,
+        ),
+      }));
       return record;
     },
-    [],
+    [commitSettings],
   );
 
-  const addTrip = useCallback((data: Omit<Trip, "id" | "createdAt">) => {
-    const trip: Trip = { ...data, id: createId(), createdAt: new Date().toISOString() };
-    setState((prev) => {
-      const next: PersistedSettings = { ...prev, trips: [...prev.trips, trip] };
-      queueWrite(StorageKeys.settings, next);
-      return next;
-    });
-    return trip;
-  }, []);
+  const addTrip = useCallback(
+    (data: Omit<Trip, "id" | "createdAt">) => {
+      const trip: Trip = { ...data, id: createId(), createdAt: new Date().toISOString() };
+      commitSettings((prev) => ({ ...prev, trips: [...prev.trips, trip] }));
+      return trip;
+    },
+    [commitSettings],
+  );
 
   const updateTrip = useCallback(
     (id: string, patch: Partial<Omit<Trip, "id" | "createdAt">>) => {
-      setState((prev) => {
-        const next: PersistedSettings = {
-          ...prev,
-          trips: prev.trips.map((t) => (t.id === id ? { ...t, ...patch } : t)),
-        };
-        queueWrite(StorageKeys.settings, next);
-        return next;
-      });
+      commitSettings((prev) => ({
+        ...prev,
+        trips: prev.trips.map((t) => (t.id === id ? { ...t, ...patch } : t)),
+      }));
     },
-    [],
+    [commitSettings],
   );
 
-  const endTrip = useCallback((id: string) => {
-    setState((prev) => {
-      const next: PersistedSettings = {
+  const endTrip = useCallback(
+    (id: string) => {
+      commitSettings((prev) => ({
         ...prev,
         trips: prev.trips.map((t) =>
           t.id === id ? { ...t, endedAt: new Date().toISOString() } : t,
         ),
-      };
-      queueWrite(StorageKeys.settings, next);
-      return next;
-    });
-  }, []);
+      }));
+    },
+    [commitSettings],
+  );
 
-  const deleteTrip = useCallback((id: string) => {
-    setState((prev) => {
-      const next: PersistedSettings = {
+  const deleteTrip = useCallback(
+    (id: string) => {
+      commitSettings((prev) => ({
         ...prev,
         trips: prev.trips.filter((t) => t.id !== id),
-      };
-      queueWrite(StorageKeys.settings, next);
-      return next;
-    });
-  }, []);
+      }));
+    },
+    [commitSettings],
+  );
 
   const replaceAll = useCallback(async (settings: PersistedSettings) => {
+    // The explicit recovery action: replacing the settings wholesale is
+    // the user choosing to write, so it is allowed past a failed load
+    // and marks the provider loaded.
     const next = { ...DEFAULT_SETTINGS, ...settings };
+    loadSucceededRef.current = true;
+    setLoadFailed(false);
+    reportReadError(StorageKeys.settings, null);
+    reportReadWarning(StorageKeys.settings, null);
     queueWrite(StorageKeys.settings, next);
     setState(next);
     applyColorScheme(next.colorScheme);
   }, []);
 
   /**
-   * Merges settings into the current ones.
-   *
-   * Vehicles are unioned by id, with the incoming one winning a conflict,
-   * so a user combining two devices' backups keeps both cars. The other
-   * lists -- reminders, service records, trips -- are unioned the same way.
-   *
-   * The active vehicle is NOT taken from the import: the user is looking at
-   * this device, and switching them to a vehicle they did not choose would
-   * be a surprise. The current one stays if it still exists.
+   * Merges settings into the current ones. The merge itself — the unions,
+   * the scalar rule, the active-vehicle fallback — is the pure
+   * `mergeSettings` in utils/settingsOps.ts.
    */
-  const mergeAll = useCallback(async (settings: PersistedSettings) => {
-    setState((prev) => {
-      const next = { ...prev };
-      const incoming = { ...DEFAULT_SETTINGS, ...settings };
-
-      const vehicles = new Map(prev.vehicles.map((v) => [v.id, v]));
-      for (const vehicle of incoming.vehicles) {
-        vehicles.set(vehicle.id, vehicle);
-      }
-      next.vehicles = [...vehicles.values()];
-
-      next.maintenanceReminders = unionById(
-        prev.maintenanceReminders,
-        incoming.maintenanceReminders,
-      );
-      next.maintenanceRecords = unionById(
-        prev.maintenanceRecords,
-        incoming.maintenanceRecords,
-      );
-      next.trips = unionById(prev.trips, incoming.trips);
-
-      // A scalar the import carries is only taken if this device has not
-      // set one. The user's own choice on the device they are using wins.
-      if (next.monthlyBudget === null && incoming.monthlyBudget !== null) {
-        next.monthlyBudget = incoming.monthlyBudget;
-      }
-
-      // The active vehicle has to still exist after the merge, and there
-      // has to BE one. Merging into a device that had no vehicles would
-      // otherwise leave the app showing "no vehicle selected" while a
-      // vehicle sat in the list, which the user would have to notice and
-      // fix themselves.
-      const activeStillExists = next.vehicles.some(
-        (v) => v.id === next.activeVehicleId,
-      );
-      if (!activeStillExists) {
-        next.activeVehicleId = next.vehicles[0]?.id ?? null;
-      }
-
-      queueWrite(StorageKeys.settings, next);
-      return next;
-    });
-  }, []);
+  const mergeAll = useCallback(
+    async (settings: PersistedSettings) => {
+      commitSettings((prev) => mergeSettings(prev, settings));
+    },
+    [commitSettings],
+  );
 
   const activeVehicle = useMemo(
     () => state.vehicles.find((v) => v.id === state.activeVehicleId) ?? null,
@@ -555,7 +546,9 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       replaceAll,
       mergeAll,
       loading,
+      loadFailed,
       reload,
+      resetUnreadable,
     }),
     [
       state,
@@ -588,7 +581,9 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       replaceAll,
       mergeAll,
       loading,
+      loadFailed,
       reload,
+      resetUnreadable,
     ],
   );
 

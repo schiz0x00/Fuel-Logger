@@ -44,9 +44,15 @@ import { useSettings } from "@/context/SettingsContext";
 import { useMoney } from "@/hooks/useMoney";
 import { useTheme } from "@/theme";
 import { parseIsoDate, type DerivedFillUp } from "@/utils/analytics";
+import ReadWarningBanner from "@/components/ReadWarningBanner";
 import {
+  byBestEconomy,
+  byNewestFirst,
+  byOldestFirst,
+  byWorstEconomy,
   isOdometerResetReading,
   isSuspiciousReading,
+  otherEconomyChangesOnDelete,
 } from "@/utils/displayRules";
 import { confirmDestructive, showAlert } from "@/utils/confirm";
 import { shareCsv } from "@/utils/exportCsv";
@@ -110,21 +116,11 @@ const dtfMonth = new Intl.DateTimeFormat(undefined, {
 const EM_DASH = "—";
 
 /**
- * Sort sinks for rows that have no economy reading.
- *
- * Both economy sorts put those rows LAST, which is the only honest answer: a
- * partial fill and the very first full tank have no interval to measure, so
- * ranking either of them first would be inventing a result the row does not
- * have. The row itself keeps `efficiencyMpg: null` — the sink is applied in the
- * comparator, so no fake number can leak into an export or an accessibility
- * label.
- *
- * Finite rather than ±Infinity, and one per direction: Infinity - Infinity is
- * NaN, and a NaN comparator makes the sort order undefined rather than merely
- * arbitrary. "Worst" is the ascending one, so its sink has to be the high one.
+ * Rows with no economy reading keep `efficiencyMpg: null`, and the economy
+ * comparators in displayRules put those rows last by comparing the null
+ * explicitly — a sentinel number would sort ahead of a real efficiency
+ * beyond it, and a fake number must never leak into an export or a label.
  */
-const NO_READING_SINK_LOW = -1e9;
-const NO_READING_SINK_HIGH = 1e9;
 
 const GRADE_LABELS: Record<FuelGrade, string> = {
   regular: "Regular",
@@ -455,28 +451,13 @@ export default function HistoryScreen() {
     }
 
     if (sort === "newest") {
-      matched.sort(
-        (a, b) => b.timestamp - a.timestamp || a.odometer - b.odometer,
-      );
+      matched.sort(byNewestFirst);
     } else if (sort === "oldest") {
-      matched.sort(
-        (a, b) => a.timestamp - b.timestamp || a.odometer - b.odometer,
-      );
+      matched.sort(byOldestFirst);
     } else if (sort === "best") {
-      // Descending, so the low sink is the one that lands last.
-      matched.sort(
-        (a, b) =>
-          (b.efficiencyMpg ?? NO_READING_SINK_LOW) -
-          (a.efficiencyMpg ?? NO_READING_SINK_LOW),
-      );
+      matched.sort(byBestEconomy);
     } else if (sort === "worst") {
-      // Ascending, so the high sink is the one that lands last. Both sorts end
-      // with the same rows: the ones that have no economy reading at all.
-      matched.sort(
-        (a, b) =>
-          (a.efficiencyMpg ?? NO_READING_SINK_HIGH) -
-          (b.efficiencyMpg ?? NO_READING_SINK_HIGH),
-      );
+      matched.sort(byWorstEconomy);
     } else if (sort === "costHigh") {
       matched.sort((a, b) => b.cost - a.cost);
     } else {
@@ -610,9 +591,10 @@ export default function HistoryScreen() {
 
   const handleDelete = useCallback(
     (row: HistoryRow) => {
+      const changed = otherEconomyChangesOnDelete(chain, row.id, unitSystem);
       confirmDestructive(
         `Delete ${row.dateLabel}?`,
-        `This fill-up will be removed permanently. ${economyConsequence(row)}`,
+        `This fill-up will be removed permanently. ${economyConsequence(changed)}`,
         "Delete",
         () => {
           deleteFillUp(row.id);
@@ -620,7 +602,7 @@ export default function HistoryScreen() {
         },
       );
     },
-    [deleteFillUp],
+    [chain, deleteFillUp, unitSystem],
   );
 
   const handleRowAction = useCallback(
@@ -694,6 +676,7 @@ export default function HistoryScreen() {
   const listHeader = useMemo(
     () => (
       <View style={styles.listHeader}>
+        <ReadWarningBanner style={{ marginHorizontal: theme.space.lg }} />
         <SearchField
           value={query}
           onChange={setQuery}
@@ -744,6 +727,7 @@ export default function HistoryScreen() {
       setFill,
       sort,
       theme.isIOS,
+      theme.space.lg,
     ],
   );
 
@@ -909,18 +893,13 @@ export default function HistoryScreen() {
 /**
  * Deleting a record does not delete the numbers that depended on it: economy is
  * derived on every read, so the honest thing is to say out loud what the
- * remaining figures will become instead.
+ * remaining figures will become instead — counted from the chains before and
+ * after, so a trailing partial promises nothing it cannot deliver.
  */
-function economyConsequence(row: HistoryRow): string {
-  if (row.isPartial) {
-    return "Its fuel was charged to the next full tank, so that tank's economy figure will change — the same distance will be attributed to less fuel.";
-  }
-  if (row.isFirstFullTank) {
-    // Removing the first full tank promotes the next one to be the vehicle's
-    // first reading, so that reading is lost too. It is not merely this row.
-    return "It is the first full tank on record, so it has no economy figure of its own. The next full tank becomes the vehicle's first reading and loses the figure it had; every reading after that is unaffected.";
-  }
-  return "Because fuel economy is measured between fill-ups, the next full tank will be measured across a longer interval, so its reading will be recalculated rather than simply removed.";
+function economyConsequence(changed: number): string {
+  if (changed === 0) return "No other fill-up's economy figure changes.";
+  if (changed === 1) return "The economy figure of one other fill-up changes.";
+  return `The economy figure of ${nfInt.format(changed)} other fill-ups changes.`;
 }
 
 function monthTitleFor(monthKey: string): string {

@@ -80,6 +80,49 @@ export function computeTripStats(
   };
 }
 
+export interface TripCostBreakdown {
+  /** Fuel assigned to the trip, known (possibly $0) once it has fill-ups. */
+  fuel: number | null;
+  /** What the trip cost besides its fuel — tolls, parking — or null. */
+  other: number | null;
+  /** Fuel plus other, or null when neither part is known. */
+  total: number | null;
+}
+
+/**
+ * What a trip cost, split into the fuel assigned to it and everything else
+ * the user typed for the trip itself.
+ *
+ * The typed cost is BESIDES the fuel, never instead of it: a trip with $80
+ * of fuel assigned and $20 of tolls typed in cost $100, and showing the $20
+ * as the total beside "$80 of $20 is fuel" contradicted itself.
+ *
+ * Known-ness matters as much as the values. Fuel is known — possibly $0 —
+ * once the trip has fill-ups, and unknown before: a trip with no fill-ups
+ * has not spent $0 on fuel, it has spent nothing yet that we can name. The
+ * typed cost is known whenever it was typed, $0 included. The total is the
+ * sum of whichever parts are known, and null only when neither is.
+ */
+export function tripCostBreakdown(input: {
+  fuelCost: number | null;
+  fillUpCount: number;
+  otherCost: number | null;
+}): TripCostBreakdown {
+  const fuel =
+    input.fillUpCount > 0
+      ? Number.isFinite(input.fuelCost)
+        ? (input.fuelCost as number)
+        : 0
+      : null;
+  const other =
+    input.otherCost !== null && Number.isFinite(input.otherCost)
+      ? input.otherCost
+      : null;
+  const total =
+    fuel === null && other === null ? null : (fuel ?? 0) + (other ?? 0);
+  return { fuel, other, total };
+}
+
 export function formatTripDateRange(
   startDate: string | null,
   endDate: string | null,

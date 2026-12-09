@@ -1,4 +1,5 @@
-import type { DerivedFillUp } from "@/utils/analytics";
+import { deriveChain, type DerivedFillUp } from "@/utils/analytics";
+import type { UnitSystem } from "@/utils/units";
 
 /**
  * Presentation rules shared by more than one screen, kept pure so they can be
@@ -178,4 +179,106 @@ export function budgetSeedDigits(value: number, currencyDigits: number): number 
   }
   const currency = Math.max(0, Math.min(MAX_DIGITS, currencyDigits));
   return Math.max(currency, actual);
+}
+
+/**
+ * Whether the newest measured economy reading belongs to the newest fill-up.
+ *
+ * When the newest fill-up is a partial it has no figure of its own, and the
+ * hero and the widget scan back to the newest measured tank. Captioning that
+ * older tank's figure as the LAST fill-up's economy, beside the partial's
+ * date, attributes it to a fill-up it does not belong to — so the caption
+ * names the last full tank instead. False for an empty chain and for a chain
+ * with no measured reading at all.
+ */
+export function latestMeasuredIsAtNewestFillUp(
+  chain: readonly Pick<DerivedFillUp, "efficiency">[],
+): boolean {
+  if (chain.length === 0) return false;
+  return chain[chain.length - 1].efficiency !== null;
+}
+
+const ONE_DP = new Intl.NumberFormat(undefined, {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
+
+/**
+ * How many OTHER fill-ups' economy figures change if this one is deleted.
+ *
+ * Derived by re-running the chain without the record and comparing the
+ * figures that are actually displayed — one decimal — so a change smaller
+ * than the rounding the user sees does not get promised. Deleting a partial
+ * reaches a figure only when a later full tank charges its fuel: a trailing
+ * partial and a partial before the first full tank change nothing, and a
+ * middle full tank is absorbed by exactly the next one. Counting from the
+ * derived chains, rather than reasoning about neighbours, is what keeps a
+ * delete confirmation from promising consequences no row will actually see.
+ */
+export function otherEconomyChangesOnDelete(
+  chain: readonly DerivedFillUp[],
+  fillUpId: string,
+  unitSystem: UnitSystem,
+): number {
+  const remaining = chain
+    .map((entry) => entry.fillUp)
+    .filter((fillUp) => fillUp.id !== fillUpId);
+  if (remaining.length === chain.length) return 0;
+  const without = deriveChain(remaining, unitSystem);
+  const afterById = new Map(
+    without.map((entry) => [entry.fillUp.id, entry.efficiency]),
+  );
+  let changed = 0;
+  for (const entry of chain) {
+    if (entry.fillUp.id === fillUpId) continue;
+    const after = afterById.get(entry.fillUp.id);
+    const beforeShown =
+      entry.efficiency === null ? null : ONE_DP.format(entry.efficiency);
+    const afterShown = after == null ? null : ONE_DP.format(after);
+    if (beforeShown !== afterShown) changed += 1;
+  }
+  return changed;
+}
+
+/** The fields a History row is sorted by, as the comparators need them. */
+export interface SortableRow {
+  timestamp: number;
+  odometer: number;
+  efficiencyMpg: number | null;
+}
+
+/**
+ * Newest first. Same-day fill-ups break by odometer DESCENDING: a day can
+ * hold a morning partial and an evening full tank, and listing the morning
+ * one above it, as the ascending tie-break did, puts the earlier fill-up
+ * first in a list whose whole promise is newest at the top.
+ */
+export function byNewestFirst(a: SortableRow, b: SortableRow): number {
+  return b.timestamp - a.timestamp || b.odometer - a.odometer;
+}
+
+/** Oldest first, with the same-day tie-break ascending to match. */
+export function byOldestFirst(a: SortableRow, b: SortableRow): number {
+  return a.timestamp - b.timestamp || a.odometer - b.odometer;
+}
+
+/**
+ * Best economy first, with no-reading rows always last. The null is compared
+ * explicitly rather than sunk behind a sentinel number: a sentinel at
+ * ±1e9 sorts ahead of a real — absurd, but schema-valid — efficiency beyond
+ * it, promoting a row with no reading above one that has a figure.
+ */
+export function byBestEconomy(a: SortableRow, b: SortableRow): number {
+  if (a.efficiencyMpg === null && b.efficiencyMpg === null) return 0;
+  if (a.efficiencyMpg === null) return 1;
+  if (b.efficiencyMpg === null) return -1;
+  return b.efficiencyMpg - a.efficiencyMpg;
+}
+
+/** Worst economy first, with no-reading rows still last. */
+export function byWorstEconomy(a: SortableRow, b: SortableRow): number {
+  if (a.efficiencyMpg === null && b.efficiencyMpg === null) return 0;
+  if (a.efficiencyMpg === null) return 1;
+  if (b.efficiencyMpg === null) return -1;
+  return a.efficiencyMpg - b.efficiencyMpg;
 }

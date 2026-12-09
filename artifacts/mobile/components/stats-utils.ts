@@ -40,10 +40,16 @@ export function rangeOption(key: RangeKey): RangeOption {
  * The records that fall inside the range, oldest first.
  *
  * Deliberately exact: no "one extra record for context" lead-in, because that
- * record's cost and volume would then land in the range's spend total. The cost
- * is that the first fill-up in a window has no economy figure — there is no
- * tank in range to measure it against — and the chart shows that as a gap
- * rather than inventing a number.
+ * record's cost and volume would then land in the range's spend total.
+ *
+ * This filters the ALREADY-DERIVED chain, so the first full tank inside the
+ * range keeps the economy figure measured from the full tank before the
+ * range. That is the rule, not a leak in it: a tank's economy belongs to the
+ * day the tank was FILLED, so a range reports the tanks completed in it —
+ * nulling the first one would leave a 30-day range with one or two readings.
+ * The honest consequence is that the range's economy can include distance
+ * driven shortly before the range began, while its spend and volume are
+ * exact to the range.
  *
  * The cutoff is a CALENDAR DAY, not an instant. A fill-up is a date the user
  * typed, and a range of "the last 30 days" has to mean the same 30 days for
@@ -72,6 +78,45 @@ export function sliceRange(
  * day — and the codebase had already migrated the rest of itself off exactly
  * that pattern.
  */
+export interface PriceSeriesSelection {
+  /** Indices into the chain passed in, oldest first. */
+  indices: number[];
+  /** Partial fill-ups in that chain the selection left out. */
+  omittedPartials: number;
+}
+
+/**
+ * Which records the price chart plots: the same population the average-price
+ * statistic averages.
+ *
+ * `computeStats.avgPricePerUnit` averages full tanks only, so a series drawn
+ * over every fill-up sat persistently off the average drawn beside it. The
+ * chart therefore takes the full tanks when the chain holds any, and falls
+ * back to every fill-up only when it holds none — the same fallback
+ * `summariseStations` uses for a station where the user only ever topped up,
+ * so a range of nothing but partials still shows the prices paid instead of
+ * an empty chart.
+ *
+ * Indices, not records, so a plotted point maps straight back to its chain
+ * entry for anomaly marking and tap-through alike.
+ */
+export function priceSeriesSelection(chain: DerivedFillUp[]): PriceSeriesSelection {
+  const fullIndices: number[] = [];
+  chain.forEach((d, i) => {
+    if (d.isFullTank) fullIndices.push(i);
+  });
+  if (fullIndices.length > 0) {
+    return {
+      indices: fullIndices,
+      omittedPartials: chain.length - fullIndices.length,
+    };
+  }
+  return {
+    indices: chain.map((_, i) => i),
+    omittedPartials: 0,
+  };
+}
+
 export function rangeCutoffDate(days: number, now: number): string {
   const d = new Date(now);
   d.setDate(d.getDate() - days);

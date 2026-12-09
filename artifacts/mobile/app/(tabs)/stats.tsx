@@ -28,6 +28,7 @@ import {
   describeTrend,
   monthsSpanned,
   number,
+  priceSeriesSelection,
   rangeCutoffDate,
   rangeOption,
   selectIndices,
@@ -321,17 +322,50 @@ export default function StatsScreen() {
     [economyIndices, rangeChain, eff, dist, vol],
   );
 
+  // The price chart plots the population its average averages: full tanks,
+  // falling back to every fill-up only when the range holds no full tank.
+  // Plotting partials against an average that ignores them drew a line
+  // sitting persistently off its own dashed reference.
+  const pricePopulation = useMemo(() => priceSeriesSelection(rangeChain), [rangeChain]);
+
+  // Thinning priorities are positions in the plotted population, not chain
+  // indices — a chain index handed to the stride would keep whichever
+  // population slot happens to share that number.
+  const pricePriority = useMemo(() => {
+    const positionByChainIndex = new Map(
+      pricePopulation.indices.map((chainIndex, position) => [chainIndex, position]),
+    );
+    const set = new Set<number>();
+    for (const chainIndex of anomalyIndices) {
+      const position = positionByChainIndex.get(chainIndex);
+      if (position !== undefined) set.add(position);
+    }
+    return set;
+  }, [pricePopulation, anomalyIndices]);
+
+  const pricePositions = useMemo(
+    () =>
+      selectIndices(pricePopulation.indices.length, MAX_SERIES_POINTS, pricePriority),
+    [pricePopulation, pricePriority],
+  );
+
+  // Chain indices again, so each plotted point reads the record it stands for.
+  const priceIndices = useMemo(
+    () => pricePositions.map((position) => pricePopulation.indices[position]),
+    [pricePositions, pricePopulation],
+  );
+
   // The anomalies are the priority set here too, because the cost chart below
   // plots this same thinning and has to be able to mark them: an anomaly that
   // the stride skipped is an anomaly the user cannot see was ever flagged.
-  const priceIndices = useMemo(
+  const costIndices = useMemo(
     () => selectIndices(rangeChain.length, MAX_SERIES_POINTS, anomalyIndices),
     [rangeChain, anomalyIndices],
   );
 
   const costAnomalies = useMemo(
-    () => anomalyPointsIn(priceIndices, rangeChain),
-    [priceIndices, rangeChain],
+    () => anomalyPointsIn(costIndices, rangeChain),
+    [costIndices, rangeChain],
   );
 
   const pricePoints = useMemo<SeriesPoint[]>(
@@ -340,8 +374,8 @@ export default function StatsScreen() {
         const d = rangeChain[i];
         const cost = Number.isFinite(d.fillUp.totalCost) ? d.fillUp.totalCost : 0;
         // A price that is not a number would poison the chart's min and max.
-        // The price actually paid, so the chart and the "average price" stat
-        // beside it are the same measurement.
+        // The price actually paid at this tank — the full tanks the selection
+        // above kept, or every fill-up when the range holds no full tank.
         const price = Number.isFinite(d.effectivePricePerUnit)
           ? d.effectivePricePerUnit
           : null;
@@ -398,7 +432,7 @@ export default function StatsScreen() {
 
   const distanceCostPoints = useMemo<SeriesPoint[]>(
     () =>
-      priceIndices.map((i) => {
+      costIndices.map((i) => {
         const d = rangeChain[i];
         const interval = intervalCost[i];
         const cost = interval === null || interval === undefined ? 0 : interval;
@@ -420,7 +454,7 @@ export default function StatsScreen() {
           date: d.fillUp.date,
         };
       }),
-    [priceIndices, rangeChain, intervalCost, dist, formatUnit, format],
+    [costIndices, rangeChain, intervalCost, dist, formatUnit, format],
   );
 
   // ── Cost buckets ─────────────────────────────────────────────────────────
@@ -482,10 +516,20 @@ export default function StatsScreen() {
       ? `${rangePhrase} · ${describeSeries(economyPoints, eff)}`
       : `${rangePhrase} · ${trend.glyph} ${trend.text}`;
 
-  // The two charts that plot priceIndices are thinned on the same terms, so
-  // they say so on the same terms.
-  const priceThinned = priceIndices.length < rangeChain.length;
-  const shownNote = ` · showing ${priceIndices.length} of ${rangeChain.length}`;
+  // Each chart says when it was thinned, in terms of its own population: the
+  // price chart's is the full tanks it kept, the cost chart's every record.
+  const priceThinned = pricePositions.length < pricePopulation.indices.length;
+  const priceShownNote = priceThinned
+    ? ` · showing ${number(pricePositions.length)} of ${number(pricePopulation.indices.length)}`
+    : "";
+  const partialsLeftOut =
+    pricePopulation.omittedPartials > 0
+      ? ` · ${number(pricePopulation.omittedPartials)} partial fill-up${
+          pricePopulation.omittedPartials === 1 ? "" : "s"
+        } left out`
+      : "";
+  const costThinned = costIndices.length < rangeChain.length;
+  const costShownNote = ` · showing ${number(costIndices.length)} of ${number(rangeChain.length)}`;
 
   // Every average on this screen comes out of the one computeStats call above.
   // None of them is recomputed from the plotted points: an arithmetic mean of
@@ -767,7 +811,7 @@ export default function StatsScreen() {
           title="What do I pay per unit of fuel?"
           caption={`${rangePhrase} · dashed line is your lifetime average of ${formatUnit(
             stats.avgPricePerUnit,
-          )}${priceThinned ? shownNote : ""}`}
+          )}${priceShownNote}${partialsLeftOut}`}
           points={pricePoints}
           color={theme.series[1]}
           unit={`per ${vol}`}
@@ -780,7 +824,7 @@ export default function StatsScreen() {
                 }
           }
           anomalies={NO_ANOMALIES}
-          readingsLabel={describeSeries(pricePoints, "price readings")}
+          readingsLabel={`${describeSeries(pricePoints, "price readings")}${partialsLeftOut}`}
           averageText={priceAverage}
           emptyMessage="Log a fill-up with the price per unit to see what you have been paying."
           // A price per unit: the same formatter as valueText above, so the
@@ -791,7 +835,7 @@ export default function StatsScreen() {
         <SeriesChart
           title={`How much do I spend per ${dist}?`}
           caption={`What each full tank and the top-ups before it cost, over the distance between full tanks · ${rangePhrase}${
-            priceThinned ? shownNote : ""
+            costThinned ? costShownNote : ""
           }`}
           points={distanceCostPoints}
           color={theme.series[2]}

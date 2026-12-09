@@ -28,6 +28,7 @@ export function StorageFailure() {
   const [status, setStatus] = useState<StorageStatus>(getStorageStatus);
   const [confirm, setConfirm] = useState<ConfirmSpec | null>(null);
   const [resetting, setResetting] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
 
   useEffect(() => subscribeToStorageStatus(setStatus), []);
 
@@ -37,8 +38,14 @@ export function StorageFailure() {
     void SplashScreen.hideAsync();
   }, []);
 
-  const fuelFailed = !fuel.loading && fuel.loadFailed;
-  const settingsFailed = !settings.loading && settings.loadFailed;
+  // Block on `loadFailed` alone: gating on `!loading` lifted the block the
+  // moment "Try Again" set loading, before the retry's outcome was known.
+  // Keeping the screen up while a retry is in flight is what staying on
+  // `loadFailed` — cleared only by a successful load — gives for free.
+  const fuelFailed = fuel.loadFailed;
+  const settingsFailed = settings.loadFailed;
+  const retrying =
+    (fuelFailed && fuel.loading) || (settingsFailed && settings.loading);
 
   const handleTryAgain = useCallback(() => {
     if (fuelFailed) fuel.reload();
@@ -60,10 +67,24 @@ export function StorageFailure() {
       onConfirm: () => {
         setConfirm(null);
         setResetting(true);
+        setResetError(null);
         const resets: Promise<void>[] = [];
         if (fuelFailed) resets.push(fuel.resetUnreadable());
         if (settingsFailed) resets.push(settings.resetUnreadable());
-        void Promise.all(resets).then(() => setResetting(false));
+        // A rejected reset means the unreadable payload is still there:
+        // stop the spinner and say the delete did not happen, with the
+        // reason, instead of unblocking over defaults.
+        void Promise.all(resets).then(
+          () => setResetting(false),
+          (e: unknown) => {
+            setResetting(false);
+            setResetError(
+              e instanceof Error && e.message !== ""
+                ? e.message
+                : "The stored data could not be deleted.",
+            );
+          },
+        );
       },
     });
   }, [fuel, fuelFailed, settings, settingsFailed]);
@@ -132,14 +153,27 @@ export function StorageFailure() {
           </View>
         ) : null}
 
+        {resetError ? (
+          <Txt variant="footnote" color="bad" center accessibilityRole="alert">
+            {`Start Fresh did not delete the stored data, so nothing has been changed. ${resetError}`}
+          </Txt>
+        ) : null}
+
         <View style={styles.actions}>
-          <Button label="Try Again" icon="refresh-cw" onPress={handleTryAgain} />
+          <Button
+            label="Try Again"
+            icon="refresh-cw"
+            onPress={handleTryAgain}
+            loading={retrying}
+            disabled={retrying}
+          />
           <Button
             label="Start Fresh"
             variant="destructive"
             icon="trash-2"
             onPress={handleStartFresh}
             loading={resetting}
+            disabled={retrying}
             accessibilityHint="Deletes the unreadable stored data and starts again from the defaults"
           />
         </View>

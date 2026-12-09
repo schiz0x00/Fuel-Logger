@@ -3,7 +3,7 @@ import { StyleSheet, Text, View } from "react-native";
 
 import { Button, Card } from "@/components/ui";
 import { DecoIcon } from "@/components/stats-Deco";
-import { longDate } from "@/components/stats-utils";
+import { longDate, number } from "@/components/stats-utils";
 import type { DuplicateFillUp } from "@/utils/analytics";
 import { useTheme } from "@/theme";
 
@@ -95,7 +95,7 @@ function DataQualityImpl({
                 { color: theme.colors.textTertiary, marginTop: 8 },
               ]}
             >
-              and {duplicates.length - 4} more in this range
+              and {number(duplicates.length - 4)} more in this range
             </Text>
           ) : null}
         </View>
@@ -137,7 +137,7 @@ function DataQualityImpl({
                 { color: theme.colors.textTertiary, marginTop: 8 },
               ]}
             >
-              and {futureDated.length - 4} more in this range
+              and {number(futureDated.length - 4)} more in this range
             </Text>
           ) : null}
         </View>

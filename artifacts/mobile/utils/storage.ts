@@ -209,6 +209,22 @@ export function queueWrite(key: string, data: unknown): void {
   flushTimer = setTimeout(flush, DEBOUNCE_MS);
 }
 
+/**
+ * Keys whose most recent write failed, with that failure's message.
+ *
+ * Failures are tracked PER KEY, not per flush: a fill-ups write that fails
+ * in one flush must not be forgotten because the next flush — perhaps only
+ * a settings change — succeeds. A success removes only its own key (every
+ * write is a full snapshot, so a later success on the same key does clear
+ * it), and `lastError` stays non-null while any key's failure remains.
+ */
+const writeErrors = new Map<string, string>();
+
+function refreshWriteError(): void {
+  const messages = [...writeErrors.values()];
+  status.lastError = messages.length === 0 ? null : messages[messages.length - 1];
+}
+
 function flush(): void {
   flushTimer = null;
   const entries = [...pending.values()];
@@ -216,24 +232,21 @@ function flush(): void {
   status.pendingWrites = 0;
   emit();
 
-  // An error from this flush survives later successes in the same flush:
-  // the fill-ups write failing must not be reported as "saved" because
-  // the settings write behind it landed. The error clears only when a
-  // whole flush completes with no failure, here at its last entry.
-  let flushFailed = false;
-  entries.forEach((entry, index) => {
+  entries.forEach((entry) => {
     queue = queue
       .then(entry.run)
       .then(() => {
         status.lastSavedAt = Date.now();
-        if (!flushFailed && index === entries.length - 1) {
-          status.lastError = null;
-        }
+        writeErrors.delete(entry.key);
+        refreshWriteError();
         emit();
       })
       .catch((e: unknown) => {
-        flushFailed = true;
-        status.lastError = e instanceof Error ? e.message : "Write failed";
+        // Delete-then-set moves this key to the most-recent position, so
+        // `lastError` is always the newest failure's message.
+        writeErrors.delete(entry.key);
+        writeErrors.set(entry.key, e instanceof Error ? e.message : "Write failed");
+        refreshWriteError();
         emit();
       });
   });
@@ -248,6 +261,11 @@ export async function removeStorageKey(key: string): Promise<void> {
   status.pendingWrites = pending.size;
   emit();
   await AsyncStorage.removeItem(key);
+  // The key is gone on purpose, so a failure recorded against its last
+  // write no longer describes anything the user is owed.
+  writeErrors.delete(key);
+  refreshWriteError();
+  emit();
   reportReadError(key, null);
   reportReadWarning(key, null);
 }

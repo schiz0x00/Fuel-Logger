@@ -410,12 +410,19 @@ function isOdometerReset(current: number, previous: number): boolean {
  * in the history this is exactly last-minus-first, so nothing else moves.
  */
 export function trackedDistance(chain: DerivedFillUp[]): number {
-  if (chain.length === 0) return 0;
+  // A history anomaly is not a trusted odometer reading: a mistyped extra
+  // digit (121000 between 12100 and 12400) would otherwise look exactly
+  // like a reset on the way back down and close a segment at the typo,
+  // inflating the lifetime distance by the whole spike. Skipping it
+  // without moving `previous` or the segment keeps the walk on trusted
+  // readings; a genuine reset carries "odometer_reset" and is unaffected.
+  const trusted = chain.filter((d) => d.anomalyReason !== "history");
+  if (trusted.length === 0) return 0;
   let total = 0;
-  let segmentStart = chain[0].odometer;
-  let previous = chain[0].odometer;
-  for (let i = 1; i < chain.length; i++) {
-    const current = chain[i].odometer;
+  let segmentStart = trusted[0].odometer;
+  let previous = trusted[0].odometer;
+  for (let i = 1; i < trusted.length; i++) {
+    const current = trusted[i].odometer;
     if (current < previous && isOdometerReset(current, previous)) {
       total += Math.max(0, previous - segmentStart);
       segmentStart = current;

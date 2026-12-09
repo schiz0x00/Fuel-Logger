@@ -144,6 +144,37 @@ test("stats and ownership report the tracked distance after a reset", () => {
   assert.ok(ownership.fuelPerDistance !== null, "ownership per-distance must not vanish");
 });
 
+test("trackedDistance ignores a typo-spiked odometer flagged as a history anomaly", () => {
+  // Steady 300-mile tanks from 10000 to 12100, then one reading mistyped as
+  // 121000 (flagged "history" against the steady economy), then a correct
+  // 12400. The drop from the spike passes the reset test, so a walk that
+  // trusts every reading closes a segment at 121000 and reports ~111000
+  // instead of 2400 — cost-per-distance and the forecast are then ~45x wrong.
+  const specs: { odometer: number; date: string }[] = [];
+  for (let i = 0; i < 8; i++) {
+    specs.push({ odometer: 10000 + i * 300, date: `2026-01-${String(i * 2 + 1).padStart(2, "0")}` });
+  }
+  specs.push({ odometer: 121000, date: "2026-01-17" });
+  specs.push({ odometer: 12400, date: "2026-02-01" });
+  const chain = deriveChain(specs.map((s) => f(s)), "imperial");
+  assert.equal(chain[8].anomalyReason, "history", "setup: the spiked reading is flagged");
+  assert.equal(trackedDistance(chain), 2400, "the spike is not a trusted odometer reading");
+});
+
+test("trackedDistance starts from the first trusted reading when the first is a history anomaly", () => {
+  const specs: { odometer: number; date: string }[] = [];
+  for (let i = 0; i < 8; i++) {
+    specs.push({ odometer: 10000 + i * 300, date: `2026-01-${String(i * 2 + 1).padStart(2, "0")}` });
+  }
+  const chain = deriveChain(specs.map((s) => f(s)), "imperial");
+  // A hand-flagged first record: no derived chain can flag its first entry,
+  // but the walk must not anchor a segment on an untrusted starting reading.
+  const flaggedFirst = chain.map((d, i) =>
+    i === 0 ? { ...d, isAnomaly: true, anomalyReason: "history" as const } : d,
+  );
+  assert.equal(trackedDistance(flaggedFirst), 1800, "10300 to 12100, starting at the first trusted reading");
+});
+
 test("the forecast has enough data after a reset", () => {
   const chain = deriveChain(
     [

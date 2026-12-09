@@ -114,9 +114,19 @@ export function FuelProvider({ children }: { children: React.ReactNode }) {
   const reload = useCallback(() => setLoadToken((token) => token + 1), []);
 
   const resetUnreadable = useCallback(async () => {
+    // Only a resolved removal earns the loaded-and-empty state: if the
+    // delete rejects, the unreadable payload is still intact, and marking
+    // loaded would let the next ordinary save write over it — the exact
+    // loss the blocking screen exists to prevent.
     try {
       await removeStorageKey(StorageKeys.fillUps);
-    } catch (_) {}
+    } catch (e) {
+      reportReadError(
+        StorageKeys.fillUps,
+        errorMessage(e, "Could not delete your unreadable fill-up history"),
+      );
+      throw e;
+    }
     loadSucceededRef.current = true;
     setLoadFailed(false);
     setAllFillUps([]);

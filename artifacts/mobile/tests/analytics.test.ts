@@ -81,6 +81,13 @@ test("the historical NaN bug: efficiency is never NaN", () => {
   for (const row of d) {
     if (row.efficiency !== null) assert.ok(Number.isFinite(row.efficiency), "efficiency must be finite");
   }
+  // Finiteness alone would pass an all-null chain: the second tank covers
+  // 1,500 miles on 10 gallons, which is 37.8541 litres over 2,414.01 km.
+  assert.ok(d[1].efficiency !== null, "the second tank has a measurable economy");
+  assert.ok(
+    Math.abs((d[1].efficiency ?? 0) - (37.8541 / (1500 * 1.60934)) * 100) < 1e-9,
+    "the hand-computed L/100km for the second tank",
+  );
 });
 
 test("a previous odometer of exactly 0 is not treated as missing", () => {
@@ -210,9 +217,28 @@ test("a tiny tank cannot dominate the lifetime average", () => {
     "imperial",
   );
   const stats = computeStats(d, "imperial", 2.31, Date.parse("2026-03-02"));
-  // 2005 miles over 30 gallons. The unweighted mean of ratios would be 75.1.
+  // 2005 miles over 30 gallons. The unweighted mean of ratios would be
+  // (0.5 + 100 + 100) / 3 = 66.8 — the same here, so this test pins the
+  // outlier's pull rather than the weighting; the next test separates them.
   assert.equal(stats.averageEfficiency, Math.round((2005 / 30) * 10) / 10);
   assert.ok((stats.averageEfficiency ?? 0) < 70, "weighted average must ignore the 0.5 outlier's pull");
+});
+
+test("average economy is distance-weighted where the mean of ratios differs", () => {
+  // 100 miles on 10 gallons is 10 mpg; 400 miles on 8 gallons is 50 mpg.
+  // The mean of ratios is (10 + 50) / 2 = 30 mpg; the distance-weighted
+  // figure is 500 miles over 18 gallons = 27.8 mpg. A mean-of-ratios
+  // implementation reports 30 and passes the coincident cases above.
+  const d = deriveChain(
+    [f({ odometer: 0, volume: 10, date: "2026-01-01" }),
+     f({ odometer: 100, volume: 10, date: "2026-01-15" }),
+     f({ odometer: 500, volume: 8, date: "2026-02-01" })],
+    "imperial",
+  );
+  const stats = computeStats(d, "imperial", 2.31, Date.parse("2026-02-02"));
+  assert.equal(stats.averageEfficiency, 27.8);
+  assert.ok(Math.abs((stats.averageEfficiency ?? 0) - 500 / 18) < 0.05);
+  assert.notEqual(stats.averageEfficiency, 30, "not the mean of the two ratios");
 });
 
 test("average price is weighted by volume, not a flat mean", () => {

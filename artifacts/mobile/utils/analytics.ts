@@ -196,7 +196,10 @@ export function addMonths(iso: string, months: number): Date | null {
   const month = total % 12;
   const lastDay = new Date(year, month + 1, 0).getDate();
   const day = Math.min(start.getDate(), lastDay);
-  return new Date(year, month, day);
+  const result = new Date(year, month, day);
+  // An absurd month count builds a date outside the representable range;
+  // handing an Invalid Date on would surface as "NaN-NaN-NaN" downstream.
+  return Number.isFinite(result.getTime()) ? result : null;
 }
 
 function timeOf(date: string): number {
@@ -214,8 +217,15 @@ function timeOf(date: string): number {
  */
 export function sortFillUps(fillUps: FillUp[]): FillUp[] {
   return fillUps
-    .map((fillUp) => ({ fillUp, t: timeOf(fillUp.date) }))
-    .sort((a, b) => (a.t !== b.t ? a.t - b.t : a.fillUp.odometer - b.fillUp.odometer))
+    .map((fillUp) => ({
+      fillUp,
+      t: timeOf(fillUp.date),
+      // Same-day ties are broken by odometer, so the odometers have to be
+      // in one unit: raw, 1,609.34 km sorts after 1,001 mi even though the
+      // kilometre reading is the earlier one.
+      odo: convertDistance(fillUp.odometer, fillUp.unitSystem, "metric"),
+    }))
+    .sort((a, b) => (a.t !== b.t ? a.t - b.t : a.odo - b.odo))
     .map((entry) => entry.fillUp);
 }
 
@@ -408,6 +418,14 @@ function isOdometerReset(current: number, previous: number): boolean {
  * reset — a small correction — neither closes the segment nor adds
  * distance: the segment simply continues from its start. With no reset
  * in the history this is exactly last-minus-first, so nothing else moves.
+ *
+ * An isolated spike is skipped the same way a history anomaly is: an
+ * interior reading far above its successor, by a margin `isOdometerReset`
+ * would call a reset, while its predecessor is not above that successor
+ * (`prev <= next < current`) — one mistyped reading between two that agree
+ * with each other. A genuine reset is unaffected, because after a real
+ * reset the predecessor IS above the successor (89,000, 90,000, 50, 400).
+ * The last reading has no successor and cannot be judged, so it is left.
  */
 export function trackedDistance(chain: DerivedFillUp[]): number {
   // A history anomaly is not a trusted odometer reading: a mistyped extra
@@ -416,6 +434,10 @@ export function trackedDistance(chain: DerivedFillUp[]): number {
   // inflating the lifetime distance by the whole spike. Skipping it
   // without moving `previous` or the segment keeps the walk on trusted
   // readings; a genuine reset carries "odometer_reset" and is unaffected.
+  //
+  // A partial fill-up can carry the same spike and never be flagged — it
+  // has no economy figure for the anomaly detector to judge — so the
+  // neighbour test below catches it on the trusted list instead.
   const trusted = chain.filter((d) => d.anomalyReason !== "history");
   if (trusted.length === 0) return 0;
   let total = 0;
@@ -423,6 +445,16 @@ export function trackedDistance(chain: DerivedFillUp[]): number {
   let previous = trusted[0].odometer;
   for (let i = 1; i < trusted.length; i++) {
     const current = trusted[i].odometer;
+    if (i < trusted.length - 1) {
+      const next = trusted[i + 1].odometer;
+      if (
+        previous <= next &&
+        next < current &&
+        isOdometerReset(next, current)
+      ) {
+        continue;
+      }
+    }
     if (current < previous && isOdometerReset(current, previous)) {
       total += Math.max(0, previous - segmentStart);
       segmentStart = current;
@@ -431,6 +463,53 @@ export function trackedDistance(chain: DerivedFillUp[]): number {
   }
   total += Math.max(0, previous - segmentStart);
   return total;
+}
+
+/**
+ * The distance a chain's spend actually covered.
+ *
+ * `trackedDistance(chain)` starts at the chain's first reading, but a
+ * sliced range keeps its first measured tank's economy figure — measured
+ * from a full tank before the range — and that tank's cost is in the
+ * range's spend. Without adding the part of that interval lying before
+ * the slice, cost per distance divides the range's spend by less distance
+ * than its fuel covered.
+ *
+ * The lead-in is therefore the first entry that carries a distance, minus
+ * the odometer span from the slice's first reading to that entry: when
+ * the measured entry is the slice's first entry the span is 0 and its
+ * whole interval is added (the old behaviour), and when the slice opens
+ * on partials the part of the interval already inside the slice is not
+ * counted twice. For a whole history the first measured interval starts
+ * at the first reading, so the lead-in is 0 and lifetime figures do not
+ * move. No lead-in is added when an odometer reset lies between the
+ * slice start and that entry — the span across a reset is not distance
+ * anyone drove on the slice's fuel.
+ */
+export function coveredDistance(chain: DerivedFillUp[]): number {
+  const measuredIndex = chain.findIndex((d) => d.distance !== null);
+  if (measuredIndex === -1) return trackedDistance(chain);
+  const measured = chain[measuredIndex];
+  const distance = measured?.distance ?? 0;
+  const first = chain[0];
+  const span = first === undefined ? 0 : (measured?.odometer ?? 0) - first.odometer;
+  let resetBetween = false;
+  for (let i = 1; i <= measuredIndex; i += 1) {
+    const entry = chain[i];
+    const previous = chain[i - 1];
+    if (entry === undefined || previous === undefined) continue;
+    if (entry.anomalyReason === "odometer_reset") resetBetween = true;
+    if (
+      entry.odometer < previous.odometer &&
+      isOdometerReset(entry.odometer, previous.odometer)
+    ) {
+      resetBetween = true;
+    }
+  }
+  const leadIn = resetBetween
+    ? 0
+    : Math.min(distance, Math.max(0, distance - span));
+  return trackedDistance(chain) + leadIn;
 }
 
 /**
@@ -712,8 +791,14 @@ export function computeStats(
       // The price actually paid, not the keypad's unit price. This is the
       // same number the station table and the ownership card use, so the app
       // cannot show two different averages for the same records.
-      priceWeighted += d.effectivePricePerUnit * d.volume;
-      priceWeight += d.volume;
+      //
+      // A record with no usable price (an imported row with empty money
+      // cells) is not a free fill-up, so it stays out of the price average;
+      // it still counts toward spend, volume and the fill-up count above.
+      if (d.effectivePricePerUnit > 0) {
+        priceWeighted += d.effectivePricePerUnit * d.volume;
+        priceWeight += d.volume;
+      }
     } else {
       partialCount++;
     }
@@ -728,7 +813,7 @@ export function computeStats(
     }
   }
 
-  const totalDistance = trackedDistance(derived);
+  const totalDistance = coveredDistance(derived);
 
   const last = derived[derived.length - 1];
   const lastEfficiency =
@@ -736,7 +821,30 @@ export function computeStats(
   // Guards on the LAST record: the first being in the past says nothing
   // about the latest fill-up, and a future-dated latest record would
   // otherwise clamp to a confident "0 days since".
-  const daysSince = last.timestamp <= now ? (now - last.timestamp) / MS_PER_DAY : null;
+  //
+  // Whole CALENDAR days between the last fill-up's local date and today's
+  // local date, the way calendarTrigger counts them: flooring elapsed
+  // milliseconds reads a fill-up two calendar dates ago as one day across
+  // a spring-forward change, because that second day had 23 hours in it.
+  let daysSince: number | null = null;
+  if (last.timestamp <= now) {
+    const lastDate = new Date(last.timestamp);
+    const lastMidnight = new Date(
+      lastDate.getFullYear(),
+      lastDate.getMonth(),
+      lastDate.getDate(),
+    ).getTime();
+    const nowDate = new Date(now);
+    const todayMidnight = new Date(
+      nowDate.getFullYear(),
+      nowDate.getMonth(),
+      nowDate.getDate(),
+    ).getTime();
+    daysSince = Math.max(
+      0,
+      Math.round((todayMidnight - lastMidnight) / MS_PER_DAY),
+    );
+  }
 
   const averageEfficiency =
     measuredFuel > 0
@@ -782,8 +890,7 @@ export function computeStats(
       totalDistance > 0 ? round(totalSpent / totalDistance, 3) : null,
     co2Kg: round(co2Kg, 1),
     lastFillUpDate: last.fillUp.date,
-    daysSinceLastFillUp:
-      daysSince === null ? null : Math.max(0, Math.floor(daysSince)),
+    daysSinceLastFillUp: daysSince,
     avgFillIntervalDays:
       averageFillIntervalDays(derived),
     avgFillDistance:
@@ -924,6 +1031,8 @@ export function stationPriceHistory(
   for (const d of derived) {
     const name = d.fillUp.station?.trim();
     if (!name || name.toLowerCase() !== target) continue;
+    // A record with no usable price is not a zero-price observation.
+    if (!(d.effectivePricePerUnit > 0)) continue;
     points.push({
       date: d.fillUp.date,
       price: d.effectivePricePerUnit,
@@ -1070,7 +1179,7 @@ export function summariseStations(
   // trimmed spelling is the one displayed.
   const map = new Map<
     string,
-    { station: string; vols: number[]; costs: number[]; prices: number[]; fullVols: number[]; fullPrices: number[] }
+    { station: string; vols: number[]; costs: number[]; pricedVols: number[]; pricedPrices: number[]; fullPricedVols: number[]; fullPricedPrices: number[] }
   >();
 
   for (const d of derived) {
@@ -1081,9 +1190,10 @@ export function summariseStations(
       station: name,
       vols: [],
       costs: [],
-      prices: [],
-      fullVols: [],
-      fullPrices: [],
+      pricedVols: [],
+      pricedPrices: [],
+      fullPricedVols: [],
+      fullPricedPrices: [],
     };
     entry.vols.push(d.volume);
     entry.costs.push(Number.isFinite(d.fillUp.totalCost) ? d.fillUp.totalCost : 0);
@@ -1094,25 +1204,31 @@ export function summariseStations(
     // price per unit and the average from totalCost / volume, so a station
     // card could read "average $3.00/gal, range $4.00-$4.00" — an average
     // outside its own stated range.
-    entry.prices.push(d.effectivePricePerUnit);
-    if (d.isFullTank) {
-      entry.fullVols.push(d.volume);
-      entry.fullPrices.push(d.effectivePricePerUnit);
+    //
+    // A record with no usable price is not a free fill-up, so it is left
+    // out of every price figure below; its volume and cost still count.
+    if (d.effectivePricePerUnit > 0) {
+      entry.pricedVols.push(d.volume);
+      entry.pricedPrices.push(d.effectivePricePerUnit);
+      if (d.isFullTank) {
+        entry.fullPricedVols.push(d.volume);
+        entry.fullPricedPrices.push(d.effectivePricePerUnit);
+      }
     }
     map.set(key, entry);
   }
 
   const out: StationSummary[] = [];
-  for (const { station, vols, costs, prices, fullVols, fullPrices } of map.values()) {
+  for (const { station, vols, costs, pricedVols, pricedPrices, fullPricedVols, fullPricedPrices } of map.values()) {
     const totalVolume = vols.reduce((a, b) => a + b, 0);
     const totalCost = costs.reduce((a, b) => a + b, 0);
     if (totalVolume <= 0) continue;
     // The price statistics are taken over full-tank fills, which is the same
     // population `computeStats.avgPricePerUnit` uses. A station where the
     // user only ever topped up would otherwise report no price at all, so
-    // those fall back to every fill at that station.
-    const priceVols = fullVols.length > 0 ? fullVols : vols;
-    const priceList = fullPrices.length > 0 ? fullPrices : prices;
+    // those fall back to every priced fill at that station.
+    const priceVols = fullPricedVols.length > 0 ? fullPricedVols : pricedVols;
+    const priceList = fullPricedPrices.length > 0 ? fullPricedPrices : pricedPrices;
     const priceWeight = priceVols.reduce((a, b) => a + b, 0);
     const avgPrice =
       priceWeight > 0
@@ -1125,8 +1241,8 @@ export function summariseStations(
       totalVolume: round(totalVolume, 2),
       totalCost: round(totalCost, 2),
       avgPricePerUnit: round(avgPrice, 3),
-      lowestPrice: round(Math.min(...priceList), 3),
-      highestPrice: round(Math.max(...priceList), 3),
+      lowestPrice: priceList.length > 0 ? round(Math.min(...priceList), 3) : 0,
+      highestPrice: priceList.length > 0 ? round(Math.max(...priceList), 3) : 0,
     });
   }
 
@@ -1141,13 +1257,18 @@ export function summariseGrades(
   // falls back to the keypad price inside `effectivePricePerUnit`, so
   // summing raw totals here would drag a grade carrying one zero-total
   // fill-up to half its real price while every other screen disagrees.
-  const map = new Map<FuelGrade, { volume: number; weightedPrice: number; count: number }>();
+  const map = new Map<FuelGrade, { volume: number; pricedVolume: number; weightedPrice: number; count: number }>();
   for (const d of derived) {
     const grade = d.fillUp.fuelGrade;
     if (!grade) continue;
-    const e = map.get(grade) ?? { volume: 0, weightedPrice: 0, count: 0 };
+    const e = map.get(grade) ?? { volume: 0, pricedVolume: 0, weightedPrice: 0, count: 0 };
     e.volume += d.volume;
-    e.weightedPrice += d.effectivePricePerUnit * d.volume;
+    // A record with no usable price does not dilute the grade's average,
+    // but its volume and count still describe what was bought.
+    if (d.effectivePricePerUnit > 0) {
+      e.pricedVolume += d.volume;
+      e.weightedPrice += d.effectivePricePerUnit * d.volume;
+    }
     e.count += 1;
     map.set(grade, e);
   }
@@ -1156,7 +1277,7 @@ export function summariseGrades(
       grade,
       count: e.count,
       totalVolume: round(e.volume, 2),
-      avgPricePerUnit: e.volume > 0 ? round(e.weightedPrice / e.volume, 3) : 0,
+      avgPricePerUnit: e.pricedVolume > 0 ? round(e.weightedPrice / e.pricedVolume, 3) : 0,
     }))
     .sort((a, b) => b.totalVolume - a.totalVolume);
 }
@@ -1183,7 +1304,7 @@ export function computeOwnership(
     (s, r) => s + (Number.isFinite(r.cost) ? (r.cost as number) : 0),
     0,
   );
-  const totalDistance = trackedDistance(derived);
+  const totalDistance = coveredDistance(derived);
   return {
     fuel: round(fuel, 2),
     maintenance: round(maintenance, 2),

@@ -17,12 +17,14 @@ import { StorageFailure } from "@/components/StorageFailure";
 import { FuelProvider, useFuel } from "@/context/FuelContext";
 import { SettingsProvider, useSettings } from "@/context/SettingsContext";
 import { useReminders } from "@/hooks/useReminders";
+import { useWidgetSync } from "@/hooks/useWidgetSync";
 import { useTheme } from "@/theme";
 
 SplashScreen.preventAutoHideAsync();
 
 function NotificationScheduler() {
   useReminders();
+  useWidgetSync();
   return null;
 }
 

@@ -22,13 +22,15 @@ export interface FuelTypeOption {
   kgPerLitre: number;
 }
 
+const GASOLINE_KG_PER_LITRE = 2.31;
+
 export const FUEL_TYPE_OPTIONS: FuelTypeOption[] = [
   {
     value: "gasoline",
     label: "Gasoline",
     sublabel: "Regular, mid or premium",
     glyph: "P",
-    kgPerLitre: 2.31,
+    kgPerLitre: GASOLINE_KG_PER_LITRE,
   },
   {
     value: "diesel",
@@ -49,7 +51,11 @@ export const FUEL_TYPE_OPTIONS: FuelTypeOption[] = [
     label: "Hybrid",
     sublabel: "Gasoline-electric",
     glyph: "H",
-    kgPerLitre: 2.0,
+    // The gasoline factor, referenced rather than repeated. The factor is
+    // per litre BURNED, and a hybrid burns gasoline — its lower
+    // consumption is already in the litres it bought. A smaller factor
+    // would discount the same saving a second time.
+    kgPerLitre: GASOLINE_KG_PER_LITRE,
   },
 ];
 

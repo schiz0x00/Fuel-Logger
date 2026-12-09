@@ -1,4 +1,8 @@
-import { averageFillIntervalDays, type DerivedFillUp } from "@/utils/analytics";
+import {
+  averageFillIntervalDays,
+  trackedDistance,
+  type DerivedFillUp,
+} from "@/utils/analytics";
 import { formatMonthDay } from "@/utils/intl";
 
 /**
@@ -65,10 +69,9 @@ export function computeForecast(
   const first = chain[0].timestamp;
   const last = chain[chain.length - 1].timestamp;
   const spanDays = (last - first) / MS_PER_DAY;
-  const totalDistance = Math.max(
-    0,
-    chain[chain.length - 1].odometer - chain[0].odometer,
-  );
+  // Tracked across resets, not last-minus-first: after a reset that
+  // subtraction goes negative and a real history read as "not enough data".
+  const totalDistance = trackedDistance(chain);
   if (spanDays <= 0 || totalDistance <= 0) return EMPTY;
 
   const avgDailyDistance = totalDistance / spanDays;
@@ -235,6 +238,10 @@ function computeFuelLevel(
   // The interval that ENDED at that full tank is the vehicle's burn rate.
   // Without one there is no way to convert a distance into fuel.
   const full = chain[lastFullIndex];
+  // An anomalous interval's burn rate is the suspect reading itself — a
+  // volume typo there would convert a just-filled tank into a gauge
+  // reading empty. Unknown, not guessed, is this function's whole design.
+  if (full.isAnomaly) return null;
   if (full.distance === null || full.consumed === null) return null;
   if (full.distance <= 0 || full.consumed <= 0) return null;
   const distancePerUnit = full.distance / full.consumed;

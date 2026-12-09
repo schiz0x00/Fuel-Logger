@@ -1,11 +1,15 @@
-import React, { memo, useCallback, useMemo } from "react";
+import React, { memo, useCallback, useMemo, useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { confirmAction, confirmDestructive } from "@/utils/confirm";
 
 import { Icon, InsetGroup, SectionHeader, Touchable, Txt } from "@/components/ui";
 import { useTheme } from "@/theme";
 import type { MaintenanceReminder } from "@/types";
-import { type DueService, evaluateReminders } from "@/utils/analytics";
+import {
+  type DueService,
+  evaluateReminders,
+  parseIsoDate,
+} from "@/utils/analytics";
 import { distanceLabel, convertDistance, type UnitSystem } from "@/utils/units";
 
 /**
@@ -36,6 +40,18 @@ export interface MaintenanceDueCardProps {
 
 const whole = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
 
+const DUE_DATE = new Intl.DateTimeFormat(undefined, {
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+});
+
+/** The calendar due date, read as the local calendar date it was stored as. */
+function formatDueDate(iso: string): string {
+  const d = parseIsoDate(iso);
+  return d ? DUE_DATE.format(d) : iso;
+}
+
 const checkGlyph = Platform.select({ ios: "checkmark", default: "check" });
 const trashGlyph = Platform.select({ ios: "trash", default: "trash-2" });
 const toolGlyph = Platform.select({ ios: "wrench.adjustable", default: "tool" });
@@ -55,6 +71,26 @@ const STATUS_ORDER: Record<DueService["status"], number> = {
 function detailText(service: DueService): string {
   const dist = distanceLabel(service.unitSystem);
   const interval = `${whole.format(service.intervalDistance)} ${dist}`;
+
+  // When the calendar trigger is the one that fired, say so — with the
+  // date — rather than showing a distance figure for an item that is
+  // due by date. The spoken label is built from this same text, so what
+  // is read aloud stays in step with what is shown.
+  if (
+    service.dueBy === "calendar" &&
+    service.daysUntilDue !== null &&
+    service.nextDueDate !== null
+  ) {
+    const days = service.daysUntilDue;
+    const date = formatDueDate(service.nextDueDate);
+    if (days < 0) {
+      const overdue = Math.abs(days);
+      return `${whole.format(overdue)} ${overdue === 1 ? "day" : "days"} past due by date (${date}) · every ${interval}`;
+    }
+    if (days === 0) return `Due today by date (${date}) · every ${interval}`;
+    return `Due in ${whole.format(days)} ${days === 1 ? "day" : "days"} by date (${date}) · every ${interval}`;
+  }
+
   if (service.remaining === null) return `Every ${interval}`;
 
   const remaining = Math.abs(service.remaining);
@@ -77,12 +113,18 @@ function MaintenanceDueCardComponent({
 }: MaintenanceDueCardProps) {
   const theme = useTheme();
 
+  // The reference time for the calendar trigger, captured once per mount
+  // for the same reason the maintenance screen captures its own: the
+  // due-status text must not change under a re-render.
+  const [now] = useState(() => Date.now());
+
   // The unit the odometer arrives in. evaluateReminders converts into each
   // reminder's own unit system, so a metric odometer checked against a
   // reminder entered in miles still produces miles.
   const services = useMemo(
-    () => evaluateReminders(reminders, currentOdometer, currentOdometerUnit),
-    [reminders, currentOdometer, currentOdometerUnit],
+    () =>
+      evaluateReminders(reminders, currentOdometer, currentOdometerUnit, now),
+    [reminders, currentOdometer, currentOdometerUnit, now],
   );
 
   const due = useMemo(

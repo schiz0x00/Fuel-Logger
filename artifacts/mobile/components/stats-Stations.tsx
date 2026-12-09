@@ -6,6 +6,7 @@ import { DecoIcon, iconName } from "@/components/stats-Deco";
 import { number } from "@/components/stats-utils";
 import { useMoney } from "@/hooks/useMoney";
 import type { StationPriceTrend, StationSummary } from "@/utils/analytics";
+import { hasPrice, partitionPricedEntries } from "@/utils/pricedEntries";
 import { volumeLabel, type UnitSystem } from "@/utils/units";
 import { useTheme } from "@/theme";
 
@@ -66,12 +67,23 @@ function StationsImpl({
     );
   }
 
-  const ranked = [...stations].sort((a, b) => a.avgPricePerUnit - b.avgPricePerUnit);
+  // A station whose fill-ups all lack a price reports an average of 0, which
+  // is no price at all — ranking it would crown it the cheapest for having
+  // no price recorded. It is listed below the priced stations, without a
+  // price, and the verdict is between priced stations only.
+  const { priced, unpriced } = partitionPricedEntries(stations);
+  const ranked = [...priced].sort((a, b) => a.avgPricePerUnit - b.avgPricePerUnit);
   const cheapest = ranked[0];
   const dearest = ranked[ranked.length - 1];
   const gap =
     cheapest === dearest ? 0 : dearest.avgPricePerUnit - cheapest.avgPricePerUnit;
   const potential = Math.max(0, gap * totalVolume);
+  const displayRows = [
+    ...ranked
+      .slice(0, 5)
+      .map((station, rank) => ({ station, rank, priced: true })),
+    ...unpriced.map((station) => ({ station, rank: -1, priced: false })),
+  ];
 
   return (
     <Card>
@@ -81,19 +93,24 @@ function StationsImpl({
             Where do I fill up?
           </Text>
           <Text style={[theme.type.caption, { color: theme.colors.textSecondary }]}>
-            {ranked.length > 5
-              ? `${ranked.length} stations compared, cheapest first`
-              : "Average unit price by station, cheapest first"}
+            {ranked.length === 0
+              ? "No price recorded at these stations yet"
+              : ranked.length > 5
+                ? `${ranked.length} stations compared, cheapest first`
+                : "Average unit price by station, cheapest first"}
           </Text>
         </View>
         <DecoIcon name="map-pin" size={18} color={theme.colors.textTertiary} />
       </View>
 
       <View style={styles.list}>
-        {ranked.slice(0, 5).map((station, i) => {
-          const isCheapest = i === 0;
-          const isDearest = i === ranked.length - 1 && ranked.length > 1;
-          const trend = trendFor(station.station);
+        {displayRows.map((row, i) => {
+          const station = row.station;
+          const stationPriced = hasPrice(station);
+          const isCheapest = stationPriced && row.rank === 0;
+          const isDearest =
+            stationPriced && row.rank === ranked.length - 1 && ranked.length > 1;
+          const trend = stationPriced ? trendFor(station.station) : null;
           // Only a TREND is reported. A difference that is no larger than the
           // variation in the history is noise, and calling it a rise would be
           // inventing a story about the user's money.
@@ -133,22 +150,30 @@ function StationsImpl({
                 style={styles.stationValue}
                 accessible
                 accessibilityRole="text"
-                accessibilityLabel={`${station.station}: ${formatUnit(
-                  station.avgPricePerUnit,
-                )} per ${unitWord} across ${station.count} fill-ups. ${
-                  isCheapest ? "Cheapest." : isDearest ? "Most expensive." : ""
-                }${
-                  station.count > 1
-                    ? ` Price range ${formatUnit(
-                        station.lowestPrice,
-                      )} to ${formatUnit(station.highestPrice)}.`
-                    : ""
-                }`}
+                accessibilityLabel={
+                  stationPriced
+                    ? `${station.station}: ${formatUnit(
+                        station.avgPricePerUnit,
+                      )} per ${unitWord} across ${station.count} fill-ups. ${
+                        isCheapest ? "Cheapest." : isDearest ? "Most expensive." : ""
+                      }${
+                        station.count > 1
+                          ? ` Price range ${formatUnit(
+                              station.lowestPrice,
+                            )} to ${formatUnit(station.highestPrice)}.`
+                          : ""
+                      }`
+                    : `${station.station}: no price recorded across ${number(
+                        station.count,
+                      )} fill-up${station.count === 1 ? "" : "s"}.`
+                }
               >
                 <Text
                   style={[theme.type.callout, { color: theme.colors.text }]}
                 >
-                  {formatUnit(station.avgPricePerUnit)}
+                  {stationPriced
+                    ? formatUnit(station.avgPricePerUnit)
+                    : "no price recorded"}
                 </Text>
                 <Text
                   style={[
@@ -168,7 +193,7 @@ function StationsImpl({
                       ? "▲ highest"
                       : `${number(station.totalVolume, 1)} ${vol} bought`}
                 </Text>
-                {station.count > 1 ? (
+                {stationPriced && station.count > 1 ? (
                   <Text
                     style={[
                       theme.type.micro,

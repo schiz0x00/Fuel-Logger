@@ -25,6 +25,7 @@ import {
   type SeriesPoint,
   bucketByYear,
   costBarWindow,
+  describeMissingDistance,
   describeTrend,
   monthsSpanned,
   number,
@@ -34,7 +35,9 @@ import {
   selectIndices,
   shortDate,
   sliceRange,
+  trimEmptyBuckets,
 } from "@/components/stats-utils";
+import { formatNumber } from "@/utils/localeNumber";
 import { useFuel } from "@/context/FuelContext";
 import { type BarDatum, formatTick } from "@/components/charts";
 import {
@@ -185,10 +188,12 @@ export default function StatsScreen() {
   );
 
   const stations = useMemo(
-    // A generous limit, because the ranking that matters is by unit price and
-    // the library's default cut is by volume: truncating to the eight biggest
-    // would quietly drop the cheap station the user is being told to find.
-    () => summariseStations(rangeChain, 50),
+    // No limit, because the ranking that matters is by unit price and the
+    // library's cut is by volume: truncating to any number of the biggest
+    // stations first would quietly drop the cheap station the user is
+    // being told to find, whenever it ranks below the cut by volume. The
+    // card already shows only a handful.
+    () => summariseStations(rangeChain, Number.POSITIVE_INFINITY),
     [rangeChain],
   );
 
@@ -253,9 +258,13 @@ export default function StatsScreen() {
     [rangeChain, rangeRecords],
   );
 
+  // A forecast is a prediction, not a range statistic: it is computed from
+  // the full history even when the screen is showing a slice, so a 30-day
+  // range holding one fill-up does not report "log two fill-ups" over
+  // years of history.
   const forecast = useMemo(
-    () => computeForecast(rangeChain, now, tankCapacity),
-    [rangeChain, now, tankCapacity],
+    () => computeForecast(chain, now, tankCapacity),
+    [chain, now, tankCapacity],
   );
 
   // Suspicious readings only. A reset is flagged in the chain with its own
@@ -430,32 +439,34 @@ export default function StatsScreen() {
     [chainIntervalCost, chain, rangeChain],
   );
 
-  const distanceCostPoints = useMemo<SeriesPoint[]>(
-    () =>
-      costIndices.map((i) => {
-        const d = rangeChain[i];
-        const interval = intervalCost[i];
-        const cost = interval === null || interval === undefined ? 0 : interval;
-        const perDistance =
-          d.distance !== null && d.distance > 0 ? cost / d.distance : null;
-        return {
-          label: shortDate(d.fillUp.date),
-          value: perDistance,
-          valueText:
-            perDistance === null
-              ? "No distance for this tank"
-              : `${formatUnit(perDistance)} per ${dist}`,
-          detail:
-            d.distance === null
-              ? d.isFullTank
-                ? "The first full tank has no distance behind it"
-                : "A partial fill does not end an interval"
-              : `${format(cost)} of fuel over ${number(d.distance)} ${dist}`,
-          date: d.fillUp.date,
-        };
-      }),
-    [costIndices, rangeChain, intervalCost, dist, formatUnit, format],
-  );
+  const distanceCostPoints = useMemo<SeriesPoint[]>(() => {
+    // Where the range starts in the whole chain, so a point can be
+    // explained against the history it was derived from: only the whole
+    // chain knows whether a tank is its first full tank.
+    const offset = chain.length - rangeChain.length;
+    return costIndices.map((i) => {
+      const d = rangeChain[i];
+      const interval = intervalCost[i];
+      const cost = interval === null || interval === undefined ? 0 : interval;
+      const perDistance =
+        d.distance !== null && d.distance > 0 ? cost / d.distance : null;
+      return {
+        label: shortDate(d.fillUp.date),
+        value: perDistance,
+        valueText:
+          perDistance === null
+            ? "No distance for this tank"
+            : `${formatUnit(perDistance)} per ${dist}`,
+        detail:
+          d.distance === null
+            ? d.isFullTank
+              ? describeMissingDistance(chain, offset + i)
+              : "A partial fill does not end an interval"
+            : `${format(cost)} of fuel over ${number(d.distance)} ${dist}`,
+        date: d.fillUp.date,
+      };
+    });
+  }, [costIndices, rangeChain, intervalCost, chain, dist, formatUnit, format]);
 
   // ── Cost buckets ─────────────────────────────────────────────────────────
 
@@ -466,7 +477,7 @@ export default function StatsScreen() {
     if (range === "all") {
       const months = monthsSpanned(rangeChain);
       if (months > YEARS_BEFORE_BUCKETS_BY_YEAR) {
-        const years = bucketByYear(rangeChain);
+        const years = trimEmptyBuckets(bucketByYear(rangeChain));
         data = years.map((y) => ({ label: y.label, value: y.cost }));
         unitWord = "year";
       } else {
@@ -474,9 +485,9 @@ export default function StatsScreen() {
         // history still bars every record instead of drawing empty buckets
         // for the months ending today.
         const window = costBarWindow(rangeChain, range, now);
-        data = bucketByMonth(rangeChain, window.count, window.anchor)
-          .filter((b) => b.count > 0)
-          .map((b) => ({ label: b.label, value: b.cost }));
+        data = trimEmptyBuckets(bucketByMonth(rangeChain, window.count, window.anchor)).map(
+          (b) => ({ label: b.label, value: b.cost }),
+        );
         unitWord = "month";
       }
     } else {
@@ -484,16 +495,16 @@ export default function StatsScreen() {
       // cover the range and the span to its oldest record — a future-dated
       // record is in the spend total, so it must be in a bar too.
       const window = costBarWindow(rangeChain, range, now);
-      data = bucketByMonth(rangeChain, window.count, window.anchor)
-        .filter((b) => b.count > 0)
-        .map((b) => ({ label: b.label, value: b.cost }));
+      data = trimEmptyBuckets(bucketByMonth(rangeChain, window.count, window.anchor)).map(
+        (b) => ({ label: b.label, value: b.cost }),
+      );
       unitWord = "month";
     }
 
     return {
       data,
       unitWord,
-      captionValue: `${data.length} ${unitWord}${data.length === 1 ? "" : "s"} shown`,
+      captionValue: `${formatNumber(data.length)} ${unitWord}${data.length === 1 ? "" : "s"} shown`,
     };
   }, [range, rangeChain, now]);
 

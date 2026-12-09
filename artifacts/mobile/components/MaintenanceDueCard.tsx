@@ -12,6 +12,7 @@ import {
   parseIsoDate,
 } from "@/utils/analytics";
 import { isSameLocalDay } from "@/utils/displayRules";
+import { compareDueServices } from "@/utils/dueOrder";
 import { distanceLabel, convertDistance, type UnitSystem } from "@/utils/units";
 
 /**
@@ -61,14 +62,6 @@ const alertGlyph = Platform.select({
   ios: "exclamationmark.triangle",
   default: "alert-triangle",
 });
-
-/** Overdue first, then closest to due, then everything else. */
-const STATUS_ORDER: Record<DueService["status"], number> = {
-  overdue: 0,
-  due_soon: 1,
-  unknown: 2,
-  ok: 3,
-};
 
 function detailText(service: DueService): string {
   const dist = distanceLabel(service.unitSystem);
@@ -142,11 +135,10 @@ function MaintenanceDueCardComponent({
     () =>
       services
         .filter((s) => s.status === "overdue" || s.status === "due_soon")
-        .sort((a, b) => {
-          const byStatus = STATUS_ORDER[a.status] - STATUS_ORDER[b.status];
-          if (byStatus !== 0) return byStatus;
-          return (a.remaining ?? 0) - (b.remaining ?? 0);
-        }),
+        // One comparator, in one unit: raw remaining distances are each in
+        // their own reminder's unit system, and a calendar deadline has
+        // days, not distance, to be ranked by.
+        .sort(compareDueServices),
     [services],
   );
 

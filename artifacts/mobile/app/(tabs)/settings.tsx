@@ -6,7 +6,6 @@ import {
   ActivityIndicator,
   Linking,
   Modal,
-  Platform,
   ScrollView,
   StyleSheet,
   Switch,
@@ -19,11 +18,11 @@ import ReanimatedSwipeable, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Segmented } from "@/components/charts";
+import { Glyph, groupSurface, sym } from "@/components/form";
 import { FloatingLayer, useScreenInsets } from "@/components/layout";
 import {
   Button,
   Card,
-  Icon,
   InsetGroup,
   SectionHeader,
   Touchable,
@@ -34,7 +33,7 @@ import { useSettings } from "@/context/SettingsContext";
 import { useMoney } from "@/hooks/useMoney";
 import { useNotificationPermission } from "@/hooks/useReminders";
 import { CONTACT_LEGAL, CONTACT_PRIVACY } from "@/legal/content";
-import { useTheme, type Theme } from "@/theme";
+import { useTheme } from "@/theme";
 import { parseIsoDate, sortFillUps, type DerivedFillUp } from "@/utils/analytics";
 import type { ColorSchemePreference, FillUp, PersistedSettings, Vehicle } from "@/types";
 import { getFuelTypeOption } from "@/utils/co2";
@@ -56,6 +55,7 @@ import { detectImportKind } from "@/utils/importSource";
 import { formatDayMonthYear } from "@/utils/intl";
 import { pickTextFile } from "@/utils/pickTextFile";
 import { distanceLabel, volumeLabel, type UnitSystem } from "@/utils/units";
+import { describeVehicleDelete } from "@/utils/vehicleDelete";
 
 /**
  * Settings.
@@ -75,39 +75,10 @@ import { distanceLabel, volumeLabel, type UnitSystem } from "@/utils/units";
  */
 
 // ─── local primitives ───────────────────────────────────────────────────────
-
-/** The surface a settings row sits on. iOS grouped lists are raised cards;
- *  Material settings are a tonal container. */
-function groupSurface(theme: Theme): string {
-  return theme.isIOS ? theme.colors.surface : theme.colors.fill;
-}
-
-/** SF Symbol on iOS, Feather everywhere else. Never mix the two on one screen. */
-function sym(sf: string, feather: string): string {
-  return Platform.OS === "ios" ? sf : feather;
-}
-
-/** Icons beside a row label are decoration — the label already says it, and a
- *  glyph read aloud is noise. */
-function Glyph({
-  name,
-  size = 20,
-  color,
-}: {
-  name: string;
-  size?: number;
-  color: string;
-}) {
-  return (
-    <View
-      accessible={false}
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-    >
-      <Icon name={name} size={size} color={color} />
-    </View>
-  );
-}
+//
+// groupSurface, sym and Glyph are the shared ones in components/form.tsx —
+// declared here as well, they were three more copies free to drift from the
+// screens they were copied out of.
 
 interface SettingRowProps {
   title: string;
@@ -845,7 +816,10 @@ function ImportSheet({
         }
         if (
           found.summary.fillUpCount === 0 &&
-          found.summary.deviceOnlyFillUpCount === 0
+          found.summary.deviceOnlyFillUpCount === 0 &&
+          found.summary.deviceOnlyReminderCount === 0 &&
+          found.summary.deviceOnlyRecordCount === 0 &&
+          found.summary.deviceOnlyTripCount === 0
         ) {
           setParseError(
             "This file parsed, but it holds no usable fill-ups. Nothing has been changed.",
@@ -1150,6 +1124,28 @@ function ImportSheet({
                   tone="warning"
                   icon={sym("exclamationmark.triangle.fill", "alert-triangle")}
                   message={`${countLabel(backupSummary.deviceOnlyFillUpCount, "fill-up belongs", "fill-ups belong")} to a vehicle that exists on this device but not in the backup. Merge keeps them; Replace does not.`}
+                />
+              ) : null}
+
+              {backupSummary.deviceOnlyReminderCount > 0 ||
+              backupSummary.deviceOnlyRecordCount > 0 ||
+              backupSummary.deviceOnlyTripCount > 0 ? (
+                <Notice
+                  tone="warning"
+                  icon={sym("exclamationmark.triangle.fill", "alert-triangle")}
+                  message={`${[
+                    backupSummary.deviceOnlyReminderCount > 0
+                      ? `${countLabel(backupSummary.deviceOnlyReminderCount, "reminder belongs", "reminders belong")} to a vehicle that exists on this device but not in the backup`
+                      : null,
+                    backupSummary.deviceOnlyRecordCount > 0
+                      ? `${countLabel(backupSummary.deviceOnlyRecordCount, "service record belongs", "service records belong")} to a vehicle that exists on this device but not in the backup`
+                      : null,
+                    backupSummary.deviceOnlyTripCount > 0
+                      ? `${countLabel(backupSummary.deviceOnlyTripCount, "trip belongs", "trips belong")} to a vehicle that exists on this device but not in the backup`
+                      : null,
+                  ]
+                    .filter((part) => part !== null)
+                    .join(", ")}. Merge keeps them; Replace does not.`}
                 />
               ) : null}
 
@@ -1738,8 +1734,20 @@ export default function SettingsScreen() {
 
   const requestDelete = useCallback(
     (vehicle: Vehicle) => {
-      const count = fillUpCounts.get(vehicle.id) ?? 0;
-      const fillUps = `${count} ${count === 1 ? "fill-up" : "fill-ups"}`;
+      // Everything the cascade deletes, counted by kind. The vehicle is
+      // the foreign key for its trips, reminders and service records as
+      // well as its fill-ups, so a vehicle with no fill-ups can still lose
+      // records here — and the dialog has to say so before it happens.
+      const described = describeVehicleDelete({
+        fillUps: fillUpCounts.get(vehicle.id) ?? 0,
+        trips: trips.filter((t) => t.vehicleId === vehicle.id).length,
+        reminders: maintenanceReminders.filter(
+          (r) => r.vehicleId === vehicle.id,
+        ).length,
+        serviceRecords: maintenanceRecords.filter(
+          (r) => r.vehicleId === vehicle.id,
+        ).length,
+      });
 
       const performDelete = () => {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
@@ -1752,34 +1760,36 @@ export default function SettingsScreen() {
         setConfirm(null);
       };
 
-      if (count > 0) {
-        setConfirm({
-          title: `Delete “${vehicle.name}”?`,
-          message: `This deletes the vehicle and the ${fillUps} recorded against it. There is no way back from inside Fuel Logger. Archiving keeps everything and just hides the vehicle from the picker.`,
-          confirmLabel: "Delete",
-          destructive: true,
-          onConfirm: performDelete,
-          alternative: {
-            label: "Archive instead",
-            onPress: () => {
-              setVehicleArchived(vehicle.id, true);
-              setConfirm(null);
-            },
-          },
-        });
-        return;
-      }
-
-      // No fill-ups: nothing can be stranded, so one step is enough.
       setConfirm({
         title: `Delete “${vehicle.name}”?`,
-        message: "This vehicle has no fill-ups recorded against it, so nothing else is affected.",
+        message: described.hasDependents
+          ? `${described.message} Archiving keeps everything and just hides the vehicle from the picker.`
+          : described.message,
         confirmLabel: "Delete",
         destructive: true,
         onConfirm: performDelete,
+        ...(described.hasDependents
+          ? {
+              alternative: {
+                label: "Archive instead",
+                onPress: () => {
+                  setVehicleArchived(vehicle.id, true);
+                  setConfirm(null);
+                },
+              },
+            }
+          : {}),
       });
     },
-    [fillUpCounts, deleteFillUpsForVehicle, deleteVehicle, setVehicleArchived],
+    [
+      fillUpCounts,
+      trips,
+      maintenanceReminders,
+      maintenanceRecords,
+      deleteFillUpsForVehicle,
+      deleteVehicle,
+      setVehicleArchived,
+    ],
   );
 
   const toggleArchive = useCallback(
@@ -1923,7 +1933,25 @@ export default function SettingsScreen() {
         // vehicle has not been created yet is worse than a vehicle with no
         // fill-ups, and a failed settings write would leave orphaned records
         // behind.
-        if (found.settings) await mergeAllSettings(found.settings);
+        if (found.settings) {
+          // Device-only dependents ride along with the merge settings for
+          // the same reason device-only fill-ups ride along below: their
+          // vehicle exists on this device, so a merge displays them, and a
+          // replace (which never sees them) would strand them again.
+          const settingsToMerge = {
+            ...found.settings,
+            maintenanceReminders: [
+              ...found.settings.maintenanceReminders,
+              ...found.deviceOnlyReminders,
+            ],
+            maintenanceRecords: [
+              ...found.settings.maintenanceRecords,
+              ...found.deviceOnlyRecords,
+            ],
+            trips: [...found.settings.trips, ...found.deviceOnlyTrips],
+          };
+          await mergeAllSettings(settingsToMerge);
+        }
         // Device-only fill-ups ride along with a merge — their vehicle exists
         // on this device, so a merge displays them — and are excluded from a
         // replace, whose settings block would strand them again.

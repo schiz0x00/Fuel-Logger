@@ -6,6 +6,7 @@ import { DecoIcon, iconName } from "@/components/stats-Deco";
 import { number } from "@/components/stats-utils";
 import { useMoney } from "@/hooks/useMoney";
 import type { FuelGrade } from "@/types";
+import { hasPrice, partitionPricedEntries } from "@/utils/pricedEntries";
 import { volumeLabel, type UnitSystem } from "@/utils/units";
 import { useTheme } from "@/theme";
 
@@ -73,11 +74,20 @@ function GradesImpl({
     );
   }
 
-  const ranked = [...grades].sort((a, b) => a.avgPricePerUnit - b.avgPricePerUnit);
+  // A grade whose fill-ups all lack a price reports an average of 0, which
+  // is no price at all — ranking it would crown it the cheapest for having
+  // no price recorded. It is listed below the priced grades, without a
+  // price, and the verdict is between priced grades only.
+  const { priced, unpriced } = partitionPricedEntries(grades);
+  const ranked = [...priced].sort((a, b) => a.avgPricePerUnit - b.avgPricePerUnit);
   const cheapest = ranked[0];
   const dearest = ranked[ranked.length - 1];
   const gap =
     cheapest === dearest ? 0 : dearest.avgPricePerUnit - cheapest.avgPricePerUnit;
+  const displayRows = [
+    ...ranked.map((grade, rank) => ({ grade, rank, priced: true })),
+    ...unpriced.map((grade) => ({ grade, rank: -1, priced: false })),
+  ];
 
   return (
     <Card>
@@ -87,16 +97,21 @@ function GradesImpl({
             Which grade costs you more?
           </Text>
           <Text style={[theme.type.caption, { color: theme.colors.textSecondary }]}>
-            Average unit price by grade, cheapest first
+            {ranked.length === 0
+              ? "No price recorded for these grades yet"
+              : "Average unit price by grade, cheapest first"}
           </Text>
         </View>
         <DecoIcon name={iconName("droplet")} size={18} color={theme.colors.textTertiary} />
       </View>
 
       <View style={styles.list}>
-        {ranked.map((grade, i) => {
-          const isCheapest = i === 0;
-          const isDearest = i === ranked.length - 1 && ranked.length > 1;
+        {displayRows.map((row, i) => {
+          const grade = row.grade;
+          const gradePriced = hasPrice(grade);
+          const isCheapest = gradePriced && row.rank === 0;
+          const isDearest =
+            gradePriced && row.rank === ranked.length - 1 && ranked.length > 1;
           return (
             <View
               key={grade.grade}
@@ -126,16 +141,22 @@ function GradesImpl({
                 style={styles.gradeValue}
                 accessible
                 accessibilityRole="text"
-                accessibilityLabel={`${GRADE_LABEL[grade.grade]}: ${formatUnit(
-                  grade.avgPricePerUnit,
-                )} per ${vol} across ${grade.count} fill-ups.${
-                  isCheapest ? " Cheapest." : isDearest ? " Most expensive." : ""
-                }`}
+                accessibilityLabel={
+                  gradePriced
+                    ? `${GRADE_LABEL[grade.grade]}: ${formatUnit(
+                        grade.avgPricePerUnit,
+                      )} per ${vol} across ${grade.count} fill-ups.${
+                        isCheapest ? " Cheapest." : isDearest ? " Most expensive." : ""
+                      }`
+                    : `${GRADE_LABEL[grade.grade]}: no price recorded across ${number(
+                        grade.count,
+                      )} fill-up${grade.count === 1 ? "" : "s"}.`
+                }
               >
                 <Text
                   style={[theme.type.callout, { color: theme.colors.text }]}
                 >
-                  {formatUnit(grade.avgPricePerUnit)}
+                  {gradePriced ? formatUnit(grade.avgPricePerUnit) : "no price recorded"}
                 </Text>
                 <Text
                   style={[
@@ -153,7 +174,9 @@ function GradesImpl({
                     ? "▼ cheapest"
                     : isDearest
                       ? "▲ highest"
-                      : `per ${vol}`}
+                      : gradePriced
+                        ? `per ${vol}`
+                        : `${number(grade.totalVolume, 1)} ${vol} bought`}
                 </Text>
               </View>
             </View>

@@ -68,23 +68,44 @@ export function StorageFailure() {
         setConfirm(null);
         setResetting(true);
         setResetError(null);
-        const resets: Promise<void>[] = [];
-        if (fuelFailed) resets.push(fuel.resetUnreadable());
-        if (settingsFailed) resets.push(settings.resetUnreadable());
-        // A rejected reset means the unreadable payload is still there:
-        // stop the spinner and say the delete did not happen, with the
-        // reason, instead of unblocking over defaults.
-        void Promise.all(resets).then(
-          () => setResetting(false),
-          (e: unknown) => {
-            setResetting(false);
-            setResetError(
-              e instanceof Error && e.message !== ""
-                ? e.message
-                : "The stored data could not be deleted.",
-            );
-          },
+        // Settled one by one, never as a Promise.all: one removal can
+        // succeed while the other rejects, and "nothing has been changed"
+        // would then be false about the half that was deleted. Each
+        // wrapper turns its own rejection into a result, so the message
+        // can name what was deleted and what could not be.
+        const attempts: { label: string; run: () => Promise<void> }[] = [];
+        if (fuelFailed) {
+          attempts.push({ label: "fill-up history", run: () => fuel.resetUnreadable() });
+        }
+        if (settingsFailed) {
+          attempts.push({ label: "settings", run: () => settings.resetUnreadable() });
+        }
+        const settled = attempts.map((attempt) =>
+          attempt.run().then(
+            () => ({ label: attempt.label, ok: true as const, reason: "" }),
+            (e: unknown) => ({
+              label: attempt.label,
+              ok: false as const,
+              reason:
+                e instanceof Error && e.message !== ""
+                  ? e.message
+                  : "the stored data could not be deleted",
+            }),
+          ),
         );
+        void Promise.all(settled).then((results) => {
+          setResetting(false);
+          const deleted = results.filter((r) => r.ok).map((r) => r.label);
+          const failedResults = results.filter((r) => !r.ok);
+          if (failedResults.length === 0) return;
+          const failedLabels = failedResults.map((r) => r.label).join(" and ");
+          const reasons = [...new Set(failedResults.map((r) => r.reason))].join(" ");
+          const deletedPart =
+            deleted.length > 0
+              ? `Start Fresh deleted your ${deleted.join(" and ")} on this device, but deletion of your ${failedLabels} failed, and the unreadable data is still on this device.`
+              : "Start Fresh did not delete the stored data, so nothing has been changed.";
+          setResetError(`${deletedPart} ${reasons}`);
+        });
       },
     });
   }, [fuel, fuelFailed, settings, settingsFailed]);
@@ -155,7 +176,7 @@ export function StorageFailure() {
 
         {resetError ? (
           <Txt variant="footnote" color="bad" center accessibilityRole="alert">
-            {`Start Fresh did not delete the stored data, so nothing has been changed. ${resetError}`}
+            {resetError}
           </Txt>
         ) : null}
 

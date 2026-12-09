@@ -229,6 +229,11 @@ export interface YearBucket {
  * Yearly spend, for the all-time view once monthly buckets stop being legible.
  * Reported per year rather than per month, so a bar still means "a year's
  * worth of fuel" instead of being squeezed into an unreadable sliver.
+ *
+ * Contiguous, like `bucketByMonth`'s months: every year between the first
+ * and the last record gets a bucket, empty where nothing was spent, so a
+ * gap year is drawn as a gap instead of making the neighbouring years
+ * look adjacent.
  */
 export function bucketByYear(chain: DerivedFillUp[]): YearBucket[] {
   const map = new Map<string, YearBucket>();
@@ -241,7 +246,66 @@ export function bucketByYear(chain: DerivedFillUp[]): YearBucket[] {
     bucket.count += 1;
     map.set(key, bucket);
   }
-  return [...map.values()].sort((a, b) => Number(a.key) - Number(b.key));
+  if (map.size === 0) return [];
+  const years = [...map.keys()].map(Number);
+  const first = Math.min(...years);
+  const last = Math.max(...years);
+  const out: YearBucket[] = [];
+  for (let year = first; year <= last; year++) {
+    const key = String(year);
+    out.push(map.get(key) ?? { key, label: key, cost: 0, count: 0 });
+  }
+  return out;
+}
+
+/**
+ * The cost buckets to draw: leading and trailing empties dropped, the
+ * empties between real buckets kept.
+ *
+ * `bucketByMonth` fills its whole window, and a bounded range's window is
+ * wider than the history in it — the empty months at either end are the
+ * window's, not the driver's. Filtering every empty bucket instead would
+ * draw January and June as neighbours and hide a five-month gap behind
+ * two adjacent bars, which is the lie the filled buckets exist to stop.
+ */
+export function trimEmptyBuckets<T extends { count: number }>(
+  buckets: readonly T[],
+): T[] {
+  let start = 0;
+  while (start < buckets.length && buckets[start].count === 0) start += 1;
+  let end = buckets.length;
+  while (end > start && buckets[end - 1].count === 0) end -= 1;
+  return buckets.slice(start, end);
+}
+
+/**
+ * Why the full tank at `index` in `chain` has no distance behind it.
+ *
+ * Three different facts arrive at the same null, and naming the wrong one
+ * misleads: the chain's first full tank has nothing before it; a tank
+ * that closed an odometer reset is measured from the reset reading, so
+ * the span behind it ends at a reading that went backwards; anything
+ * else had too little distance since the previous full tank to measure.
+ * Calling all three "the first full tank" sent the user looking for a
+ * missing earlier record on tanks that closed a reset.
+ *
+ * The chain is the derived whole history, not a range slice: a slice's
+ * first tank may well have a distance measured from before the range,
+ * and only the whole chain knows whether a tank is its first.
+ */
+export function describeMissingDistance(
+  chain: DerivedFillUp[],
+  index: number,
+): string {
+  const entry = chain[index];
+  if (entry?.anomalyReason === "odometer_reset") {
+    return "This tank closed an odometer reset, so it is measured from the reset and has no distance behind it";
+  }
+  const firstFullIndex = chain.findIndex((d) => d.isFullTank);
+  if (index === firstFullIndex) {
+    return "The first full tank has no distance behind it";
+  }
+  return "The distance since the previous full tank was too small to measure";
 }
 
 // Plain-number formatters are built once at module scope. Constructing an Intl

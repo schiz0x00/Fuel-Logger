@@ -105,10 +105,19 @@ export function computeForecast(
   // "average price" and the station table use. The keypad's unit price was
   // used here, so a user who accepted receipt totals got a forecast priced
   // off numbers the rest of the app does not show.
-  const priceWeight = volumes.reduce((a, b) => a + b, 0);
+  //
+  // A full tank with no usable price — an imported fill-up with no price —
+  // is not a free fill-up, so it stays out of this average's numerator and
+  // weight alike; otherwise it halves the estimated cost on the forecast
+  // card and in the reminder notification. It stays in the volume average
+  // above: the fuel was bought whether or not its price was recorded.
+  const pricedFullTanks = fullTanks.filter(
+    (d) => d.effectivePricePerUnit > 0,
+  );
+  const priceWeight = pricedFullTanks.reduce((a, d) => a + d.volume, 0);
   const avgPricePerUnit =
     priceWeight > 0
-      ? fullTanks.reduce(
+      ? pricedFullTanks.reduce(
           (s, d) => s + d.effectivePricePerUnit * d.volume,
           0,
         ) / priceWeight

@@ -1,5 +1,6 @@
 import type { DerivedFillUp } from "@/utils/analytics";
 import { FUEL_TYPES, type FuelType } from "@/types";
+import { formatNumber } from "@/utils/localeNumber";
 
 /**
  * CO2 estimates.
@@ -100,10 +101,10 @@ export function totalCo2Kg(rows: DerivedFillUp[], kgPerLitre = 2.31): number {
 }
 
 export function formatCo2(kg: number): string {
-  if (kg >= 1000) return `${(kg / 1000).toFixed(1)} t`;
-  if (kg >= 100) return `${Math.round(kg)} kg`;
-  if (kg >= 10) return `${kg.toFixed(0)} kg`;
-  return `${kg.toFixed(1)} kg`;
+  if (kg >= 1000) return `${formatNumber(kg / 1000, 1)} t`;
+  if (kg >= 100) return `${formatNumber(kg, 0)} kg`;
+  if (kg >= 10) return `${formatNumber(kg, 0)} kg`;
+  return `${formatNumber(kg, 1)} kg`;
 }
 
 /** Mature trees absorb roughly 21 kg CO2 a year; a rough, honest comparison. */

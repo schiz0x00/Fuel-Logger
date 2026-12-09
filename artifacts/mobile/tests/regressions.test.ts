@@ -262,13 +262,22 @@ test("the log form and the dashboard measure against the same baseline", () => {
       f({ odometer: 600, date: "2026-02-01" }),
       f({ odometer: 900, date: "2026-02-15" }),
       f({ odometer: 1200, date: "2026-03-01" }),
+      f({ odometer: 1500, date: "2026-03-15" }),
+      f({ odometer: 1800, date: "2026-04-01" }),
+      // Six steady 30-mpg tanks, then a genuinely implausible one: 300
+      // miles on 40 gallons is 7.5 mpg, far enough from the vehicle's own
+      // history to be flagged — so the trusted figures below prove the
+      // anomaly was excluded, not merely that something was computed.
+      f({ odometer: 2100, volume: 40, date: "2026-04-15" }),
     ],
     "imperial",
   );
+  assert.equal(chain[chain.length - 1].anomalyReason, "history", "setup: the implausible tank is flagged");
   const average = trustedAverageEfficiency(chain, "imperial");
   const gap = trustedAverageFillDistance(chain);
-  assert.ok(average !== null, "four trustworthy readings is a history");
+  assert.ok(average !== null, "the steady tanks are a history");
   assert.ok(gap !== null, "and a usual tank range");
+  assert.equal(average, 30, "the trusted average is exactly the steady figure");
   assert.equal(gap, 300, "the typical distance between full tanks");
 });
 

@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Fuel Logger** — last updated 28 September 2026
+**Fuel Logger** — last updated 10 December 2026
 
 ## The short version
 

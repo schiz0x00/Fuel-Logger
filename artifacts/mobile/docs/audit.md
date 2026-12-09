@@ -106,15 +106,20 @@ verified to fail when the cascade is removed.
 
 §J listed twenty-six tasks. Every confirmed defect is fixed, every rule §D
 said was missing now has an explicit definition, and the cheap
-differentiators shipped. **Five of §J's tasks were deliberately not built**,
-along with one §G UX gap that was never on the roadmap at all.
+differentiators shipped. **Three of §J's tasks were deliberately not
+built**, along with nothing else from the earlier list: the three scope
+decisions recorded below as not built at the time — T-18, the form
+extraction (T-11), and the import file picker — have since been built, and
+are recorded here as built so the earlier reasoning is not mistaken for the
+current state.
 
 An earlier version of this section said three. That was wrong, and it was
 wrong in the direction that flatters: **T-18 (CSV import) and the real
-half of T-11 (the form extraction) were also not built**, and both are
+half of T-11 (the form extraction) were also not built**, and both were
 recorded below with the rest. The distinction that matters is not "was it
 built" — it is *why not*, because three of these are deliberate product
-positions and three are scope decisions that a person should confirm.
+positions. The other three are no longer in either category: they are
+built, and are recorded under "Built since" below.
 
 **Deliberately not built — a product position, not a gap in the work:**
 
@@ -131,40 +136,50 @@ positions and three are scope decisions that a person should confirm.
   properly, but it is a fortnight of work that should follow the
   corrections rather than precede them.
 
-**Not built — a scope decision that should be confirmed:**
+**Built since — the scope decisions that were confirmed and done:**
 
-- **T-18, CSV import.** The largest competitive gap that needs no backend,
-  and the audit called it out as such: the app exports a 21-column CSV with
-  explicit unit and currency columns, and it can only import its own JSON.
-  A user migrating from Fuelio, Drivvo or aCar has no way in. The parsing
-  and validation infrastructure already exists in `utils/dataValidation.ts`
-  and the column contract already exists in `utils/csv.ts` — the export
-  half is done and tested, and only the reader is missing.
-  *Why it was not built:* it is the highest-risk data path in the app.
-  Import semantics decide what happens to a user's existing history, and
-  the audit's own rule is that this must be sequenced carefully, not
-  batched with other work. It was deliberately left out of a remediation
-  pass whose scope was defects. **This is the first thing to build next.**
-- **T-11, the form extraction — half done.** `components/ConfirmDialog.tsx`
-  was extracted and adopted everywhere (T-05), and the locale-number fix
-  reached every form. But `components/form.tsx` does not exist:
-  `Field` is still implemented four times — in `app/log.tsx`,
-  `app/trip.tsx`, `app/vehicle.tsx` and `app/maintenance.tsx` —
-  `FieldGroup` and `FieldRow` twice each (`app/log.tsx` and
-  `app/trip.tsx`), and `FieldLabel`, `Note`, `Checkbox` and `Chip` only
-  in `app/log.tsx`. The audit called this "a move, not a rewrite", and it
-  remains a move that has not been made.
-  *Why it was not built:* it touches four of the largest files in the
-  codebase, and doing it inside a defect-fixing pass would have mixed a
-  structural move with behavioural changes — which is exactly how a
-  "no logic changes" refactor starts producing logic changes.
-- **The file picker for import** — a §G finding rather than a §J task, and
-  so the one item here that was never on the roadmap at all. The import
-  sheet says so in the app: *"This
-  build cannot open the system file picker, so a backup has to be pasted
-  in."* It is paste-only, which `docs/PRIVACY.md` describes accurately, but
-  it is high friction on a phone and a hard blocker for anyone with 500
-  records. `expo-file-system` is already a dependency.
+- **T-18, CSV import — built.** `utils/csvImport.ts` is a pure reader
+  (`parseCsvTable`, `parseFuelCsv`) that round-trips the app's own 21-column
+  export, detects the delimiter and each column's decimal separator from the
+  file itself rather than from the device locale, reads calendar dates
+  without constructing a `Date` (day/month order is detected from the file),
+  detects and converts stated units, gives rows deterministic ids, and skips
+  rows that duplicate the existing history or repeat within the file. It
+  also splits sectioned, Fuelio-style files that carry several tables in one
+  file, and takes only the fill-up table. It is wired into the import sheet
+  in `app/(tabs)/settings.tsx`, where a review step shows how the file was
+  read — mapped and ignored columns, delimiter, unit sources and date order,
+  counts, rejected rows and a preview — before anything is written; a CSV
+  only ever merges, never replaces. How it is tested:
+  `tests/csvImport.test.ts` (the round trip, detection, sectioned files and
+  duplicate skipping) and `tests/import-flow.test.ts` (routing by content,
+  and the export → detect → import → re-import flow). The limits are part of
+  the record: it is tested against the app's own export and against
+  synthetic files modelled on other apps' formats, it has **not** been
+  verified against real exports from Fuelio, Drivvo or aCar, and it reads
+  UTF-8 text only.
+- **T-11, the form extraction — built.** `components/form.tsx` now holds the
+  form primitives: the sheet family (`Field`, `FieldGroup`, `FieldRow`,
+  `FieldLabel`, `Note`, `Checkbox`, `Chip`, `InlineAction`, `Decorative`)
+  used by `app/log.tsx` and `app/trip.tsx`, and the grouped family
+  (`FormGroup`, `ActionRow`, `StackedField`, `Glyph`, and the `sym` /
+  `groupSurface` helpers) used by `app/vehicle.tsx` and
+  `app/maintenance.tsx`. How it is tested: `tests/form-primitives.test.ts`
+  reads the four screens' source and fails if any of them declares a local
+  copy of a listed primitive again. One copy remains, and is recorded rather
+  than smoothed over: `SheetBar` is still defined separately in
+  `app/log.tsx` and `app/trip.tsx` — the two screens that use it — and is not
+  exported from `components/form.tsx` or covered by that test.
+- **The file picker for import — built.** `utils/pickTextFile.ts` opens a
+  file input on web and `expo-file-system`'s `File.pickFileAsync` (any
+  MIME type, refused above 25 MB before any read) on native; pasting the
+  file's contents into the import sheet remains as a fallback. The picked
+  text is routed by its content — `utils/importSource.ts` decides backup or
+  CSV — and shown for review before anything is written. The privacy text
+  was updated to match (`legal/content.ts`). How it is tested: the routing
+  and review flow are covered by `tests/import-flow.test.ts`; the picker
+  itself is platform code with no Node test, and the native picker has not
+  been verified on a device (see "Second pass" below).
 
 **Also not done, and not recommended:**
 
@@ -175,10 +190,143 @@ positions and three are scope decisions that a person should confirm.
 - A rewrite — the evidence does not support one, and every confirmed defect
   turned out to be a local change to already well-factored code.
 
-**What that leaves on the table, stated plainly:** the app cannot yet import
-the CSV it exports, cannot accept a file without a copy-paste, and still
-has four copies of its form field. None of those are correctness defects.
-All three are the cost of having fixed the defects first.
+**What that leaves on the table, stated plainly:** the app still has no
+home-screen widget, no cloud sync and no localised UI strings — the three
+deliberate product positions above — and the CSV reader's limits (no real
+exports from other apps yet, UTF-8 text only) are the honest cost of the
+import path that now exists. The import sheet no longer needs a paste, and
+the form field is no longer implemented four times. None of the remaining
+items are correctness defects. They are the cost of having fixed the
+defects first.
+
+### Second pass
+
+A second pass over the fixes found a further set of defects — not new
+features missing, and not the findings above re-opened, but the same shapes
+the first audit had already named, recurring at places the first fixes had
+not reached. Three patterns account for most of the table below.
+
+The first is the one this document made familiar: **a fix applied at one
+call site and not its twins.** F-02's fix reached `computeStats` and not the
+forecast; F-04's cascade reached Settings and not the vehicle screen. The
+second pass found the same shape in the unknown-id CREATE forms (S-C9: the
+vehicle, trip and maintenance screens each opened a create form for an id
+that existed but was not theirs), in vehicle deletion leaving its trips,
+reminders and service records behind in storage (S-B13, where the fill-ups
+had been cascaded and the rest had not), and in validation that existed on
+one form and not another (tank size on `app/vehicle.tsx`, dates and month
+intervals on `app/maintenance.tsx`).
+
+The second is **a rule that existed in two places, or in one place with an
+edge the other place did not share.** "Your usual" had been unified, but the
+current odometer was still the maximum reading ever recorded rather than the
+latest (S-D1); station summaries split case variants that the price history
+merged (S-A9); grade prices bypassed `effectivePricePerUnit` (S-A7); and
+numbers reached messages through `toFixed`/`String` at the edges of screens
+that elsewhere went through the locale formatter (S-C5, S-D4, S-A10).
+
+The third is the read path being **trusted more than the write path**. The
+write side had validation, per-key error reporting and a debounced queue;
+the load side could fail and then be overwritten by the next write, records
+could be dropped while loading without being reported, and a web tab could
+close with a debounced write unflushed (S-B1, S-B2, S-B4). The load path now
+blocks instead of trusting: `components/StorageFailure.tsx` replaces the
+navigator while a load has failed, mutating nothing until the data can be
+read again or is deleted on purpose.
+
+Most of the pure logic behind the screen fixes was extracted into small
+modules so it could be pinned in plain Node — `utils/settingsOps.ts`,
+`utils/reminderSchedule.ts`, `utils/displayRules.ts`, `utils/formRules.ts`
+and `utils/importSource.ts` — and each fixed item below carries a regression
+test in the new files (`tests/data-fixes.test.ts`, `tests/domain-fixes.test.ts`,
+`tests/forms-fixes.test.ts`, `tests/ui-fixes.test.ts`) where the logic is
+pure. The fixes that are only reachable through a screen (a dialog that
+offers the wrong vehicles, a chip that does not apply a grade) are recorded
+with their screen; the source-reading guards (`tests/imports.test.ts`,
+`tests/icons.test.ts`, `tests/form-primitives.test.ts`) cover the structural
+ones. IDs keep the second pass's own letters, prefixed "S-".
+
+| ID | What was wrong | Where it was fixed |
+| --- | --- | --- |
+| S-C1 | An invalid Total blocked Save with no visible error | `app/log.tsx` |
+| S-C2 | The total-override acknowledgement survived editing the total itself | `app/log.tsx` |
+| S-C3 | Tapping a station chip did not apply that station's known grade | `utils/formRules.ts` (`soleGradeForStation`), `app/log.tsx` |
+| S-C4 | Editing another vehicle's fill-up previewed and validated against the active vehicle | `app/log.tsx` |
+| S-C5 | A number in an error message bypassed the locale formatter | `app/log.tsx` |
+| S-C6 | A non-numeric tank size silently erased the stored tank size | `utils/formRules.ts` (`tankSizeInputInvalid`), `app/vehicle.tsx` |
+| S-C7 | Delete Vehicle could run before the fill-up history had loaded | `app/vehicle.tsx` |
+| S-C8 | Typed edits in the vehicle form were discarded silently | `app/vehicle.tsx` |
+| S-C9 | A present-but-unknown id opened a CREATE form | `app/vehicle.tsx`, `app/trip.tsx`, `app/maintenance.tsx` |
+| S-C10 | Impossible maintenance dates were accepted | `utils/formRules.ts` (`maintenanceDateError`), `app/maintenance.tsx` |
+| S-C11 | Fractional month intervals were accepted | `utils/formRules.ts` (`intervalMonthsError`), `app/maintenance.tsx` |
+| S-C12 | A service-history record could not be deleted on web | `app/maintenance.tsx` (shared `confirmDestructive`) |
+| S-C13 | The service-date hint's "Reads as …" branch was unreachable | `app/maintenance.tsx` |
+| S-C14 | "REMOVE REMINDER" deleted on a single tap | `app/maintenance.tsx` |
+| S-C15 | The no-active-vehicle state had no way out on screen | `app/trip.tsx` |
+| S-C16 | An unknown legal doc param silently showed the Privacy document | `app/legal/[doc].tsx` |
+| S-D1 | The dashboard's "current odometer" was the maximum reading ever recorded | `utils/displayRules.ts` (`latestOdometer`), `app/(tabs)/index.tsx` |
+| S-D2 | An odometer reset was shown to the user as a wrong reading | `utils/displayRules.ts` (`isOdometerResetReading`, `isSuspiciousReading`) |
+| S-D3 | An unknown next fill-up date was drawn in the "good" tone | `utils/displayRules.ts` (`forecastTone`), `components/ForecastCard.tsx` |
+| S-D4 | Trip economy was formatted with `toFixed(1)` | `app/(tabs)/trips.tsx` |
+| S-D5 | The budget spent figure went stale across a month boundary | `utils/displayRules.ts` (`currentMonthKey`), `components/BudgetCard.tsx` |
+| S-D6 | The lifetime caption contradicted the value after exactly one measured tank | `utils/displayRules.ts` (`bestEconomyCaption`), `components/LifetimeSummaryCard.tsx` |
+| S-D7 | A future-dated latest fill-up was described wrongly | `utils/displayRules.ts` (`isFutureCalendarDate`), `app/(tabs)/index.tsx` |
+| S-D8 | The history CSV export could be started twice concurrently | `app/(tabs)/history.tsx` |
+| S-D9 | The cost-by-month chart could be empty while the spend stat beside it was not | `components/stats-utils.ts` (`costBarWindow`), `app/(tabs)/stats.tsx` |
+| S-D10 | "Now" on Stats was frozen at mount | `app/(tabs)/stats.tsx` (`isSameLocalDay` refresh) |
+| S-D11 | The lifetime-average reference line silently disappeared | `utils/displayRules.ts` (`chartDomain`), `components/charts.tsx` |
+| S-D12 | A "?" glyph on Android and web in the grades card | `components/stats-Grades.tsx` |
+| S-D13 | The Reattach dialog offered archived vehicles | `components/ReattachDialog.tsx`, `app/(tabs)/settings.tsx` |
+| S-D14 | The stored budget was rounded on remount | `utils/displayRules.ts` (`budgetSeedDigits`), `app/(tabs)/settings.tsx` |
+| S-D15 | The dashboard did not surface the new read warning | `app/(tabs)/index.tsx`, `utils/storage.ts` (`reportReadWarning`) |
+| S-D16 | "Export Fill-Up History" exported only the active vehicle without saying so | `app/(tabs)/settings.tsx` |
+| S-D17 | Future-dated entries were cut off at four with no "and N more" | `components/stats-DataQuality.tsx` |
+| S-B1 | A failed READ was followed by writes that destroyed the data the read could not hand back | `utils/storage.ts`, `context/FuelContext.tsx`, `context/SettingsContext.tsx`, `components/StorageFailure.tsx`, `app/_layout.tsx` |
+| S-B2 | The web build never flushed debounced writes when the tab closed | `utils/storage.ts` (`pagehide` / visibility flush) |
+| S-B3 | One bad OPTIONAL vehicle field still deleted the whole vehicle | `utils/dataValidation.ts` (normalisation with report) |
+| S-B4 | Records dropped while LOADING were dropped silently | `utils/dataValidation.ts`, `context/FuelContext.tsx`, `context/SettingsContext.tsx` |
+| S-B5 | Imported settings could keep an `activeVehicleId` naming no vehicle | `utils/dataValidation.ts` |
+| S-B6 | Numbers did not round-trip in locales with non-Latin digits or separators | `utils/localeNumber.ts` |
+| S-B7 | A reminder whose lead time had already passed was never scheduled | `utils/reminderSchedule.ts` (`reminderFireDate`) |
+| S-B8 | Dates outside fill-ups were not validated | `utils/dataValidation.ts` |
+| S-B9 | `parseBackup` judged fill-ups against the BACKUP's vehicles only | `utils/dataValidation.ts` (`parseBackup`) |
+| S-B10 | Duplicate ids inside one payload were all kept | `utils/dataValidation.ts` |
+| S-B11 | A successful write to one key cleared the error of a failed write to the other | `utils/storage.ts` (per-key write failures) |
+| S-B12 | The CSV formula guard missed leading whitespace | `utils/csv.ts` |
+| S-B13 | Deleting a vehicle left its trips, reminders and service records in storage forever | `utils/settingsOps.ts` (`removeVehicle`) |
+| S-B14 | Archiving the active vehicle left it active | `utils/settingsOps.ts` (`setVehicleArchivedIn`) |
+| S-B15 | Merging a backup into a brand-new device kept the device's default units and currency | `utils/settingsOps.ts` (`mergeSettings`) |
+| S-A1 | Lifetime distance was wrong or zero after an odometer reset/rollover | `utils/analytics.ts` (`trackedDistance`) |
+| S-A3 | The calendar trigger of a maintenance reminder was ignored by the dashboard | `utils/analytics.ts` (`evaluateReminders`) |
+| S-A4 | `trustedAverageFillDistance` doubled the gap across an anomalous tank and lost the gap after a reset | `utils/analytics.ts` (`trustedAverageFillDistance`) |
+| S-A5 | The fuel-level estimate trusted an anomalous last interval | `utils/forecast.ts` |
+| S-A6 | A future-dated latest fill-up reported "0 days since" | `utils/analytics.ts` |
+| S-A7 | `summariseGrades` bypassed `effectivePricePerUnit` | `utils/analytics.ts` (`summariseGrades`) |
+| S-A8 | Metric best/worst efficiency were swapped | `utils/analytics.ts` (`computeStats`) |
+| S-A9 | Station summaries split case variants that `stationPriceHistory` merges | `utils/analytics.ts` (`summariseStations`) |
+| S-A10 | `describeTrend` printed the baseline with `toFixed` | `components/stats-utils.ts` (`describeTrend`) |
+| S-A11 | Hybrid CO₂ factor | `utils/co2.ts` (`getEmissionFactor`) |
+| S-A12 | `guessUnitSystemFromLocale` read only the LAST subtag | `utils/units.ts` (`guessUnitSystemFromLocale`) |
+
+**Open design questions, deliberately not changed.** Two findings from this
+pass were left as decisions rather than fixed. First, the price chart plots
+partial fill-ups — each at the price actually paid for that fill — while the
+average-price statistic (`computeStats.avgPricePerUnit`) counts full tanks
+only; whether the chart and the stat beside it should describe the same
+population is undecided. Second, `components/stats-utils.ts`'s `sliceRange`
+comment says the first fill-up in a range has no economy figure, there being
+no tank in range to measure it against — but a filtered range keeps the
+first in-range tank's figure, measured from a full tank before the range.
+Whether the comment or the behaviour is the rule is likewise open. Neither
+is hidden: both are recorded here and in the README so the next person to
+touch either place has to decide on purpose.
+
+**Not verified on a device in this pass.** The native file picker
+(`File.pickFileAsync` on iOS and Android), the storage-failure screen on a
+real device, notification scheduling, and the iOS/Android layout of the
+changed screens still need hardware: the automated end-to-end suite covers
+the web build only. The same applies to the CSV reader against real exports
+from other apps (see T-18 above).
 
 ### Layout and safe areas (follow-up pass)
 

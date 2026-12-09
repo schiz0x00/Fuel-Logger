@@ -36,7 +36,7 @@ import {
   type UnitSystem,
 } from "@/utils/units";
 import { confirmDestructive } from "@/utils/confirm";
-import { intervalMonthsError, maintenanceDateError } from "@/utils/formRules";
+import { intervalMonthsError, maintenanceDateError, serviceOdometerWarning } from "@/utils/formRules";
 import { useDismiss } from "@/hooks/useDismiss";
 import { formatPlain } from "@/utils/intl";
 
@@ -751,6 +751,42 @@ export default function MaintenanceScreen() {
     targetReminder,
   ]);
 
+  /**
+   * A non-blocking warning for an implausible service odometer, in the
+   * reminder's own unit — the unit the entered reading will be stored in.
+   * Saving stays allowed: a dropped digit is far more likely than a car
+   * that travelled backwards, but only the person standing at the car can
+   * be sure, so the note says what saving will do instead of refusing.
+   */
+  const serviceOdometerWarn = useMemo(() => {
+    if (targetReminder === null) return null;
+    const entered = parseLocalizedNumber(serviceOdometer);
+    if (entered === null) return null;
+    return serviceOdometerWarning({
+      enteredOdometer: convertDistance(entered, unitSystem, targetReminder.unitSystem),
+      previousServiceOdometer: targetReminder.lastServiceOdometer,
+      latestOdometer:
+        latestOdometer === null
+          ? null
+          : convertDistance(latestOdometer, unitSystem, targetReminder.unitSystem),
+      intervalDistance: targetReminder.intervalDistance,
+    });
+  }, [targetReminder, serviceOdometer, unitSystem, latestOdometer]);
+
+  const serviceOdometerHint = useMemo(() => {
+    if (serviceOdometerWarn !== null && targetReminder !== null) {
+      if (serviceOdometerWarn === "below-previous") {
+        return `Lower than the last service reading of ${formatNumber(Math.round(targetReminder.lastServiceOdometer))} ${distanceLabel(targetReminder.unitSystem)}. Saving restarts the ${targetReminder.name} reminder from there, so it will show as overdue again — check for a dropped digit.`;
+      }
+      return `More than one service interval (${formatNumber(Math.round(targetReminder.intervalDistance))} ${distanceLabel(targetReminder.unitSystem)}) beyond your latest fill-up reading. Saving restarts the ${targetReminder.name} reminder from there.`;
+    }
+    return reminderUnitDiffers
+      ? `Entered in ${distFull}, saved as ${distanceLabel(
+          targetReminder?.unitSystem ?? unitSystem,
+        )} because the ${targetReminder?.name} reminder is measured that way.`
+      : undefined;
+  }, [serviceOdometerWarn, targetReminder, reminderUnitDiffers, distFull, unitSystem]);
+
   // ── actions ──────────────────────────────────────────────────────────────
 
   const handleSaveReminder = () => {
@@ -1258,13 +1294,7 @@ export default function MaintenanceScreen() {
                 }
                 keyboardType="numeric"
                 error={serviceErrors.odometer}
-                hint={
-                  reminderUnitDiffers
-                    ? `Entered in ${distFull}, saved as ${distanceLabel(
-                        targetReminder?.unitSystem ?? unitSystem,
-                      )} because the ${targetReminder?.name} reminder is measured that way.`
-                    : undefined
-                }
+                hint={serviceOdometerHint}
                 inputRef={costRef}
                 nextRef={vendorRef}
                 onBlur={() => setServiceTouched(true)}

@@ -15,7 +15,7 @@ import { useSettings } from "@/context/SettingsContext";
 import { useMoney } from "@/hooks/useMoney";
 import { currencySymbol } from "@/utils/currency";
 import type { UnitSystem } from "@/utils/units";
-import { distanceLabel, efficiencyLabel, priceLabel, volumeLabel } from "@/utils/units";
+import { distanceFullLabel, distanceLabel, efficiencyLabel, priceLabel, volumeLabel } from "@/utils/units";
 import { formatNumber } from "@/utils/localeNumber";
 import { useTheme } from "@/theme";
 
@@ -111,14 +111,14 @@ export default function OnboardingScreen() {
             <Txt variant="title1">Know what your car really costs</Txt>
             <Txt variant="body" color="textSecondary">
               Log a fill-up in a few seconds. Fuel Logger works out your real
-              fuel economy, what you spend per mile, and when the next one is
-              due.
+              fuel economy, what you spend per {distanceFullLabel(units)}, and
+              when the next one is due.
             </Txt>
 
             <View style={styles.points}>
               {[
                 ["economy", "Real fuel economy, measured tank to tank"],
-                ["money", "Cost per mile, monthly and lifetime"],
+                ["money", `Cost per ${distanceFullLabel(units)}, monthly and lifetime`],
                 ["service", "Service history and reminders"],
               ].map(([icon, text]) => (
                 <View key={text} style={styles.point}>
@@ -173,8 +173,8 @@ export default function OnboardingScreen() {
                 </Txt>
               </Txt>
               <Txt variant="footnote" color="textSecondary">
-                {SAMPLE.volume} {volumeLabel(units)} at {formatUnit(SAMPLE.price)}
-                {priceLabel(units)} covering {SAMPLE.distance} {distanceLabel(units)}
+                {formatNumber(SAMPLE.volume, 1)} {volumeLabel(units)} at {formatUnit(SAMPLE.price)}
+                {priceLabel(units)} covering {formatNumber(SAMPLE.distance)} {distanceLabel(units)}
               </Txt>
             </View>
           </View>

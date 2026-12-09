@@ -1,7 +1,9 @@
 import type { FuelGrade } from "@/types";
+import { trustedAverageEfficiency, type DerivedFillUp } from "@/utils/analytics";
 import { isRealCalendarDate } from "@/utils/dataValidation";
 import { budgetSeedDigits } from "@/utils/displayRules";
 import { parseLocalizedNumber } from "@/utils/localeNumber";
+import type { UnitSystem } from "@/utils/units";
 
 /**
  * Pure validation rules shared by the entry forms, kept out of the screens
@@ -79,6 +81,146 @@ export function maintenanceDateError(raw: string): string | null {
  * the next service mid-month, so only whole months of at least 1 are valid.
  * Blank stays valid: it means no calendar trigger.
  */
+/**
+ * The preview's personal best and "your usual" over the fill-ups before the
+ * one being logged.
+ *
+ * Anomalous intervals are skipped for both. A flagged interval is usually a
+ * missed fill-up: counting it lifted the usual from 30 to about 37 mpg (so a
+ * normal tank read as "worse than your usual") and made its figure a personal
+ * best no real tank could beat. The usual is gated by
+ * `trustedAverageEfficiency` over this same before-pool, so the preview and
+ * the dashboard cannot disagree about what normal is, or about how much
+ * history it takes to have one.
+ */
+export function previewBestAndUsual(
+  pool: readonly DerivedFillUp[],
+  higher: boolean,
+  unitSystem: UnitSystem,
+): { bestBefore: number | null; averageBefore: number | null } {
+  let bestBefore: number | null = null;
+  for (const entry of pool) {
+    if (entry.isAnomaly || entry.efficiency === null) continue;
+    if (
+      bestBefore === null ||
+      (higher ? entry.efficiency > bestBefore : entry.efficiency < bestBefore)
+    ) {
+      bestBefore = entry.efficiency;
+    }
+  }
+  return {
+    bestBefore,
+    averageBefore: trustedAverageEfficiency([...pool], unitSystem),
+  };
+}
+
+/**
+ * The grade the fill-up form opens on.
+ *
+ * An edit seeds from the record alone: a fill-up with no grade recorded
+ * opens on "any", never on the vehicle's fuel type. Seeding an edit from the
+ * vehicle made the untouched form dirty, claimed a grade was recorded, and
+ * stamped diesel or E85 onto a record that never had one when any other
+ * change was saved. The vehicle default applies only to a new fill-up.
+ */
+export function seededGrade(
+  isEditing: boolean,
+  vehicleFuelType: string | undefined,
+  recordedGrade: FuelGrade | undefined,
+): "any" | FuelGrade {
+  if (recordedGrade !== undefined) return recordedGrade;
+  if (isEditing) return "any";
+  if (vehicleFuelType === "diesel") return "diesel";
+  if (vehicleFuelType === "e85") return "e85";
+  return "any";
+}
+
+/**
+ * What a stored fill-up total is seeded and compared at: two decimals, the
+ * way the field shows it. Comparing the seeded field against the raw stored
+ * total opened an imported 41.237 as edited, because the field can only
+ * display 41.24.
+ */
+export function fillUpTotalSeedValue(storedTotal: number): number {
+  const scale = 100;
+  return Math.round(storedTotal * scale) / scale;
+}
+
+/**
+ * How a stored amount of money must be seeded into a form, and the value
+ * that seed actually represents — the trip cost's version of `tankSizeSeed`.
+ *
+ * Seeding at a fixed two decimals rounds a stored 10.999 to "11.00":
+ * compared against the raw value the untouched form reads as edited, and
+ * saving it would silently store the rounded number. So the field shows the
+ * precision the value actually has, never below the currency's two decimals,
+ * and dirty compares against `value`, the rounded number the seed shows.
+ */
+export function moneySeed(value: number): { digits: number; value: number } {
+  const digits = budgetSeedDigits(value, 2);
+  const scale = 10 ** digits;
+  return { digits, value: Math.round(value * scale) / scale };
+}
+
+/**
+ * What to store for a money field that was seeded from a stored value.
+ *
+ * An untouched field still holds the seed — possibly a rounded display of a
+ * stored value carrying more decimals — so writing the parsed field back
+ * would replace the exact stored number with its rounded display. Untouched
+ * means the entered value is still the seed value; anything else stores the
+ * effective value the form computed.
+ */
+export function storedMoneyValue(
+  storedValue: number | undefined,
+  enteredValue: number | null,
+  seedValue: number | null,
+  effectiveValue: number | null,
+): number | undefined {
+  if (
+    storedValue !== undefined &&
+    enteredValue !== null &&
+    seedValue !== null &&
+    Math.abs(enteredValue - seedValue) < 1e-6
+  ) {
+    return storedValue;
+  }
+  return effectiveValue ?? undefined;
+}
+
+/**
+ * Whether a service odometer the user just typed cannot be right, so the
+ * form should warn (without blocking the save). All three readings must be
+ * in the same unit — the reminder's, which is the unit the entered value is
+ * converted into before it is stored.
+ *
+ * A dropped digit (4,500 for 45,000) sits below the previous service
+ * reading; accepting it silently reset the reminder to be forever tens of
+ * thousands overdue, on a record that cannot be edited afterwards. A reading
+ * more than one full interval beyond the latest fill-up reading is the same
+ * slip in the other direction.
+ */
+export function serviceOdometerWarning(args: {
+  enteredOdometer: number;
+  previousServiceOdometer?: number | null;
+  latestOdometer?: number | null;
+  intervalDistance?: number | null;
+}): "below-previous" | "beyond-latest" | null {
+  const { enteredOdometer, previousServiceOdometer, latestOdometer, intervalDistance } = args;
+  if (previousServiceOdometer != null && enteredOdometer < previousServiceOdometer) {
+    return "below-previous";
+  }
+  if (
+    latestOdometer != null &&
+    intervalDistance != null &&
+    intervalDistance > 0 &&
+    enteredOdometer > latestOdometer + intervalDistance
+  ) {
+    return "beyond-latest";
+  }
+  return null;
+}
+
 export function intervalMonthsError(raw: string): string | null {
   if (raw.trim() === "") return null;
   const months = parseLocalizedNumber(raw);

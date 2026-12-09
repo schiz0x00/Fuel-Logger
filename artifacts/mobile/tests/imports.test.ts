@@ -234,6 +234,13 @@ test("expo-file-system still declares pickFileAsync for picking an import file",
  * thing: it cannot prove the behaviour, but it does fail loudly the moment a
  * third call site is added without the cascade, which is the failure that
  * actually happened.
+ *
+ * So the scan walks the tree instead of reading a hard-coded list of files:
+ * a list (with a `continue` for a file that no longer contains the literal)
+ * passed silently when a third call site appeared, or a known one was
+ * renamed — the opposite of what this guard claims. Comments are stripped
+ * first, so a commented-out call neither counts as a call site nor hides a
+ * missing cascade behind a commented-out cascade.
  */
 console.log(
   "\nvehicle deletion — every call site must cascade to the fill-ups",
@@ -244,15 +251,115 @@ const VEHICLE_DELETE_CALL_SITES = [
   "app/vehicle.tsx",
 ];
 
-test("every screen that deletes a vehicle deletes its fill-ups too", () => {
-  for (const file of VEHICLE_DELETE_CALL_SITES) {
-    const source = readFileSync(resolve(APP_ROOT, file), "utf8");
-    if (!source.includes("deleteVehicle(")) continue;
-    assert.ok(
-      source.includes("deleteFillUpsForVehicle("),
-      `${file} deletes a vehicle without cascading to its fill-ups, which strands them`,
-    );
+/** Source with // and /* ... *\/ comments blanked, string contents kept. */
+function stripSourceComments(source: string): string {
+  let out = "";
+  let state: "code" | "line" | "block" | "single" | "double" | "template" = "code";
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i];
+    const next = i + 1 < source.length ? source[i + 1] : "";
+    if (state === "code") {
+      if (ch === "/" && next === "/") {
+        state = "line";
+        i++;
+      } else if (ch === "/" && next === "*") {
+        state = "block";
+        i++;
+      } else if (ch === "'") {
+        state = "single";
+        out += ch;
+      } else if (ch === '"') {
+        state = "double";
+        out += ch;
+      } else if (ch === "`") {
+        state = "template";
+        out += ch;
+      } else {
+        out += ch;
+      }
+    } else if (state === "line") {
+      if (ch === "\n") {
+        state = "code";
+        out += ch;
+      }
+    } else if (state === "block") {
+      if (ch === "*" && next === "/") {
+        state = "code";
+        i++;
+      } else if (ch === "\n") {
+        out += ch;
+      }
+    } else {
+      out += ch;
+      if (ch === "\\") {
+        if (i + 1 < source.length) {
+          out += source[i + 1];
+          i++;
+        }
+      } else if (
+        (state === "single" && ch === "'") ||
+        (state === "double" && ch === '"') ||
+        (state === "template" && ch === "`")
+      ) {
+        state = "code";
+      }
+    }
   }
+  return out;
+}
+
+function collectAppSourceFiles(dir: string, out: string[] = []): string[] {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) collectAppSourceFiles(full, out);
+    else if (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx")) out.push(full);
+  }
+  return out;
+}
+
+/**
+ * Whether the source CALLS deleteVehicle. Definitions are excluded
+ * precisely, not by file name: a `function deleteVehicle(` declaration is
+ * skipped, and the context's own definitions never match the call shape at
+ * all — the interface member is `deleteVehicle: (id: string) => void` (a
+ * colon, not a parenthesis, follows the name) and the implementation is a
+ * `useCallback` assigned to a const.
+ */
+function callsDeleteVehicle(code: string): boolean {
+  const callRe = /\bdeleteVehicle\s*\(/g;
+  let match: RegExpExecArray | null;
+  while ((match = callRe.exec(code)) !== null) {
+    const before = code.slice(0, match.index).trimEnd();
+    if (/\bfunction$/.test(before)) continue;
+    return true;
+  }
+  return false;
+}
+
+test("every screen that deletes a vehicle deletes its fill-ups too", () => {
+  const files = ["app", "components", "hooks", "context"].flatMap((root) =>
+    collectAppSourceFiles(resolve(APP_ROOT, root)),
+  );
+  assert.ok(files.length > 0, "the scan found no source files to look through");
+  const callSites: string[] = [];
+  for (const file of files) {
+    const code = stripSourceComments(readFileSync(file, "utf8"));
+    if (!callsDeleteVehicle(code)) continue;
+    const shown = file.slice(APP_ROOT.length + 1);
+    assert.ok(
+      /\bdeleteFillUpsForVehicle\s*\(/.test(code),
+      `${shown} deletes a vehicle without cascading to its fill-ups, which strands them`,
+    );
+    callSites.push(shown);
+  }
+  // The scan must not be able to pass vacuously: the two known call sites
+  // (Settings and the vehicle screen) have to be among what it found, so a
+  // third site added without the cascade fails in the loop above, and a
+  // rename that drops a known site fails here.
+  assert.ok(
+    callSites.length >= 2,
+    `scan found only ${callSites.length} deleteVehicle call site(s) (${callSites.join(", ") || "none"}); expected at least the two known ones`,
+  );
 });
 
 test("no screen promises a backup restore that the app cannot deliver", () => {

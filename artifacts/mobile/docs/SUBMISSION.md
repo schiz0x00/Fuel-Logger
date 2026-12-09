@@ -46,7 +46,10 @@ add later does not introduce a tracker.
 | --- | --- |
 | iOS notification usage string | Set, and it explains why: "Fuel Logger reminds you when a fill-up is due, based on your own refuelling history." |
 | iOS `ITSAppUsesNonExemptEncryption` | `false`. The app uses only standard OS crypto via HTTPS-free local storage, so it qualifies for the simplified export-compliance answer. |
-| iOS `UIBackgroundModes` | Empty. The app does no background work. |
+| iOS `UIBackgroundModes` | Empty. The app does no background work on iOS; the widget is redrawn only from a snapshot the app hands it while it is open. |
+| iOS `NSSupportsLiveActivities` | `true`, and **not by this app's choice**: the `expo-widgets` plugin writes it into `Info.plist` whenever it is installed and always adds a Live Activity to the widget bundle. Fuel Logger starts no Live Activity. If a reviewer asks, that is the answer; `NSSupportsLiveActivitiesFrequentUpdates` is `false` and no push entitlement is requested for it (`ExpoWidgets_EnablePushNotifications` is `false`). |
+| iOS App Group | `group.app.fuellogger.mobile`, added by the `expo-widgets` plugin to the app and to its widget extension so the app can hand the widget its summary. Nothing else is shared through it. |
+| Android widget | `react-native-android-widget` declares one non-exported widget receiver and a `BIND_REMOTEVIEWS`-protected service. No permission is added. The widget's background handler reads the app's own storage when the launcher asks for an update (every four hours at most). |
 | Android permissions | `[]` in `app.json`. `expo-notifications` contributes only what it needs via its config plugin. |
 | `SCHEDULE_EXACT_ALARM` | **Removed.** It was declared manually and the app schedules inexact date triggers, so it would have triggered a Play Console restricted-permission review with no benefit. |
 | Location | **Not requested, not declared.** `expo-location` has been removed from the app. |
@@ -63,6 +66,10 @@ add later does not introduce a tracker.
 | Submit | `eas submit --platform all --profile production` |
 | `appVersionSource` | `remote`, so CI and local builds agree. |
 | Hermes bytecode | Enabled by default; the production export was verified to produce a `.hbc`. |
+| Android native build | Verified locally: `expo prebuild --platform android` then `./gradlew assembleDebug -PreactNativeArchitectures=x86_64` with JDK 21 produces an APK containing the widget receiver, its provider XML and the four Inter fonts. The release variant (R8, signing) and running it on a device or emulator were **not** done here. |
+| Gradle heap | `plugins/withGradleHeap.js` sets `org.gradle.jvmargs` to 4 GB. With the template's 2 GB the build fails at `:app:mergeExtDexDebug` with `D8: java.lang.OutOfMemoryError` once `@expo/ui` (Jetpack Compose) is in the dependency graph. |
+| iOS native project | `expo prebuild --platform ios` generates the app and the `ExpoWidgetsTarget` extension (checked on Linux, without CocoaPods). It has **never been compiled**: that needs macOS or an EAS build. |
+| Dependency overrides | `pnpm-workspace.yaml` pins patched transitive dependencies. Each pin must stay inside the range its parent asks for: `@xmldom/xmldom` 0.9 under `@expo/plist` made iOS prebuild fail at the Info.plist step, and `decode-uri-component` 0.5 under `query-string` made `queryString.parse` throw. Both are now pinned to the patched release of the line the parent asks for. |
 
 ## 5. Review guidelines — the things that actually cause rejections
 
@@ -130,6 +137,26 @@ These are not guessable from the source and should be checked on hardware:
     the distance interval), return to the dashboard, and confirm it is
     shown as due/overdue there — the calendar trigger counts, not only the
     odometer. Then log the service and confirm the dashboard clears it.
+11. **The home-screen widget, on both platforms, in a development or
+    store build** (it does not exist in Expo Go — neither native module is
+    in Expo Go, and the widget code is guarded so the app still starts
+    there). On iOS the `expo-widgets` plugin adds a widget-extension
+    target (`ExpoWidgetsTarget`, bundle identifier
+    `app.fuellogger.mobile.ExpoWidgetsTarget`) sharing the App Group
+    `group.app.fuellogger.mobile`: the provisioning profile for the app
+    **and** for the extension must carry that App Group capability, or
+    the extension build and the snapshot handoff both fail — check this
+    in App Store Connect / the developer portal before the first test
+    build, not at submission. Then, on each platform: add the Fuel Logger
+    widget to the home screen (small and medium on iOS, the 3×2 cell —
+    resizable to 4×2 — on Android) and confirm it shows the active
+    vehicle's latest economy, last fill-up and next expected fill-up as a
+    calendar date; log a fill-up in the app and confirm the widget
+    updates without being removed and re-added; tap the widget and
+    confirm the fill-up form opens (with nothing logged yet, confirm it
+    opens the app instead); switch the device between light and dark and
+    confirm both renderings are legible; finally remove the widget and
+    confirm the app still runs normally.
 
 ## 7. Things deliberately not done
 

@@ -53,6 +53,7 @@ cd artifacts/mobile
 ../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/imports.test.ts
 ../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/regressions.test.ts
 ../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/ui-fixes.test.ts
+../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/widget-summary.test.ts
 ```
 
 They run in **plain Node** — no simulator, no device, no React Native
@@ -71,6 +72,7 @@ runtime. That is possible because the domain layer is pure.
 | `tests/imports.test.ts` | The deep imports the app depends on still exist in the installed packages. |
 | `tests/regressions.test.ts` | The defects the 2026 audit found, one test per defect, each naming the failure it pins down. |
 | `tests/ui-fixes.test.ts` | The second-pass display defects (`utils/displayRules.ts`): the current odometer after a reset, forecast tone, budget month, captions, and chart domains. |
+| `tests/widget-summary.test.ts` | The home-screen widget's ready-to-show strings (`utils/widgetSummary.ts`): empty and not-enough states, a suspicious latest reading, an odometer reset, and metric and imperial. |
 
 ## Architecture
 
@@ -86,7 +88,9 @@ artifacts/mobile/
                 displayRules, formRules and importSource. pickTextFile is the
                 one exception that touches the platform: it opens the system
                 file picker (a file input on web) and hands back text.
-  hooks/        Cross-cutting behaviour: reminders, money formatting
+  hooks/        Cross-cutting behaviour: reminders, money formatting, widget sync
+  widgets/      The home-screen widgets: android/ (react-native-android-widget) and
+                ios/ (expo-widgets), both rendering utils/widgetSummary.ts
   theme/        The design tokens and the light/dark palettes
   types/        The domain model
   tests/        The test suite
@@ -158,13 +162,9 @@ were new features are deliberately not all built — see the roadmap's own
 
 ### What was deliberately not built
 
-Three roadmap items remain unbuilt, and they are product positions rather
+Two roadmap items remain unbuilt, and they are product positions rather
 than gaps in the work:
 
-- **A home-screen widget (T-23)** — a native build surface, an App Group, a
-  widget extension, and a share extension. It is the only way to deliver the
-  app's own thesis — "log in seconds" — at the pump, so it is worth doing,
-  but it is a project rather than a task.
 - **Cloud sync (T-25)** — a product decision, not an engineering task. A
   backend reverses the app's strongest competitive claim and needs the
   privacy policy rewritten, so it should be decided by a person rather than
@@ -174,7 +174,7 @@ than gaps in the work:
   fortnight of work that should follow the corrections rather than precede
   them.
 
-Three items that used to be on this list are now built:
+Four items that used to be on this list are now built:
 
 - **CSV import (T-18)** — `utils/csvImport.ts` is a pure reader: it
   round-trips the app's own export, detects the delimiter and each column's
@@ -189,6 +189,36 @@ Three items that used to be on this list are now built:
   synthetic files modelled on other apps' formats, but it has **not** been
   verified against real exports from Fuelio, Drivvo or aCar, and it reads
   UTF-8 text only.
+- **A home-screen widget (T-23)** — both platforms render one summary,
+  `utils/widgetSummary.ts`: the active vehicle's latest fuel economy (its
+  usual instead when the latest reading is flagged suspicious), its last
+  fill-up, and the next fill-up — as a calendar date while it is still in
+  the future, and as "Fill-up due about now" once it is due or past, since
+  a projected date clamped to the day the summary was built would go
+  stale on a widget that may sit undrawn for days. Tapping the widget
+  opens the fill-up form; the empty state opens the app. Both platforms
+  are refreshed when the data changes and again when the app returns to
+  the foreground; Android (`react-native-android-widget`,
+  `widgets/android/`) is also refreshed by a background task handler
+  every four hours, while iOS (`expo-widgets`, `widgets/ios/`) has no
+  background refresh and receives only snapshots through
+  `hooks/useWidgetSync.ts`. A widget exists only in a development
+  or store build — **not in Expo Go**, which has neither native module.
+  Both widgets are built by the same pure summary function from the same
+  derived chain the dashboard reads, and the Android background handler
+  reads storage through the same normalisers the running app uses. What
+  was verified: the summary in plain Node (`tests/widget-summary.test.ts`),
+  that the widget names in code match `app.json`, that the config values
+  `app.json` sets (widget families, sizes, resize mode, update period,
+  font files) are ones the installed plugins declare and accept, and
+  every symbol the widget files import is declared by the installed
+  packages (`tests/imports.test.ts` — names, config values and imported
+  symbols, not rendering), that `expo config --type introspect`
+  evaluates both config plugins, and that the web build is unaffected.
+  What was **not** verified: anything on a device — adding the widget to
+  a home screen, light/dark rendering, the tap-through, or the Android
+  Gradle build and the iOS widget extension, none of which this machine
+  can build.
 - **A file picker for import** — `utils/pickTextFile.ts` opens a file input
   on web and `expo-file-system`'s `File.pickFileAsync` on native; pasting
   the file's contents remains as a fallback. The content, not the name or
@@ -221,7 +251,7 @@ are now decided, and the decisions are implemented rather than left to drift:
   shortly before the range began, while its spend and volume stay exact to
   the range; the comment now says so, and a test pins it.
 
-None of the three unbuilt items are correctness defects. They are the cost
+None of the two unbuilt items are correctness defects. They are the cost
 of having fixed the defects first.
 
 ## Things that look wrong but are not

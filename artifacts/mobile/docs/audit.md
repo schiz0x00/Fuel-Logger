@@ -106,7 +106,7 @@ verified to fail when the cascade is removed.
 
 §J listed twenty-six tasks. Every confirmed defect is fixed, every rule §D
 said was missing now has an explicit definition, and the cheap
-differentiators shipped. **Three of §J's tasks were deliberately not
+differentiators shipped. **Two of §J's tasks were deliberately not
 built**, along with nothing else from the earlier list: the three scope
 decisions recorded below as not built at the time — T-18, the form
 extraction (T-11), and the import file picker — have since been built, and
@@ -123,10 +123,6 @@ built, and are recorded under "Built since" below.
 
 **Deliberately not built — a product position, not a gap in the work:**
 
-- **T-23, a home-screen widget.** A native build surface, an App Group, a
-  widget extension, and a share extension. It is the only way to deliver the
-  app's own thesis — "log in seconds" — at the pump, so it is worth doing,
-  but it is a project rather than a task.
 - **T-25, cloud sync.** A product decision, not an engineering task. A
   backend reverses the app's strongest competitive claim and requires the
   privacy policy to be rewritten. It should be decided deliberately, by a
@@ -138,6 +134,37 @@ built, and are recorded under "Built since" below.
 
 **Built since — the scope decisions that were confirmed and done:**
 
+- **T-23, a home-screen widget — built.** Both platforms render one
+  summary, `utils/widgetSummary.ts`, built by the same pure summary
+  function from the same derived chain the dashboard reads: the active
+  vehicle's latest fuel economy (its usual when the latest reading is
+  flagged suspicious), its last fill-up, and the next fill-up — as a
+  calendar date while it is still in the future, and as "Fill-up due
+  about now" once it is due or past, since a date clamped to the day the
+  summary was built would go stale on a widget that may sit undrawn for
+  days. Both platforms are refreshed when the data changes and again
+  when the app returns to the foreground. Android
+  (`widgets/android/`, `react-native-android-widget`) is also refreshed
+  every four hours by a background task handler that re-derives the
+  summary from storage through the same normalisers the running app
+  uses; iOS (`widgets/ios/`, `expo-widgets`) has no background refresh
+  and receives a snapshot through `hooks/useWidgetSync.ts`, and a tap
+  opens the fill-up form (`fuellogger://log`) through the installed
+  `@expo/ui` `widgetURL` modifier. It exists only in a development or
+  store build, not in Expo Go. How it is tested:
+  `tests/widget-summary.test.ts` covers the summary in plain Node, and
+  `tests/imports.test.ts` checks that the widget names in code match
+  `app.json`, that the config values `app.json` sets (widget families,
+  sizes, resize mode, update period, font files) are ones the installed
+  plugins declare and accept, and that every symbol the widget files
+  import is declared by the installed packages — names, config values
+  and imported symbols, not rendering. The limits are part of the
+  record: `expo config --type introspect` evaluates both config plugins
+  (iOS: the `ExpoWidgetsTarget` extension and the
+  `group.app.fuellogger.mobile` App Group; Android: the
+  `.widget.FuelEconomyWidget` receiver), but nothing has been verified on
+  a device — placement, light/dark rendering, tap-through, the Android
+  Gradle build and the iOS extension build all still need hardware.
 - **T-18, CSV import — built.** `utils/csvImport.ts` is a pure reader
   (`parseCsvTable`, `parseFuelCsv`) that round-trips the app's own 21-column
   export, detects the delimiter and each column's decimal separator from the
@@ -193,7 +220,7 @@ built, and are recorded under "Built since" below.
   turned out to be a local change to already well-factored code.
 
 **What that leaves on the table, stated plainly:** the app still has no
-home-screen widget, no cloud sync and no localised UI strings — the three
+cloud sync and no localised UI strings — the two
 deliberate product positions above — and the CSV reader's limits (no real
 exports from other apps yet, UTF-8 text only) are the honest cost of the
 import path that now exists. The import sheet no longer needs a paste, and

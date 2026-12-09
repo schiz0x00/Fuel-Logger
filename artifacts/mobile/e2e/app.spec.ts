@@ -161,6 +161,39 @@ async function layoutIssues(page: Page): Promise<string[]> {
   });
 }
 
+/**
+ * Dismisses the React Native LogBox banner if the dev export has raised one.
+ *
+ * LogBox is dev-harness UI pinned over the app — it exists only in this
+ * `--dev` export, never in a shipped build — so leaving it up measures the
+ * harness covering the tab bar, not the app covering it. Populated Stats
+ * charts raise "Unknown event handler property" warnings on web, which is
+ * what brings the banner up; the banner is dismissed, the warnings are not
+ * hidden from any other test's console-error guard.
+ */
+async function dismissLogBox(page: Page) {
+  // The close control is a <button> nested in the banner <button>, so a
+  // click on its centre hit-tests back to the banner and opens the details
+  // instead of dismissing it. Hide the banner's fixed root directly: this
+  // removes only the harness overlay, and only in this test page.
+  // LogBox renders into its own portal root appended to <body>, outside
+  // the app root, and that root is what elementFromPoint meets over the
+  // tab bar. Hide body-level overlay roots (positioned, and not the app
+  // root); the app's own modals live inside the app root, so they are
+  // untouched. The banner only mounts once the charts have measured,
+  // which the warm-up layout pass in the caller has just forced.
+  await page.evaluate(() => {
+    for (const el of document.body.children) {
+      if (el.tagName !== "DIV" || el.id === "root") continue;
+      const pos = getComputedStyle(el).position;
+      if (pos === "absolute" || pos === "fixed") {
+        (el as HTMLElement).style.display = "none";
+      }
+    }
+  });
+  await page.waitForTimeout(300);
+}
+
 /** Scrolls every vertical scroller on the page to its end. */
 async function scrollToEnd(page: Page) {
   await page.evaluate(() => {
@@ -386,6 +419,62 @@ test.describe("importing", () => {
     await expect(page.getByText("How this file was read")).toBeVisible();
     await expect(page.getByText(/Fill-ups go to:.*Second Vehicle \(2 fill-ups\)/)).toBeVisible();
     await expect(page.getByText(/Fill-ups go to:.*First Vehicle/)).toHaveCount(0);
+  });
+});
+
+test.describe("with data", () => {
+  test("Dashboard and Stats pass the layout checks at rest and scrolled, with fill-ups logged", async ({ page }) => {
+    await onboard(page);
+    await openTab(page, "Settings");
+    await page.getByRole("button", { name: "Import Data" }).click();
+    await expect(field(page, "Pasted file contents")).toBeVisible();
+
+    // A handful of fill-ups across two priced stations and one station with
+    // no price recorded, so the populated Dashboard and Stats (station and
+    // grade cards included) are measured, not their empty states.
+    const csv = [
+      "Date,Odometer,Volume,Price Per Unit,Total Cost,Station,Fuel Grade",
+      "2026-01-01,40000,40,1.5,60,Imported Station,regular",
+      "2026-01-15,40400,38,1.5,57,Imported Station,regular",
+      "2026-02-01,40800,39,1.55,60.45,Imported Station,premium",
+      "2026-02-15,41200,40,1.6,64,Other Station,premium",
+      "2026-03-01,41600,38,1.6,60.8,Other Station,regular",
+      "2026-03-15,42000,41,1.66,68.06,Other Station,diesel",
+      "2026-03-20,42300,20,,,Quiet Station,regular",
+      "",
+    ].join("\n");
+    await field(page, "Pasted file contents").fill(csv);
+    await page.getByRole("button", { name: "Review File" }).click();
+    await expect(page.getByText("How this file was read")).toBeVisible();
+    await page.getByRole("button", { name: "Add 7 Fill-Ups" }).click();
+    await expect(page.getByText("Added 7 fill-ups.")).toBeVisible();
+    await page.getByRole("button", { name: "Done" }).click();
+
+    await openTab(page, "History");
+    await expect(page.getByText("7 fill-ups").first()).toBeVisible();
+
+    for (const tab of ["Dashboard", "Stats"]) {
+      await openTab(page, tab);
+      // Measuring forces the charts to lay out, which is what raises the
+      // LogBox warnings; settle that first, dismiss the harness banner,
+      // then measure for real below.
+      await layoutIssues(page);
+      await dismissLogBox(page);
+      // The Dashboard's recent fill-ups carry Edit/Delete swipe actions
+      // under the card surface, revealed by swiping the card — the card
+      // itself is the button (tap opens the editor, long-press deletes),
+      // so a tile under it is covered by design, not by a layout fault.
+      // Every other covered control on the screen still fails here.
+      const atRest = (await layoutIssues(page)).filter(
+        (i) => !(tab === "Dashboard" && /^"(Edit|Delete)" is covered by/.test(i)),
+      );
+      expect(atRest, tab).toEqual([]);
+      await scrollToEnd(page);
+      // Scrolled, the header legitimately covers content that has moved
+      // under it, so only the bottom edge is checked here.
+      const issues = (await layoutIssues(page)).filter((i) => !/is covered by/.test(i));
+      expect(issues, tab).toEqual([]);
+    }
   });
 });
 

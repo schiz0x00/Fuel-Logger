@@ -265,6 +265,18 @@ interface MaintenanceReminder {
   lastServiceOdometer: number;
 }
 
+interface MaintenanceRecord {
+  id: string;
+  vehicleId: string;
+  name: string;
+  date: string;
+  odometer: number;
+  unitSystem: "metric";
+  cost?: number;
+  notes?: string;
+  vendor?: string;
+}
+
 // ─── Notes Pool ─────────────────────────────────────────────────────────────
 
 const NOTE_POOLS: Record<string, string[]> = {
@@ -391,8 +403,11 @@ function generateFillUps(
 
 // ─── Servicing Records ─────────────────────────────────────────────────────
 
-function generateServicing(): FillUp[] {
-  return [
+// Servicing is service history, not fuel: a record with no fuel bought in it
+// would land its whole cost in fuel spend and never reach the Service
+// History screen, so these are MaintenanceRecords, carried in settings.
+function generateServicing(): MaintenanceRecord[] {
+  const servicing: FillUp[] = [
     { id: "srv_oil_golf_1",    vehicleId: "v1_golf",    unitSystem: "metric", date: "2024-06-15", odometer: 30500,  volume: 0, pricePerUnit: 0, totalCost: 289.00,  notes: "Oil change + filter — dealership",               efficiency: null, station: "VW Dealer",      isPartial: true },
     { id: "srv_oil_golf_2",    vehicleId: "v1_golf",    unitSystem: "metric", date: "2025-12-10", odometer: 52000,  volume: 0, pricePerUnit: 0, totalCost: 310.00,  notes: "Oil change + inspection",                        efficiency: null, station: "VW Dealer",      isPartial: true },
     { id: "srv_brakes_bmw",    vehicleId: "v2_bmw",     unitSystem: "metric", date: "2025-02-10", odometer: 78500,  volume: 0, pricePerUnit: 0, totalCost: 1240.00, notes: "Front & rear brake pads + discs",                 efficiency: null, station: "BMW Service",    isPartial: true },
@@ -405,6 +420,16 @@ function generateServicing(): FillUp[] {
     { id: "srv_mx5_service",   vehicleId: "v4_mx5",      unitSystem: "metric", date: "2024-07-01", odometer: 32000,  volume: 0, pricePerUnit: 0, totalCost: 540.00,  notes: "Annual service + transmission oil",               efficiency: null, station: "Mazda Specialist",isPartial: true },
     { id: "srv_volvo_tyres",   vehicleId: "v7_volvo",    unitSystem: "metric", date: "2024-10-10", odometer: 28000,  volume: 0, pricePerUnit: 0, totalCost: 1100.00, notes: "Premium winter tyres 19\"",                       efficiency: null, station: "Volvo Dealer",   isPartial: true },
   ];
+  return servicing.map((s) => ({
+    id: s.id,
+    vehicleId: s.vehicleId,
+    name: s.notes,
+    date: s.date,
+    odometer: s.odometer,
+    unitSystem: s.unitSystem,
+    cost: s.totalCost,
+    vendor: s.station,
+  }));
 }
 
 // ─── Trips ──────────────────────────────────────────────────────────────────
@@ -473,11 +498,16 @@ function main() {
   const endDate = new Date("2026-07-19");
 
   const trips = generateTrips();
-  const tripIds = trips.map(t => t.id);
 
   let allFillUps: FillUp[] = [];
   for (const vehicle of VEHICLES) {
-    const fillUps = generateFillUps(vehicle, endDate, tripIds);
+    // A fill-up can only carry one of its own vehicle's trips: tagging it
+    // with another vehicle's trip would file it under a journey on a car
+    // it was never driven in.
+    const ownTripIds = trips
+      .filter((t) => t.vehicleId === vehicle.id)
+      .map((t) => t.id);
+    const fillUps = generateFillUps(vehicle, endDate, ownTripIds);
     allFillUps = allFillUps.concat(fillUps);
     const last = fillUps[fillUps.length - 1];
     console.log(
@@ -486,9 +516,8 @@ function main() {
     );
   }
 
-  const servicing = generateServicing();
-  allFillUps = allFillUps.concat(servicing);
-  console.log(`  + ${servicing.length} servicing records`);
+  const maintenanceRecords = generateServicing();
+  console.log(`  + ${maintenanceRecords.length} service records`);
 
   allFillUps.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 
@@ -516,6 +545,7 @@ function main() {
       remindersEnabled: true,
       reminderDaysBefore: 2,
       maintenanceReminders,
+      maintenanceRecords,
       trips,
       monthlyBudget: 350,
       colorScheme: "system",
@@ -530,7 +560,8 @@ function main() {
   const fillUpCount = allFillUps.length;
 
   console.log(`\n\u2705 Done!`);
-  console.log(`   ${fillUpCount} total entries (fill-ups + servicing)`);
+  console.log(`   ${fillUpCount} fill-ups`);
+  console.log(`   ${maintenanceRecords.length} service records`);
   console.log(`   ${trips.length} trips`);
   console.log(`   ${maintenanceReminders.length} maintenance reminders`);
   console.log(`   File: ${outputPath}`);

@@ -41,17 +41,30 @@ export type CsvDelimiter = "," | ";" | "\t";
 export function parseCsvTable(text: string): {
   rows: string[][];
   delimiter: CsvDelimiter;
+  /**
+   * The 1-based line in the original text where each row starts, parallel
+   * to `rows`. A rejected row is reported by this line, so the user can
+   * find it in their file even when the history table is the second or
+   * third section of a sectioned export.
+   */
+  lineNumbers: number[];
 } {
   const withoutBom = text.startsWith("﻿") ? text.slice(1) : text;
   const delimiter = detectDelimiter(withoutBom);
-  const rows = parseRows(withoutBom, delimiter);
+  const { rows, lineNumbers } = parseRows(withoutBom, delimiter);
   // Fully blank rows carry no record. Dropping them here — rather than at
   // every consumer — keeps a stray empty line at the end of an export from
-  // being reported as a rejected row the user is asked to explain.
-  return {
-    rows: rows.filter((row) => !row.every((cell) => cell.trim() === "")),
-    delimiter,
-  };
+  // being reported as a rejected row the user is asked to explain. Their
+  // line numbers drop with them; the rows that remain keep the line they
+  // actually start on.
+  const keptRows: string[][] = [];
+  const keptLineNumbers: number[] = [];
+  rows.forEach((row, index) => {
+    if (row.every((cell) => cell.trim() === "")) return;
+    keptRows.push(row);
+    keptLineNumbers.push(lineNumbers[index] ?? index + 1);
+  });
+  return { rows: keptRows, delimiter, lineNumbers: keptLineNumbers };
 }
 
 const DELIMITER_CANDIDATES: readonly CsvDelimiter[] = [",", ";", "\t"];
@@ -104,11 +117,20 @@ function countOutsideQuotes(line: string, candidate: string): number {
   return count;
 }
 
-function parseRows(text: string, delimiter: CsvDelimiter): string[][] {
+function parseRows(
+  text: string,
+  delimiter: CsvDelimiter,
+): { rows: string[][]; lineNumbers: number[] } {
   const rows: string[][] = [];
+  const lineNumbers: number[] = [];
   let row: string[] = [];
   let field = "";
   let inQuotes = false;
+  // The current physical line (1-based) and the line the row being built
+  // started on. A quoted newline advances the physical line without ending
+  // the row, so a multi-line cell's row is reported at the line it began.
+  let line = 1;
+  let rowStartLine = 1;
 
   for (let i = 0; i < text.length; i += 1) {
     const ch = text[i] ?? "";
@@ -127,7 +149,12 @@ function parseRows(text: string, delimiter: CsvDelimiter): string[][] {
       } else {
         // Inside quotes the delimiter and line endings are data, not
         // structure: a station named "Shell, North" and a note spanning two
-        // lines both rely on this.
+        // lines both rely on this. A line ending inside quotes still
+        // advances the physical line — CRLF once, not twice — so the rows
+        // after this one keep their true line numbers.
+        if (ch === "\n" || (ch === "\r" && text[i + 1] !== "\n")) {
+          line += 1;
+        }
         field += ch;
       }
       continue;
@@ -149,7 +176,10 @@ function parseRows(text: string, delimiter: CsvDelimiter): string[][] {
       row.push(field);
       field = "";
       rows.push(row);
+      lineNumbers.push(rowStartLine);
       row = [];
+      line += 1;
+      rowStartLine = line;
       continue;
     }
     field += ch;
@@ -161,8 +191,9 @@ function parseRows(text: string, delimiter: CsvDelimiter): string[][] {
   if (field !== "" || row.length > 0) {
     row.push(field);
     rows.push(row);
+    lineNumbers.push(rowStartLine);
   }
-  return rows;
+  return { rows, lineNumbers };
 }
 
 /**
@@ -184,7 +215,10 @@ function parseRows(text: string, delimiter: CsvDelimiter): string[][] {
  *   the file has to pick one reading, and grouping is the one that keeps
  *   `1,234` (a plausible odometer) from becoming 1.234.
  * - Only dots: one dot is decimal (`47.312` litres); more than one is a group
- *   separator (`1.234.567`).
+ *   separator (`1.234.567`). In a comma-decimal file a dot still groups
+ *   (`12.345` is twelve thousand) — except a lone dot NOT followed by exactly
+ *   three digits (`45.5`, `1.59`), which cannot be a thousands group and so
+ *   stays a decimal point even there.
  *
  * Anything that is not then a plain unsigned decimal is rejected rather than
  * repaired: `12 L`, `$12`, `-5` and `1e3` stay `null` so the caller can report
@@ -199,9 +233,10 @@ export function parseCsvNumber(
   // delimiter reads the number in the file's context, and so the rule can be
   // revisited in one place if a format shows up that needs it.
   _delimiter: CsvDelimiter,
-  // Set by the caller from the whole column (see columnIsCommaDecimal): in a
-  // comma-decimal column a lone comma is the decimal separator in every cell,
-  // even when three digits follow it, and dots group thousands instead.
+  // Set by the caller from the whole file (see decimalSeparatorEvidence): in
+  // a comma-decimal file a lone comma is the decimal separator in every cell,
+  // even when three digits follow it, and dots group thousands instead —
+  // subject to the lone-dot exception above.
   commaDecimal = false,
 ): number | null {
   // Spaces are group separators in some locales (`1 234,56`); NBSP, narrow
@@ -242,11 +277,19 @@ export function parseCsvNumber(
     }
   } else if (hasDot) {
     if (commaDecimal) {
-      // In a comma-decimal column a dot can only be grouping (`12.345` is
+      // In a comma-decimal file a dot can only be grouping (`12.345` is
       // twelve thousand three hundred forty-five): reading it as a decimal
-      // point would resurrect the hundred-fold error the column decision
-      // exists to prevent.
-      s = s.split(".").join("");
+      // point would resurrect the hundred-fold error the file decision
+      // exists to prevent. The one exception is a lone dot not followed by
+      // exactly three digits (`1.59`): a thousands group is exactly three
+      // digits, so such a dot cannot be grouping and must be a decimal
+      // point — a file showing both kinds of evidence keeps the comma
+      // reading elsewhere, but this cell still reads as written.
+      const dotCount = s.split(".").length - 1;
+      const afterDot = s.slice(s.indexOf(".") + 1);
+      if (!(dotCount === 1 && !/^\d{3}$/.test(afterDot))) {
+        s = s.split(".").join("");
+      }
     } else {
       const dotCount = s.split(".").length - 1;
       if (dotCount > 1) s = s.split(".").join("");
@@ -259,34 +302,41 @@ export function parseCsvNumber(
 }
 
 /**
- * Whether a numeric column carries unambiguous comma-decimal evidence,
- * decided from every cell in it before any cell is parsed.
+ * The decimal-separator evidence one cell carries, or null when it carries
+ * none. Decided from every numeric cell in the file before any cell is
+ * parsed (see the caller, which applies one file-level decision).
  *
  * Per cell the decision is impossible for `45,123`: three digits after a lone
  * comma is the shape of a thousands group, and it is also a volume written to
  * three decimal places — which is exactly the precision fuel is sold at. The
- * column's other cells settle what the cell cannot. A semicolon delimiter
- * means the comma was free to be the decimal separator; and a single comma
- * NOT followed by exactly three digits (`12,5`) cannot be grouping at all, so
- * it is evidence for the whole file (see the caller, which applies one
- * file-level decision to every numeric column). When neither holds — a
- * column of only `12,345`-style cells — the per-cell grouping rule stands,
- * so an odometer written that way stays twelve thousand.
+ * file's other cells settle what such a cell cannot:
  *
- * Cells carrying both separators settle themselves by their last separator,
- * so they are not evidence either way: `1,234.56` must not flip its file.
+ * - A lone comma NOT followed by exactly three digits (`12,5`) cannot be
+ *   grouping at all, so it is comma-decimal evidence; a lone dot NOT followed
+ *   by exactly three digits (`45.5`, `1.59`, `12345.6`) likewise cannot be
+ *   grouping, so it is dot-decimal evidence. A separator followed by exactly
+ *   three digits is the ambiguous shape and evidences neither.
+ * - A cell carrying both separators evidences its LAST separator
+ *   (`1.234,56` for the comma, `1,234.56` for the dot), because a group
+ *   separator can repeat but a decimal separator cannot.
  */
-function columnIsCommaDecimal(
-  cells: readonly string[],
-  delimiter: CsvDelimiter,
-): boolean {
-  if (delimiter === ";") return true;
-  return cells.some((cell) => {
-    const s = cell.trim().replace(/[\s   ]/g, "");
-    if (!/^[\d,]+$/.test(s)) return false;
-    if (s.split(",").length - 1 !== 1) return false;
-    return !/^\d{3}$/.test(s.slice(s.indexOf(",") + 1));
-  });
+function decimalSeparatorEvidence(cell: string): "comma" | "dot" | null {
+  const s = cell.trim().replace(/[\s   ]/g, "");
+  if (!/^[\d.,]+$/.test(s)) return null;
+  const hasDot = s.includes(".");
+  const hasComma = s.includes(",");
+  if (hasDot && hasComma) {
+    return s.lastIndexOf(",") > s.lastIndexOf(".") ? "comma" : "dot";
+  }
+  if (hasComma) {
+    if (s.split(",").length - 1 !== 1) return null;
+    return /^\d{3}$/.test(s.slice(s.indexOf(",") + 1)) ? null : "comma";
+  }
+  if (hasDot) {
+    if (s.split(".").length - 1 !== 1) return null;
+    return /^\d{3}$/.test(s.slice(s.indexOf(".") + 1)) ? null : "dot";
+  }
+  return null;
 }
 
 export type DateOrder = "ymd" | "dmy" | "mdy";
@@ -406,7 +456,7 @@ export type CsvImportResult =
       fillUps: FillUp[];
       /** The first three accepted records, for the review screen's preview. */
       preview: FillUp[];
-      /** `index` is the 1-based row number within the table, the header being row 1. */
+      /** `index` is the row's 1-based line number in the original file (first line = 1). */
       rejected: { index: number; reason: string }[];
       summary: CsvImportSummary;
     };
@@ -636,32 +686,53 @@ function isSectionMarkerRow(row: readonly string[]): boolean {
 }
 
 /**
+ * One table of a parsed file, with the original-text line each of its rows
+ * starts on. The line numbers travel with the split so a rejected row in
+ * the second section of a file is reported by the line the user can find,
+ * not by its row within that section's table.
+ */
+interface CsvSection {
+  rows: string[][];
+  lineNumbers: number[];
+}
+
+/**
  * Splits a parsed file into tables at its section markers. Fuelio exports
  * several tables in one file (`## Vehicle`, `## Log`, …) and only one of them
  * is a fuel history; reading the first table as the history would import the
  * vehicle list as fill-ups. With no markers the whole file is one table.
  */
-function splitIntoTables(rows: readonly string[][]): string[][][] {
+function splitIntoTables(
+  rows: readonly string[][],
+  lineNumbers: readonly number[],
+): CsvSection[] {
   const hasMarkers = rows.some(isSectionMarkerRow);
-  if (!hasMarkers) return [rows.map((row) => [...row])];
+  if (!hasMarkers) {
+    return [{ rows: rows.map((row) => [...row]), lineNumbers: [...lineNumbers] }];
+  }
 
-  const tables: string[][][] = [];
+  const tables: CsvSection[] = [];
   let current: string[][] = [];
+  let currentLineNumbers: number[] = [];
   let seenMarker = false;
-  for (const row of rows) {
+  rows.forEach((row, index) => {
     if (isSectionMarkerRow(row)) {
       // Rows before the first marker form an unheaded preamble table; keep
       // them as their own segment rather than gluing them onto the first
       // marked table, whose header row would then be the preamble's last
       // line instead of its header.
-      if (seenMarker || current.length > 0) tables.push(current);
+      if (seenMarker || current.length > 0) {
+        tables.push({ rows: current, lineNumbers: currentLineNumbers });
+      }
       current = [];
+      currentLineNumbers = [];
       seenMarker = true;
-      continue;
+      return;
     }
     current.push([...row]);
-  }
-  tables.push(current);
+    currentLineNumbers.push(lineNumbers[index] ?? index + 1);
+  });
+  tables.push({ rows: current, lineNumbers: currentLineNumbers });
   return tables;
 }
 
@@ -840,17 +911,25 @@ function deterministicId(record: {
  *
  * utils/csv.ts prefixes an apostrophe to a cell starting with `= + - @`, tab
  * or CR — including one starting with whitespace then one of those, because
- * spreadsheet importers skip leading whitespace before classifying a cell.
- * That apostrophe is transport armour, not part of the user's data, so
- * reading it back must remove exactly one — and only when what follows it is
- * optional whitespace and then a character the guard protects (or a tab/CR
- * straight after the apostrophe), so a station genuinely named `'Tis` keeps
- * its apostrophe.
+ * spreadsheet importers skip leading whitespace before classifying a cell,
+ * and including one already starting with apostrophes then one of those
+ * ("'=cmd" a user really typed). That apostrophe is transport armour, not
+ * part of the user's data, so reading it back must remove exactly the one
+ * the exporter added — and only when what follows it is optional whitespace,
+ * any apostrophes that were already the user's, and then a character the
+ * guard protects (or a tab/CR straight after the added apostrophe), so a
+ * station genuinely named `'Tis` keeps its apostrophe. Removing exactly one
+ * is what makes the pair symmetric: "'=x" exports as "''=x" and reads back
+ * as "'=x", never as the formula-shaped "=x".
  */
 function unguardFormulaCell(trimmed: string): string {
   if (trimmed[0] !== "'") return trimmed;
   const rest = trimmed.slice(1);
-  if (/^\s*[=+\-@]/.test(rest) || rest.startsWith("\t") || rest.startsWith("\r")) {
+  if (
+    /^\s*'*(\s*[=+\-@])/.test(rest) ||
+    rest.startsWith("\t") ||
+    rest.startsWith("\r")
+  ) {
     return rest;
   }
   return trimmed;
@@ -933,7 +1012,7 @@ function parseFuelCsvInner(
     };
   }
 
-  const { rows, delimiter } = parseCsvTable(text);
+  const { rows, delimiter, lineNumbers } = parseCsvTable(text);
   if (rows.length === 0) {
     return {
       ok: false,
@@ -942,19 +1021,19 @@ function parseFuelCsvInner(
     };
   }
 
-  const tables = splitIntoTables(rows);
+  const tables = splitIntoTables(rows, lineNumbers);
 
   // The first table whose header maps every required column is the fuel
   // history. Earlier tables in a sectioned file are other facts about other
   // things (the vehicle list, in Fuelio's case) and must not be mistaken for
   // a malformed history.
-  let chosenTable: string[][] | null = null;
+  let chosenTable: CsvSection | null = null;
   let chosenAnalysis: HeaderAnalysis | null = null;
   let bestMismatch: HeaderAnalysis | null = null;
   let bestMappedRequired = -1;
 
   for (const table of tables) {
-    const headerRow = table[0];
+    const headerRow = table.rows[0];
     if (headerRow === undefined) continue;
     const analysis = analyseHeader(headerRow);
     const mappedRequired =
@@ -981,7 +1060,7 @@ function parseFuelCsvInner(
     return { ok: false, error: missingColumnsError(bestMismatch.missingRequired) };
   }
 
-  const headerRow = chosenTable[0] ?? [];
+  const headerRow = chosenTable.rows[0] ?? [];
   const analysis = chosenAnalysis;
   const fields = analysis.fields;
   const dateColumn = fields.date ?? -1;
@@ -990,7 +1069,7 @@ function parseFuelCsvInner(
   // with trailing empty cells (a common way to write "no station, no notes"),
   // not a malformed row, and every cell lookup below can then be plain
   // indexing. Extra cells beyond the header are ignored by the same lookup.
-  const dataRows = chosenTable.slice(1).map((row) => {
+  const dataRows = chosenTable.rows.slice(1).map((row) => {
     const padded = [...row];
     while (padded.length < headerRow.length) padded.push("");
     return padded;
@@ -1042,11 +1121,27 @@ function parseFuelCsvInner(
   // Decimal commas are decided ONCE per file, not per column: a European
   // file dot-groups its odometers ("12.345" is twelve thousand) while its
   // volumes carry the comma-decimal evidence ("45,5"), and reading each
-  // column on its own evidence turned that odometer into 12.345. A `;`
-  // delimiter, or unambiguous comma-decimal evidence in ANY numeric
-  // column, makes every numeric column comma-decimal — lone commas are
-  // decimals and dots group thousands. Decided before any number is
-  // parsed, so every cell in the file is read the same way.
+  // column on its own evidence turned that odometer into 12.345. Decided
+  // before any number is parsed, so every cell in the file is read the same
+  // way, from the file's own evidence:
+  //
+  // - Comma-decimal evidence anywhere makes the file comma-decimal — lone
+  //   commas are decimals and dots group thousands (a lone dot not followed
+  //   by exactly three digits excepted, in parseCsvNumber).
+  // - Otherwise dot-decimal evidence anywhere makes it dot-decimal, whatever
+  //   the delimiter: a semicolon file written with dot decimals ("45.5",
+  //   "1.59") must not have every dot stripped as grouping.
+  // - Otherwise the VOLUME column decides: a volume holding one separator
+  //   followed by exactly three digits (`45,123`, `45.500`) names that
+  //   separator as the file's decimal separator, because read the other way
+  //   it would be a fill-up of a thousand units or more, which is not a
+  //   car's tank. This is what keeps a US tab file whose prices and volumes
+  //   all carry exactly three decimal digits (`1.599`, `45.500`) from having
+  //   every dot stripped as grouping. Volume cells pointing both ways, or
+  //   none carrying a separator, settle nothing.
+  // - Otherwise the delimiter decides, as before today: a semicolon means
+  //   comma-decimal; any other delimiter leaves the per-cell rule (a lone
+  //   comma with exactly three digits groups, a lone dot is a decimal point).
   const NUMERIC_FIELDS: readonly ImportField[] = [
     "odometer",
     "volume",
@@ -1054,22 +1149,50 @@ function parseFuelCsvInner(
     "pricePerUnit",
     "totalCost",
   ];
-  const fileIsCommaDecimal =
-    delimiter === ";" ||
-    NUMERIC_FIELDS.some((field) => {
-      const column = fields[field];
-      if (column === undefined) return false;
-      const cells = dataRows.map((row) => row[column] ?? "");
-      // "," as the delimiter argument asks only for the evidence test in
-      // `columnIsCommaDecimal`, without its semicolon shortcut.
-      return columnIsCommaDecimal(cells, ",");
-    });
+  let hasCommaEvidence = false;
+  let hasDotEvidence = false;
+  for (const field of NUMERIC_FIELDS) {
+    const column = fields[field];
+    if (column === undefined) continue;
+    for (const row of dataRows) {
+      const evidence = decimalSeparatorEvidence(row[column] ?? "");
+      if (evidence === "comma") hasCommaEvidence = true;
+      else if (evidence === "dot") hasDotEvidence = true;
+    }
+  }
+  let volumeCommaShaped = false;
+  let volumeDotShaped = false;
+  const volumeColumn = fields.volume;
+  if (volumeColumn !== undefined) {
+    for (const row of dataRows) {
+      const cell = (row[volumeColumn] ?? "").trim().replace(/[    ]/g, "");
+      if (/^\d+,\d{3}$/.test(cell)) volumeCommaShaped = true;
+      else if (/^\d+\.\d{3}$/.test(cell)) volumeDotShaped = true;
+    }
+  }
+  let fileIsCommaDecimal: boolean;
+  if (hasCommaEvidence) {
+    fileIsCommaDecimal = true;
+  } else if (hasDotEvidence) {
+    fileIsCommaDecimal = false;
+  } else if (volumeCommaShaped && !volumeDotShaped) {
+    fileIsCommaDecimal = true;
+  } else if (volumeDotShaped && !volumeCommaShaped) {
+    fileIsCommaDecimal = false;
+  } else {
+    fileIsCommaDecimal = delimiter === ";";
+  }
   const numberFor = (row: readonly string[], field: ImportField): number | null =>
     parseCsvNumber(cellFor(row, field), delimiter, fileIsCommaDecimal);
 
   dataRows.forEach((row, rowIndex) => {
-    // Header is row 1 within the table, so the first data row is row 2.
-    const index = rowIndex + 2;
+    // The row's line in the original file (first line = 1), carried through
+    // the table split: a bad row in the Log section of a Fuelio-style file
+    // is found by its file line, not by its row within that table. For a
+    // plain single-table file this is the same number as before — the
+    // header is line 1, so the first data row is line 2. Data row i is
+    // table row i+1 (the header is table row 0).
+    const index = chosenTable.lineNumbers[rowIndex + 1] ?? rowIndex + 2;
     const reject = (reason: string): void => {
       rejected.push({ index, reason });
     };

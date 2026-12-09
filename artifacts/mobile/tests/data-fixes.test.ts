@@ -202,7 +202,10 @@ test("a past notify time with a past due date schedules nothing", () => {
 console.log("\nB8 — dates outside fill-ups are validated");
 
 test("a service record with an impossible date is rejected", () => {
+  // v1 is listed so the surviving record is not dropped as an orphan of a
+  // vehicle that is not kept; this test is about the date.
   const parsed = normalizeSettings({
+    vehicles: [{ id: "v1" }],
     maintenanceRecords: [
       { id: "r1", vehicleId: "v1", name: "Oil", date: "2026-02-30", odometer: 1, unitSystem: "metric" },
       { id: "r2", vehicleId: "v1", name: "Tyres", date: "2026-02-28", odometer: 2, unitSystem: "metric" },
@@ -214,6 +217,8 @@ test("a service record with an impossible date is rejected", () => {
 
 test("a reminder with an impossible lastServiceDate keeps the reminder, drops the date", () => {
   const parsed = normalizeSettings({
+    // Listed so the reminder is not dropped as an orphan; see above.
+    vehicles: [{ id: "v1" }],
     maintenanceReminders: [
       {
         id: "m1",
@@ -233,6 +238,8 @@ test("a reminder with an impossible lastServiceDate keeps the reminder, drops th
 test("intervalMonths is rounded to a whole month, minimum 1", () => {
   const one = (months: number) =>
     normalizeSettings({
+      // Listed so the reminder is not dropped as an orphan; see above.
+      vehicles: [{ id: "v1" }],
       maintenanceReminders: [
         {
           id: "m1",
@@ -252,6 +259,8 @@ test("intervalMonths is rounded to a whole month, minimum 1", () => {
 
 test("a trip with an unparseable createdAt is rejected; a bad endedAt is dropped", () => {
   const parsed = normalizeSettings({
+    // Listed so the trip is not dropped as an orphan; see above.
+    vehicles: [{ id: "v1" }],
     trips: [
       { id: "t1", vehicleId: "v1", createdAt: "not-a-date" },
       { id: "t2", vehicleId: "v1", createdAt: "2026-01-01T00:00:00.000Z", endedAt: "garbage" },

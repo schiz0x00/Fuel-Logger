@@ -64,7 +64,14 @@ function escapeCell(val: string | NumericCell | null | undefined): string {
   // classify a cell, so " =cmd" is a formula to them even though it does
   // not start with one here. The apostrophe still goes on the original
   // string, whitespace and all, so the value round-trips unchanged.
-  const guarded = /^(\s*[=+\-@]|[\t\r])/.test(s) ? `'${s}` : s;
+  //
+  // Apostrophes already at the start are skipped the same way: "'=cmd" is
+  // a station a user really typed, and leaving it unguarded let the
+  // importer's unguard strip its apostrophe on the way back, returning
+  // "=cmd" — formula-shaped text the guard exists to prevent. Guarding it
+  // too (one MORE apostrophe) keeps the pair symmetric: the importer
+  // removes exactly the one added here, so every value round-trips.
+  const guarded = /^(\s*'*(\s*[=+\-@])|[\t\r])/.test(s) ? `'${s}` : s;
   // A carriage return ends the row just as a newline does, so it is quoted
   // on the same terms.
   if (/[",\n\r]/.test(guarded)) {

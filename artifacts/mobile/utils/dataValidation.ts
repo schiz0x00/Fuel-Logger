@@ -327,12 +327,23 @@ export interface SettingsNormalizeResult {
   settings: PersistedSettings;
   /** Vehicles that could not be parsed and were dropped. */
   droppedVehicles: { index: number; reason: string }[];
-  /** Reminders that could not be parsed and were dropped. */
+  /** Reminders dropped: unparseable, or for a vehicle kept nowhere. */
   droppedReminders: { index: number; reason: string }[];
-  /** Service records that could not be parsed and were dropped. */
+  /** Service records dropped: unparseable, or for a vehicle kept nowhere. */
   droppedRecords: { index: number; reason: string }[];
-  /** Trips that could not be parsed and were dropped. */
+  /** Trips dropped: unparseable, or for a vehicle kept nowhere. */
   droppedTrips: { index: number; reason: string }[];
+  /**
+   * Reminders whose vehicle is not in this settings block but IS a device
+   * vehicle (see the `deviceVehicleIds` argument). Held apart from
+   * `settings` — a replace would strand them — so a merge can keep them,
+   * exactly as device-only fill-ups are held apart in `parseBackup`.
+   */
+  deviceOnlyReminders: MaintenanceReminder[];
+  /** Service records held apart for the same reason. */
+  deviceOnlyRecords: MaintenanceRecord[];
+  /** Trips held apart for the same reason. */
+  deviceOnlyTrips: Trip[];
 }
 
 /**
@@ -345,6 +356,7 @@ export interface SettingsNormalizeResult {
  */
 export function normalizeSettingsWithReport(
   raw: unknown,
+  deviceVehicleIds: readonly string[] = [],
 ): SettingsNormalizeResult {
   const obj: Record<string, unknown> =
     raw !== null && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
@@ -380,6 +392,58 @@ export function normalizeSettingsWithReport(
   const pickedRecords = pickArray(obj, "maintenanceRecords", recordSchema);
   const pickedTrips = pickArray(obj, "trips", tripSchema);
 
+  // A reminder, service record or trip whose vehicle was dropped is
+  // orphaned: every screen filters by vehicle, so it would be stored
+  // invisibly, counted in the Settings subtitle, and re-exported forever —
+  // the same ghost-record state parseBackup rejects fill-ups for. Now that
+  // the vehicle list is resolved, drop those too and report them alongside
+  // the unparseable ones, at their raw-array positions, so the load warning
+  // and the import summary count each dropped record exactly once. Records
+  // already rejected by pickArray never reach this filter, so nothing is
+  // counted twice.
+  //
+  // One exception mirrors device-only fill-ups in parseBackup: a dependent
+  // whose vehicle is not in this block but exists on the device is not
+  // nowhere — a merge would display it, so it is held apart in the report's
+  // device-only lists (never in `settings`, where a replace would strand
+  // it) rather than dropped. Only a vehicle kept nowhere is reported as
+  // dropped. On the load path no device ids are passed, so every orphaned
+  // dependent is dropped exactly as before.
+  const keptVehicleIds = new Set(vehicles.map((v) => v.id));
+  const deviceIds = new Set(deviceVehicleIds);
+  const dropOrphaned = <T extends { vehicleId: string }>(picked: {
+    items: T[];
+    sourceIndices: number[];
+    rejected: { index: number; reason: string }[];
+  }): {
+    items: T[];
+    deviceOnly: T[];
+    rejected: { index: number; reason: string }[];
+  } => {
+    const items: T[] = [];
+    const deviceOnly: T[] = [];
+    const rejected = [...picked.rejected];
+    picked.items.forEach((item, itemIndex) => {
+      if (keptVehicleIds.has(item.vehicleId)) {
+        items.push(item);
+        return;
+      }
+      if (deviceIds.has(item.vehicleId)) {
+        deviceOnly.push(item);
+        return;
+      }
+      rejected.push({
+        index: picked.sourceIndices[itemIndex] ?? itemIndex,
+        reason: `vehicleId: no kept vehicle with id "${item.vehicleId}"`,
+      });
+    });
+    rejected.sort((a, b) => a.index - b.index);
+    return { items, deviceOnly, rejected };
+  };
+  const reminders = dropOrphaned(pickedReminders);
+  const records = dropOrphaned(pickedRecords);
+  const trips = dropOrphaned(pickedTrips);
+
   // The active vehicle has to name a vehicle in this list. An import can
   // carry an id from the device it was made on that exists nowhere here,
   // and addVehicle's `??` fallback never repairs an id that is set but
@@ -408,14 +472,17 @@ export function normalizeSettingsWithReport(
       currency,
       vehicles,
       activeVehicleId,
-      maintenanceReminders: pickedReminders.items as MaintenanceReminder[],
-      maintenanceRecords: pickedRecords.items as MaintenanceRecord[],
-      trips: pickedTrips.items as Trip[],
+      maintenanceReminders: reminders.items as MaintenanceReminder[],
+      maintenanceRecords: records.items as MaintenanceRecord[],
+      trips: trips.items as Trip[],
     },
     droppedVehicles: pickedVehicles.rejected,
-    droppedReminders: pickedReminders.rejected,
-    droppedRecords: pickedRecords.rejected,
-    droppedTrips: pickedTrips.rejected,
+    droppedReminders: reminders.rejected,
+    droppedRecords: records.rejected,
+    droppedTrips: trips.rejected,
+    deviceOnlyReminders: reminders.deviceOnly as MaintenanceReminder[],
+    deviceOnlyRecords: records.deviceOnly as MaintenanceRecord[],
+    deviceOnlyTrips: trips.deviceOnly as Trip[],
   };
 }
 
@@ -441,10 +508,16 @@ function pickArray<T>(
   obj: Record<string, unknown>,
   key: string,
   schema: z.ZodType<T>,
-): { items: T[]; rejected: { index: number; reason: string }[] } {
+): {
+  items: T[];
+  rejected: { index: number; reason: string }[];
+  /** The raw-array position of each kept item, parallel to `items`. */
+  sourceIndices: number[];
+} {
   const raw = obj[key];
-  if (!Array.isArray(raw)) return { items: [], rejected: [] };
+  if (!Array.isArray(raw)) return { items: [], rejected: [], sourceIndices: [] };
   const out: T[] = [];
+  const sourceIndices: number[] = [];
   const rejected: { index: number; reason: string }[] = [];
   const seenIds = new Set<string>();
   for (let index = 0; index < raw.length; index += 1) {
@@ -459,6 +532,7 @@ function pickArray<T>(
       } else {
         if (typeof id === "string") seenIds.add(id);
         out.push(parsed.data);
+        sourceIndices.push(index);
       }
     } else {
       const issue = parsed.error.issues[0];
@@ -468,7 +542,7 @@ function pickArray<T>(
       });
     }
   }
-  return { items: out, rejected };
+  return { items: out, rejected, sourceIndices };
 }
 
 export interface ParsedBackup {
@@ -479,6 +553,15 @@ export interface ParsedBackup {
    * the backup's settings have just replaced away.
    */
   deviceOnlyFillUps: FillUp[];
+  /**
+   * Reminders, service records and trips whose vehicle is not in the backup
+   * but exists on this device — the dependents' counterpart to
+   * `deviceOnlyFillUps`, held apart for a merge and left out of a replace
+   * for the same reason: a replace's settings replaced their vehicle away.
+   */
+  deviceOnlyReminders: MaintenanceReminder[];
+  deviceOnlyRecords: MaintenanceRecord[];
+  deviceOnlyTrips: Trip[];
   settings?: PersistedSettings;
   /** Human-readable summary shown before anything is written. */
   summary: {
@@ -489,6 +572,10 @@ export interface ParsedBackup {
     unknownVehicleCount: number;
     /** Fill-ups held for a merge because their vehicle is only on this device. */
     deviceOnlyFillUpCount: number;
+    /** Dependents held for a merge for the same device-only reason. */
+    deviceOnlyReminderCount: number;
+    deviceOnlyRecordCount: number;
+    deviceOnlyTripCount: number;
     /** Vehicles that were dropped because their record was unusable. */
     droppedVehicleCount: number;
     droppedReminderCount: number;
@@ -505,7 +592,10 @@ export interface ParsedBackup {
  *
  * `deviceVehicleIds` are the vehicles already on this device. A fill-up
  * for one of them is not unknown — a merge would display it — so it is
- * reported separately in `deviceOnlyFillUps` rather than rejected.
+ * reported separately in `deviceOnlyFillUps` rather than rejected. Its
+ * reminders, service records and trips get the same separation
+ * (`deviceOnlyReminders`/`deviceOnlyRecords`/`deviceOnlyTrips`): one rule
+ * for a backup's dependents, not opposite rules for fill-ups and the rest.
  */
 export function parseBackup(
   rawText: string,
@@ -528,7 +618,7 @@ export function parseBackup(
     typeof obj.settings === "object";
 
   const normalized = hasSettings
-    ? normalizeSettingsWithReport(obj.settings)
+    ? normalizeSettingsWithReport(obj.settings, deviceVehicleIds)
     : undefined;
   const settings = normalized?.settings;
 
@@ -581,6 +671,9 @@ export function parseBackup(
   return {
     fillUps: keptFillUps,
     deviceOnlyFillUps,
+    deviceOnlyReminders: normalized?.deviceOnlyReminders ?? [],
+    deviceOnlyRecords: normalized?.deviceOnlyRecords ?? [],
+    deviceOnlyTrips: normalized?.deviceOnlyTrips ?? [],
     settings,
     summary: {
       fillUpCount: keptFillUps.length,
@@ -588,6 +681,9 @@ export function parseBackup(
       vehicleCount: settings?.vehicles.length ?? 0,
       unknownVehicleCount: unknownVehicleRejections.length,
       deviceOnlyFillUpCount: deviceOnlyFillUps.length,
+      deviceOnlyReminderCount: normalized?.deviceOnlyReminders.length ?? 0,
+      deviceOnlyRecordCount: normalized?.deviceOnlyRecords.length ?? 0,
+      deviceOnlyTripCount: normalized?.deviceOnlyTrips.length ?? 0,
       droppedVehicleCount: normalized?.droppedVehicles.length ?? 0,
       droppedReminderCount: normalized?.droppedReminders.length ?? 0,
       droppedRecordCount: normalized?.droppedRecords.length ?? 0,

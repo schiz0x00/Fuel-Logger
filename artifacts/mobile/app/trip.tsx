@@ -9,7 +9,7 @@ import { usePreventRemove } from "expo-router/build/react-navigation/core/usePre
 import { useMemo, useRef, useState } from "react";
 import { ActivityIndicator, StyleSheet, TextInput, View } from "react-native";
 
-import { Field, FieldGroup, FieldRow, useIconName } from "@/components/form";
+import { Field, FieldGroup, FieldRow, SheetBar, useIconName } from "@/components/form";
 import { KeyboardAwareScrollViewCompat } from "@/components/KeyboardAwareScrollViewCompat";
 import { useScreenInsets } from "@/components/layout";
 import { Button, EmptyState, SectionHeader, Touchable, Txt } from "@/components/ui";
@@ -48,73 +48,6 @@ const PRESET_NAMES = [
 // Money on this screen goes through useMoney() inside TripForm, so the cost a
 // trip was logged at follows the currency the user picked. There is no
 // module-scope money helper here to fall out of step with that setting.
-
-function SheetBar({
-  title,
-  subtitle,
-  onCancel,
-  onSave,
-}: {
-  title: string;
-  subtitle?: string;
-  onCancel: () => void;
-  onSave: () => void;
-}) {
-  const theme = useTheme();
-  // headerShown: false, so this bar owns the top inset — none on an iOS sheet,
-  // which sits below the status bar; the full status bar on Android.
-  const { top } = useScreenInsets({ presentation: "sheet" });
-  return (
-    <View
-      style={[
-        styles.sheetBar,
-        {
-          paddingTop: top + theme.space.sm,
-          paddingHorizontal: theme.space.lg,
-          paddingBottom: theme.space.sm,
-          backgroundColor: theme.colors.surface,
-          borderBottomWidth: theme.platform.hairlineWidth,
-          borderBottomColor: theme.colors.separator,
-        },
-      ]}
-    >
-      <Touchable
-        onPress={onCancel}
-        scaleOnPress={false}
-        accessibilityRole="button"
-        accessibilityLabel="Cancel"
-        accessibilityHint="Closes this form without saving"
-        style={[styles.barButton, { minHeight: theme.platform.minTouch }]}
-      >
-        <Txt variant="callout" color="textSecondary">
-          Cancel
-        </Txt>
-      </Touchable>
-      <View style={styles.barTitle}>
-        <Txt variant="callout" center numberOfLines={1}>
-          {title}
-        </Txt>
-        {typeof subtitle === "string" && subtitle !== "" ? (
-          <Txt variant="caption" color="textTertiary" center numberOfLines={1}>
-            {subtitle}
-          </Txt>
-        ) : null}
-      </View>
-      <Touchable
-        onPress={onSave}
-        haptic="medium"
-        scaleOnPress={false}
-        accessibilityRole="button"
-        accessibilityLabel="Save"
-        style={[styles.barButton, { minHeight: theme.platform.minTouch }]}
-      >
-        <Txt variant="callout" style={{ color: theme.colors.primary }}>
-          Save
-        </Txt>
-      </Touchable>
-    </View>
-  );
-}
 
 function PresetChip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
   const theme = useTheme();
@@ -639,8 +572,5 @@ const styles = StyleSheet.create({
   },
   inlineActions: { marginTop: 2, flexDirection: "row" },
   inlineAction: { paddingVertical: 6 },
-  sheetBar: { flexDirection: "row", alignItems: "center", gap: 8 },
-  barButton: { minWidth: 60, justifyContent: "center" },
-  barTitle: { flex: 1, alignItems: "center" },
   footer: { marginTop: 8, gap: 8 },
 });

@@ -1,6 +1,7 @@
 import React from "react";
 import { Platform, StyleSheet, TextInput, View, type TextInput as TextInputType } from "react-native";
 
+import { useScreenInsets } from "@/components/layout";
 import { Card, Icon, InsetGroup, SectionHeader, Touchable, Txt } from "@/components/ui";
 import { useTheme, type Theme } from "@/theme";
 
@@ -66,6 +67,80 @@ export function FieldRow({ children, divided }: { children: React.ReactNode; div
       ]}
     >
       {children}
+    </View>
+  );
+}
+
+/**
+ * The Cancel / title / Save bar the sheet forms open under.
+ *
+ * The buttons take the platform's minimum touch target — 44 on iOS, 48 on
+ * Android — so a bar sized with one platform's number is not 4dp short of a
+ * legal target on the other.
+ */
+export function SheetBar({
+  title,
+  subtitle,
+  onCancel,
+  onSave,
+}: {
+  title: string;
+  subtitle?: string;
+  onCancel: () => void;
+  onSave: () => void;
+}) {
+  const theme = useTheme();
+  // headerShown: false, so this bar owns the top inset — none on an iOS sheet,
+  // which sits below the status bar; the full status bar on Android.
+  const { top } = useScreenInsets({ presentation: "sheet" });
+  return (
+    <View
+      style={[
+        styles.sheetBar,
+        {
+          paddingTop: top + theme.space.sm,
+          paddingHorizontal: theme.space.lg,
+          paddingBottom: theme.space.sm,
+          backgroundColor: theme.colors.surface,
+          borderBottomWidth: theme.platform.hairlineWidth,
+          borderBottomColor: theme.colors.separator,
+        },
+      ]}
+    >
+      <Touchable
+        onPress={onCancel}
+        scaleOnPress={false}
+        accessibilityRole="button"
+        accessibilityLabel="Cancel"
+        accessibilityHint="Closes this form without saving"
+        style={[styles.barButton, { minHeight: theme.platform.minTouch }]}
+      >
+        <Txt variant="callout" color="textSecondary">
+          Cancel
+        </Txt>
+      </Touchable>
+      <View style={styles.barTitle}>
+        <Txt variant="callout" center numberOfLines={1}>
+          {title}
+        </Txt>
+        {typeof subtitle === "string" && subtitle !== "" ? (
+          <Txt variant="caption" color="textTertiary" center numberOfLines={1}>
+            {subtitle}
+          </Txt>
+        ) : null}
+      </View>
+      <Touchable
+        onPress={onSave}
+        haptic="medium"
+        scaleOnPress={false}
+        accessibilityRole="button"
+        accessibilityLabel="Save"
+        style={[styles.barButton, { minHeight: theme.platform.minTouch }]}
+      >
+        <Txt variant="callout" style={{ color: theme.colors.primary }}>
+          Save
+        </Txt>
+      </Touchable>
     </View>
   );
 }
@@ -628,4 +703,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
   },
   actionText: { flex: 1, gap: 4 },
+  sheetBar: { flexDirection: "row", alignItems: "center", gap: 8 },
+  barButton: { minWidth: 60, justifyContent: "center" },
+  barTitle: { flex: 1, alignItems: "center" },
 });

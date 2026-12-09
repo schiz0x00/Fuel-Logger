@@ -4,7 +4,7 @@
 
 ## The short version
 
-Fuel Logger does not have a server. Your data never leaves your device unless you explicitly export it, and we could not show you your data if we wanted to, because we do not have it.
+Fuel Logger does not have a server. Your data never leaves your device unless you explicitly export it, with one exception: a device backup you have turned on yourself, described below, which we neither send nor can read. We could not show you your data if we wanted to, because we do not have it.
 
 We collect nothing. We do not run analytics, we do not track you, we do not use advertising or third-party SDKs, and we do not require an account.
 
@@ -27,11 +27,12 @@ If you add the optional home-screen widget, it shows a summary of your data — 
 
 Only when you ask it to:
 
-- Export writes a CSV or JSON file in the app's own storage and hands it to the system share sheet, so you choose where it goes. From there it goes wherever you send it.
+- Export writes a CSV or JSON file in the app's own storage and hands it to the system share sheet, so you choose where it goes; in a web browser the file is instead downloaded by the browser to wherever it saves downloads. From there it goes wherever you send it.
 - Import reads only the one file you choose. You pick a backup (.json) or CSV file in the system's file picker, or paste its text into the app. The app reads only that file, on your device, and nothing is uploaded. What it contains is shown to you for review before anything is written.
-- Deleting the app removes all of the above. There is nothing on a server to delete, and nothing to recover afterwards.
+- Device backup: if you have your phone's own backup turned on — iCloud Backup or an encrypted computer backup on iPhone, or Google's backup on Android — that backup can include the app's data, like any other app's, under your Apple or Google account and settings. Fuel Logger does not send it there and cannot read it, and restoring such a backup restores the history.
+- Deleting the app removes all of the above from this device, except any copy already included in a device backup you have turned on, which remains there under your account and settings until you remove it there. There is nothing on a server to delete; afterwards, only an export or a restored device backup can bring the history back.
 
-We cannot see, access, recover, or transfer your data. If your device is lost or damaged, your data is lost with it unless you have exported a backup. This is a real limitation, and it is the trade-off for the app having no server and no account.
+We cannot see, access, recover, or transfer your data. If your device is lost or damaged, your data is lost with it unless you have exported a backup, or it was included in a device backup you can restore. This is a real limitation, and it is the trade-off for the app having no server and no account.
 
 ## Permissions the app asks for, and why
 
@@ -39,7 +40,9 @@ We cannot see, access, recover, or transfer your data. If your device is lost or
 | --- | --- | --- |
 | Notifications | To remind you when a fill-up is due, based on your own refuelling history | Only when you turn reminders on |
 
-Notifications is the only permission this app requests. It requests no storage permission and no general access to your files: an exported file is written to the app's own storage and read back only by the apps you hand it to through the share sheet, and an imported file is one you choose yourself in the system's file picker (or paste its text into the app). The app reads only that file, on your device, and nothing is uploaded.
+Notifications is the only permission this app asks you for. It requests no storage permission and no general access to your files: on a phone, an exported file is written to the app's own storage and read back only by the apps you hand it to through the share sheet, and in a web browser the file is downloaded by the browser to wherever it saves downloads; an imported file is one you choose yourself in the system's file picker (or paste its text into the app). The app reads only that file, on your device, and nothing is uploaded.
+
+The Android package also declares some permissions without asking you anything, because the libraries it is built from declare them. Internet access and network state come with the app framework and its notification library — the app makes no network requests. Run at startup and keep the device awake briefly let a scheduled reminder survive a restart, and vibrate supports the reminder alert. A set of launcher badge permissions from the notification library is declared too, and the app does not use them. The app declares no storage, location, camera, contacts or microphone permission: the framework's default storage and "draw over other apps" permissions are removed in the build configuration.
 
 The app requests no location access, no camera access, no contacts, no microphone, and no background location. It does not read your vehicle's data through OBD, and it does not connect to any manufacturer.
 

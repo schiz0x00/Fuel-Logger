@@ -15,24 +15,31 @@ anywhere in the app.
 
 ```bash
 pnpm install          # pnpm only — the root preinstall rejects npm and yarn
-pnpm run dev          # start the Expo dev server
+pnpm --filter @workspace/mobile run dev    # dev server for a development build
+pnpm --filter @workspace/mobile run start  # dev server for Expo Go
 pnpm run verify       # typecheck + every test
 ```
 
-To run the app on a phone, install **Expo Go** and scan the QR code the dev
-server prints, or build a native binary with EAS.
+There is no `dev` script at the repo root. The mobile `dev` script opens a
+development build — `expo-dev-client` is installed, and the widgets cannot
+run in Expo Go, so this is the build to test them in. The mobile `start`
+scripts use Expo Go instead: install **Expo Go** on a phone and scan the QR
+code the dev server prints, or build a native binary with EAS.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `pnpm run verify` | Typecheck every workspace, then run every test file. **This is the gate.** |
+| `pnpm run verify` | Typecheck (below), then run every test file. **This is the gate**, with lint, `expo-doctor` and `bundle:check` alongside it in CI. |
 | `pnpm run test` | The tests alone. |
-| `pnpm run typecheck` | Typecheck every workspace. |
-| `pnpm --filter @workspace/mobile run dev` | Start the Expo dev server for the app. |
+| `pnpm run typecheck` | `tsc --build` over the `lib/` projects, then the `typecheck` script of every `artifacts/` workspace and the `scripts` workspace that declares one — today the mobile app, `api-server`, `mockup-sandbox` and `scripts`. It does not typecheck the whole repo by magic: a workspace with no `typecheck` script is skipped (`--if-present`). |
+| `pnpm --filter @workspace/mobile run dev` | Start the Expo dev server for a development build (`expo-dev-client` is installed). |
+| `pnpm --filter @workspace/mobile run start` | Start the dev server for Expo Go (`--go`). The `start:usb` / `start:tailscale` variants tunnel it to a phone. |
+| `pnpm --filter @workspace/mobile run bundle:check` | Bundle the app for Android and iOS. A CI step, because the React Compiler rejects some code that typecheck, lint and the unit tests accept — only bundling finds it. |
 | `pnpm --filter @workspace/mobile run lint` | ESLint, via `expo lint`. |
 | `pnpm --filter @workspace/mobile run legal:docs` | Regenerate `PRIVACY.md` and `TERMS.md` from `legal/content.ts`. |
 | `pnpm --filter @workspace/mobile run serve` | Serve the static export, for checking the web build. |
+| `pnpm run e2e` | Export the web build and run the Playwright layout suite (`e2e/app.spec.ts`). |
 
 > `docs/PRIVACY.md` and `docs/TERMS.md` are **generated**. Edit
 > `artifacts/mobile/legal/content.ts` and run `legal:docs`. Never hand-edit
@@ -54,10 +61,26 @@ cd artifacts/mobile
 ../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/regressions.test.ts
 ../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/ui-fixes.test.ts
 ../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/widget-summary.test.ts
+../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/pass1-data.test.ts
+../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/pass1-domain.test.ts
+../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/pass1-forms.test.ts
+../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/pass1-follow.test.ts
+../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/pass1-stats.test.ts
+../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/pass1-tabs.test.ts
+../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/toolchain.test.ts
 ```
 
 They run in **plain Node** — no simulator, no device, no React Native
 runtime. That is possible because the domain layer is pure.
+
+`pnpm run verify` is the typecheck plus this suite. CI runs three further
+gates beside it: lint, `expo-doctor` (from the locked devDependency, not
+whatever `npx` fetches that day), and
+`pnpm --filter @workspace/mobile run bundle:check`. The bundle check is not
+redundant with the others: the React Compiler is enabled and refuses some
+code that typechecks, lints and tests clean — an optional chain nested
+inside another `??`, a conditional inside a `try` — and only bundling the
+app for Android and iOS finds it.
 
 | File | What it covers |
 | --- | --- |
@@ -73,6 +96,13 @@ runtime. That is possible because the domain layer is pure.
 | `tests/regressions.test.ts` | The defects the 2026 audit found, one test per defect, each naming the failure it pins down. |
 | `tests/ui-fixes.test.ts` | The second-pass display defects (`utils/displayRules.ts`): the current odometer after a reset, forecast tone, budget month, captions, and chart domains. |
 | `tests/widget-summary.test.ts` | The home-screen widget's ready-to-show strings (`utils/widgetSummary.ts`): empty and not-enough states, a suspicious latest reading, an odometer reset, and metric and imperial. |
+| `tests/pass1-data.test.ts` | The third pass, data layer: a CSV's decimal separator decided once per file from evidence (a semicolon file with dot decimals is not multiplied by 1000), rejected rows numbered by file line in sectioned files, dependents of a dropped vehicle dropped and reported, and the CSV formula guard round-tripping exactly. |
+| `tests/pass1-domain.test.ts` | The third pass, domain: an isolated mistyped odometer (partial included) skipped in lifetime distance, same-day sorting by converted odometer, absurd month counts yielding no date, calendar-day "days since", a sliced range's covered distance, and priceless fill-ups excluded from price averages and the forecast's price. |
+| `tests/pass1-forms.test.ts` | The third pass, forms: the fill-up preview's usual/best ignoring flagged readings, an edit seeding its grade from the record, money fields seeding and comparing at stored precision, an implausible service odometer warning, an archived vehicle never becoming active, and a trip's other-cost seed precision. |
+| `tests/pass1-follow.test.ts` | The follow-ups: a station or grade whose fill-ups all lack a price is partitioned out of the price figures (`utils/pricedEntries.ts`), so it is shown with no price recorded and never ranked or crowned cheapest. |
+| `tests/pass1-stats.test.ts` | The third pass, stats and settings: deleting a vehicle names everything it deletes by kind and count, interior empty cost buckets stay drawn as gaps, stations are ranked by price before any volume limit, why a full tank has no distance, due services ordered across unit systems, and that the screens call the shared helpers these tests pin. |
+| `tests/pass1-tabs.test.ts` | The third pass, tab screens: a trip's cost is its fuel plus its typed other costs, deleting a fill-up changes only the figures it truly changes, which fill-up the newest measured reading belongs to, and History's same-day sort order. |
+| `tests/toolchain.test.ts` | The pinned transitive dependencies still serve their parents: `@expo/plist` reading an Info.plist, `query-string` parsing as expo-router resolves it, `minimatch` expanding a brace pattern, and the Xcode project writer — plus every local plugin `app.json` names existing and exporting a function. |
 
 ## Architecture
 
@@ -136,6 +166,59 @@ These are the rules the app implements. Each is covered by a test.
    computed once, in `deriveChain`, and every price figure in the app reads
    it. The dashboard's average price and the station table's average price
    are the same number.
+7. **A trip's cost is its fuel plus its other costs.** The cost typed on a
+   trip — tolls, parking — is *besides* the fuel assigned to it, never
+   instead of it: `$80` of fuel and `$20` of tolls cost `$100`. A trip with
+   no fill-ups yet has no fuel figure, but a typed cost is known as soon as
+   it is typed, and shows.
+8. **A range's distance includes the interval behind its first tank.** A
+   sliced range keeps its first tank's economy figure, measured from a full
+   tank before the range, and that tank's fuel is in the range's spend — so
+   cost per distance divides by `coveredDistance`, the distance the range's
+   fuel actually covered, including the part of that first interval that
+   lies before a range opening on partial fill-ups. For a whole history
+   the first entry has no interval, so lifetime figures are unchanged.
+9. **Price statistics ignore fill-ups with no price.** A record with no
+   usable price — an imported row with empty money cells — is not a free
+   fill-up: it stays out of every price average, while still counting
+   toward spend, volume and the fill-up count. A station or grade with no
+   priced fill-up at all therefore has no price to show, rank or crown,
+   and the forecast's estimated cost comes from priced tanks only.
+10. **Lifetime distance skips an isolated mistyped odometer.** A reading
+    that both of its neighbours contradict — one mistyped digit on any
+    fill-up, a partial included, since a partial carries no economy figure
+    for the anomaly detector to judge — is skipped rather than closing a
+    segment at the spike. A genuine reset is unaffected: after one, the
+    predecessor really is above the successor.
+11. **A record whose vehicle is gone goes with it, on the record.**
+    Reminders, service records and trips naming a vehicle that is not kept
+    are dropped on load and on import — and reported like any other dropped
+    record, never kept invisibly in storage. The one exception mirrors the
+    rule for fill-ups: when a backup is merged into a device that still has
+    that vehicle, they are kept for the merge.
+12. **A CSV's decimal separator is decided once per file.** The evidence is
+    gathered from every numeric cell before any cell is parsed, so a
+    European file's dot-grouped odometers and comma-decimal volumes are not
+    read by two different conventions. In order: a separator that cannot be
+    grouping (one not followed by exactly three digits) settles it, comma
+    before dot; failing that, the volume column does — `45,123` or `45.500`
+    in it names its separator as the decimal one, because read the other
+    way it is a fill-up of a thousand units; failing that, a semicolon
+    delimiter means comma decimals, and any other file is read cell by
+    cell.
+13. **Rejected CSV rows are numbered by file line.** The number is the
+    1-based line the row starts on in the original file, carried through
+    sectioned files, so the user can find the row in their file.
+14. **"Days since the last fill-up" counts calendar days.** The count is
+    between local calendar dates, not elapsed milliseconds floored — a
+    fill-up two calendar dates ago is two days, even across a 23-hour
+    spring-forward day.
+15. **The Stats forecast uses the whole history.** It is a prediction, not a
+    range statistic, so a 30-day range holding one fill-up does not report
+    "not enough data" over years of history.
+16. **An archived vehicle cannot be the active one.** Archiving the active
+    vehicle hands the slot to a vehicle that can be shown; requesting an
+    archived vehicle as active resolves to one that can, or to none.
 
 ### Two rules about numbers in fields
 
@@ -256,8 +339,10 @@ of having fixed the defects first.
 
 ## Things that look wrong but are not
 
-- **Runtime packages in `devDependencies`.** Correct for Expo: Metro bundles
-  from the app package, and `expo install` puts everything there by default.
+- **Runtime packages in `dependencies`.** They used to sit in
+  `devDependencies`, which is also correct for Expo (Metro bundles from the
+  app package); they moved because `expo prebuild` no longer rewrites
+  `package.json`, so nothing needs them hidden there any more.
 - **Deep imports of `expo-notifications` and `expo-router`.** Deliberate.
   The notifications barrel registers a global push-token listener as an
   import side effect — ~62 KB the app never runs. `tests/imports.test.ts`

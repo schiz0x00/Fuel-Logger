@@ -164,12 +164,14 @@ built, and are recorded under "Built since" below.
   used by `app/log.tsx` and `app/trip.tsx`, and the grouped family
   (`FormGroup`, `ActionRow`, `StackedField`, `Glyph`, and the `sym` /
   `groupSurface` helpers) used by `app/vehicle.tsx` and
-  `app/maintenance.tsx`. How it is tested: `tests/form-primitives.test.ts`
-  reads the four screens' source and fails if any of them declares a local
-  copy of a listed primitive again. One copy remains, and is recorded rather
-  than smoothed over: `SheetBar` is still defined separately in
-  `app/log.tsx` and `app/trip.tsx` — the two screens that use it — and is not
-  exported from `components/form.tsx` or covered by that test.
+  `app/maintenance.tsx`. The sheet family's Cancel/Save bar is there too:
+  `SheetBar` was defined separately in `app/log.tsx` and `app/trip.tsx`,
+  differing only in the buttons' minimum height (a static 44 in one, the
+  theme's platform minimum in the other), and is now the one shared bar,
+  sized by `theme.platform.minTouch` — 44 on iOS, 48 on Android. How it is
+  tested: `tests/form-primitives.test.ts` reads the four screens' source and
+  fails if any of them declares a local copy of a listed primitive again,
+  `SheetBar` included.
 - **The file picker for import — built.** `utils/pickTextFile.ts` opens a
   file input on web and `expo-file-system`'s `File.pickFileAsync` (any
   MIME type, refused above 25 MB before any read) on native; pasting the
@@ -308,18 +310,23 @@ ones. IDs keep the second pass's own letters, prefixed "S-".
 | S-A11 | Hybrid CO₂ factor | `utils/co2.ts` (`getEmissionFactor`) |
 | S-A12 | `guessUnitSystemFromLocale` read only the LAST subtag | `utils/units.ts` (`guessUnitSystemFromLocale`) |
 
-**Open design questions, deliberately not changed.** Two findings from this
-pass were left as decisions rather than fixed. First, the price chart plots
-partial fill-ups — each at the price actually paid for that fill — while the
-average-price statistic (`computeStats.avgPricePerUnit`) counts full tanks
-only; whether the chart and the stat beside it should describe the same
-population is undecided. Second, `components/stats-utils.ts`'s `sliceRange`
-comment says the first fill-up in a range has no economy figure, there being
-no tank in range to measure it against — but a filtered range keeps the
-first in-range tank's figure, measured from a full tank before the range.
-Whether the comment or the behaviour is the rule is likewise open. Neither
-is hidden: both are recorded here and in the README so the next person to
-touch either place has to decide on purpose.
+**Two design questions, now decided.** Two findings from this pass were
+left as decisions rather than fixed, and both have since been decided and
+implemented. First, the price chart and the average-price statistic now
+describe the same population, and the statistic is the one that stayed:
+the chart plots full-tank fill-ups in the range — falling back to every
+fill-up only when the range holds no full tank, the fallback
+`summariseStations` uses — and says in its caption and readout when partial
+fill-ups were left out. Second, the behaviour was the rule and the words
+were wrong: `components/stats-utils.ts`'s `sliceRange` filters the
+already-derived chain, so the first full tank inside a range keeps its
+economy figure, measured from a full tank before the range — a tank's
+economy belongs to the day it was filled, and a range reports the tanks
+completed in it. Its commentary now states the consequence honestly (the
+range's economy can include distance driven shortly before the range
+began, while its spend and volume are exact to the range), and a regression
+test in `tests/ui-fixes.test.ts` pins it. Both decisions are recorded here
+and in the README.
 
 **Not verified on a device in this pass.** The native file picker
 (`File.pickFileAsync` on iOS and Android), the storage-failure screen on a

@@ -166,7 +166,7 @@ built, and are recorded under "Built since" below.
   a device — placement, light/dark rendering, tap-through, the Android
   Gradle build and the iOS extension build all still need hardware.
 - **T-18, CSV import — built.** `utils/csvImport.ts` is a pure reader
-  (`parseCsvTable`, `parseFuelCsv`) that round-trips the app's own 21-column
+  (`parseCsvTable`, `parseFuelCsv`) that round-trips the app's own 20-column
   export, detects the delimiter and each column's decimal separator from the
   file itself rather than from the device locale, reads calendar dates
   without constructing a `Date` (day/month order is detected from the file),
@@ -361,6 +361,86 @@ real device, notification scheduling, and the iOS/Android layout of the
 changed screens still need hardware: the automated end-to-end suite covers
 the web build only. The same applies to the CSV reader against real exports
 from other apps (see T-18 above).
+
+### Third pass - full audit, pass 1 of 3 (correctness)
+
+A third pass re-read the whole codebase for correctness only — the same
+shapes as before, at the twins and edges the second pass had not reached:
+a statistic fixed in one population and not its slice, a record kind the
+anomaly detector cannot judge because it has no economy figure, a number
+formatted at the edge of a screen that elsewhere goes through the locale
+formatter. The pure logic behind the screen fixes was extracted into
+small modules (`utils/vehicleDelete.ts`, `utils/dueOrder.ts` and the
+helpers in `utils/displayRules.ts`, `utils/formRules.ts` and
+`components/stats-utils.ts`) so each defect could be pinned in plain
+Node. IDs keep the third pass's own letters, prefixed by area: A domain,
+B data layer, C tab screens, D stats and settings, E forms.
+
+| ID | What was wrong | Pinned by |
+| --- | --- | --- |
+| A1 | An isolated mistyped odometer — on a partial, or a full tank too early to flag — inflated lifetime distance by the whole spike, because a partial has no economy figure for the anomaly detector to judge | `pass1-domain`: "a partial fill-up with a mistyped odometer spike is skipped in trackedDistance"; "a genuine odometer reset still closes a segment in trackedDistance" |
+| A2 | Same-day fill-ups sorted by raw odometer across unit systems, so 1,609.34 km sorted after 1,001 mi | `pass1-domain`: "sortFillUps compares same-day odometers in one unit, not raw numbers" |
+| A3 | An absurd month count built an Invalid Date, which surfaced downstream as a nonsense due date | `pass1-domain`: "addMonths returns null for an absurd month count instead of an Invalid Date"; "a reminder with an absurd calendar interval reports no due date or day count" |
+| A4 | "Days since the last fill-up" floored elapsed milliseconds, reading a fill-up two calendar dates ago as one day across a spring-forward, and "0 days" half an hour after midnight for yesterday's fill | `pass1-domain`: "daysSinceLastFillUp is 1 for yesterday's fill-up half an hour after midnight"; "counts calendar days either side of a spring-forward change" |
+| A5 | CO₂ was formatted with `toFixed`, so comma-decimal locales got a period | `pass1-domain`: "formatCo2 goes through formatNumber so comma-decimal locales get a comma" |
+| A6 | A sliced range's cost per distance divided its spend by less distance than its fuel covered, because the first tank's interval began before the range | `pass1-domain`: "a sliced range divides spend by the distance its tanks' fuel covered"; "the full chain's distance and cost per distance are unchanged by coveredDistance" |
+| A7 | A fill-up with no usable price dragged station and grade averages toward zero (and reported a lowest price of zero), because zero was averaged as if it were a price paid | `pass1-domain`: "computeStats excludes a zero-price fill-up from the average price only"; "summariseStations does not report a zero lowest price for a priceless fill-up"; "summariseGrades does not dilute the grade average with a zero-price fill-up" |
+| A8 | The forecast's price average included a zero-price full tank, dragging the estimated cost of the next fill, and reported a price when no tank was priced | `pass1-domain`: "computeForecast excludes a zero-price full tank from the price average only"; "computeForecast reports no price and no estimated cost when no tank is priced" |
+| B1 | A CSV's decimal separator was decided per column, so a semicolon file with dot decimals multiplied every value by 1000, and a tab file read `45,123` as 45123 litres | `pass1-data`: "a semicolon file with dot decimals does not multiply every value by 1000"; "a tab file reads 45,123 as 45.123 litres"; "a semicolon file with 12.345 odometers and 45,5 volumes still reads both as before" |
+| B2 | A rejected row in a sectioned file was reported by its row within its table, a number that exists nowhere in the user's file | `pass1-data`: "a bad row in a sectioned file is reported by its file line, not its table row" |
+| B3 | Reminders, service records and trips for a dropped vehicle were kept invisibly in storage, counted and re-exported forever | `pass1-data`: "a backup's dependents of a dropped vehicle are dropped and reported"; "a healthy backup keeps every dependent and reports nothing dropped" |
+| B4 | The CSV formula guard's undoing was asymmetric: a station genuinely named `'=x` came back as the formula-shaped `=x` | `pass1-data`: "round-trip preserves '=x instead of stripping it to a formula" (and `=x`, `''=x`, `' -5'`) |
+| B5 | The first fix for B1 made every file with no evidence and a non-comma delimiter comma-decimal, so a US tab file of `1.599` prices and `45.500` volumes lost its decimal points. Found by the independent review of this pass. The volume column now settles an otherwise undecided file, and only a semicolon falls back to comma decimals | `pass1-data`: "a US tab file whose decimals all have exactly three digits reads its dots as decimals"; "a tab file with 45,123 volumes and 12.345 odometers reads the comma as the decimal"; "a semicolon file with 12.345 odometers and integer volumes still reads 12345" |
+| B6 | The first fix for B3 also discarded, during a merge, the trips, reminders and service records of a vehicle that is on the device but not in the backup, while fill-ups for the same vehicle were kept. Found by the same review | `pass1-data`: "a backup's dependents of a device-only vehicle are kept apart, not dropped"; "a backup with no device vehicles drops device-only dependents as before" |
+| A9 | The first fix for A6 still lost the part of the first measured interval that lies before a range opening on partial fill-ups (700 for 800), and its own test pinned the wrong number. Found by the same review | `pass1-domain`: "a slice starting on a partial adds the part of its first measured interval before the slice"; "a slice with an odometer reset before its first measured entry adds no lead-in" |
+| C1 | A trip's total showed the typed other cost alone beside its fuel — `$80` of fuel and `$20` of tolls read as a `$20` trip | `pass1-tabs`: "both: the total is fuel plus the typed cost, not the typed cost alone" |
+| C3 | The figures a fill-up deletion changes were not the figures it truly changes: a trailing or pre-first partial changes nothing, and a mid-chain record changes exactly its successor | `pass1-tabs`: "a mid-chain partial changes exactly the next full tank's figure"; "a trailing partial changes no other figure"; "a middle full tank changes only the next tank" |
+| C4 | The newest measured economy reading was captioned as the newest fill-up's, even when the newest fill-up was a partial with no figure of its own | `pass1-tabs`: "a chain ending in a partial reports the newest measured reading is older"; `widget-summary`: "a chain ending in a partial captions the measured figure as the last full tank's" |
+| C5 | Newest-first sorting put the morning fill above the evening one on the same day | `pass1-tabs`: "same-day ties break by odometer in the sort's own direction" |
+| C6 | Rows with no reading sorted ahead of real ones under a sentinel, instead of last | `pass1-tabs`: "a real efficiency above the old sentinel still sorts before a missing reading" |
+| D1 | Deleting a vehicle named only its fill-ups, so a vehicle with trips, reminders and service records but no fill-ups was confirmed as affecting "nothing else" | `pass1-stats`: "no fill-ups but trips, reminders and records: every kind is named"; "nothing attached: the message says nothing else is affected" |
+| D2 | Trimming empty cost buckets dropped the interior gap too, drawing January and June as neighbours | `pass1-stats`: "trimming drops leading and trailing empties but keeps the gap between"; "monthly buckets drawn for January and June keep the months between" |
+| D3 | Stations were truncated to the highest-volume few before ranking by price, so the cheapest station could be cut before it was ever compared | `pass1-stats`: "with 51 stations the cheapest is not cut by a volume limit" |
+| D4 | Every full tank with no distance was explained as the first tank, including the tank that closed a reset and the unmeasurable span | `pass1-stats`: "a tank that closed an odometer reset is measured from the reset"; "a span too small to measure is not called the first tank or a reset" |
+| D6 | Due services were ordered by raw remaining distance across unit systems, and a calendar-overdue item ranked by its distance instead of its deadline | `pass1-stats`: "a mixed-unit pair is compared after converting to one unit"; "calendar-triggered items rank by days until due, not by distance" |
+| D7 | The screens could regress to the pre-fix calls (a finite station limit, an inline due-service sort) without any unit test noticing, because the helpers were pinned but their callers were not | `pass1-stats`: "stats.tsx calls summariseStations without a finite numeric limit"; "MaintenanceDueCard.tsx sorts with compareDueServices" |
+| E1 | The fill-up form's preview of "your usual" and "best" trusted flagged readings, so one implausible tank displaced both | `pass1-forms`: "a flagged 80 mpg tank among 30s neither raises the usual nor becomes the best" |
+| E2 | Editing a gradeless fill-up on a diesel vehicle seeded the grade from the vehicle, so a save wrote a grade the record never had | `pass1-forms`: "editing a gradeless fill-up on a diesel vehicle seeds 'any', not diesel" |
+| E3 | Money fields seeded at a rounded precision and compared dirty against the raw value, so an untouched imported total could be written back rounded | `pass1-forms`: "an imported total with more decimals opens clean against its seed"; "an untouched total is written back exactly as stored, not as seeded" |
+| E4 | A service odometer far below the vehicle's readings — a dropped digit — was accepted silently | `pass1-forms`: "a dropped digit below the previous service reading warns"; "an odometer below the previous service warns even with no fill-up reading" |
+| E5 | An archived vehicle could be made active through the settings setter, and everything then ran on the hidden vehicle until a cold start switched back | `pass1-forms`: "requesting an archived vehicle resolves to a vehicle that can be active"; "with every vehicle archived there is no active vehicle to fall back to" |
+| E7 | A trip's other costs seeded at the currency's precision rather than the stored value's, so an untouched cost was written back rounded | `pass1-forms`: "a stored cost of 10.999 seeds at three decimals and reads back exact"; "an untouched trip cost is written back exactly as stored" |
+| — | A reset (correct data) was flagged in the CSV export's Flagged column as a reading to check | `analytics`: "the Flagged column says 'odometer reset' for a reset and 'check reading' only for a history anomaly" |
+| — | A widget forecast due later today printed today's date, which goes stale on a widget that may sit undrawn for days | `widget-summary`: "a forecast due later today is due about now, not a date that is already today" |
+| — | The vehicle-delete cascade was asserted at the Settings call site only, with nothing guarding the other screen that deletes a vehicle | `imports`: "every screen that deletes a vehicle deletes its fill-ups too" |
+| Build | Two dependency overrides were already known-wrong shapes (a pin outside its parent's range breaks the parent at runtime, not at install), and a third was wrong the same way: `brace-expansion` 2.x under `minimatch` 10, which calls a named export 2.x lacks, so every brace glob threw | `toolchain`: "minimatch, as @expo/fingerprint resolves it, can expand a brace pattern"; "@expo/plist can read an Info.plist (iOS prebuild depends on it)"; "query-string, as expo-router resolves it, can parse an encoded query"; "the Xcode project writer can still mint ids and read plists" |
+| Build | Runtime packages sat in `devDependencies` under a prebuild that no longer rewrites `package.json`; nine Expo packages lagged the patch versions SDK 57 expects; `expo-doctor` was fetched unpinned by `npx`; `eas.json` carried `channel` entries for an update mechanism the app does not have; and `expo-dev-client` was absent, so the `development` profile could not build the only build the widgets run in | `docs/SUBMISSION.md` (§§3–4); `bundle:check` is a CI step because the React Compiler rejects some code that typecheck, lint and the unit tests accept — only bundling for Android and iOS finds it |
+
+**Follow-ups from today's fixes** (the same pass, at its twins): the vehicle
+screen's delete dialog and delete-row subtitle now use the shared counted
+description (`utils/vehicleDelete.ts`, pinned by `pass1-stats` D1) instead
+of claiming trips, reminders and service history are deleted whether or
+not the vehicle has any; a station or grade whose fill-ups all lack a
+price is shown with no price recorded and left out of the price ranking
+and verdict rather than crowned cheapest at 0 (`utils/pricedEntries.ts`,
+pinned by `pass1-follow`); and a trip with a typed cost but no fill-ups
+shows that cost beside the empty state (`app/(tabs)/trips.tsx`, UI-only).
+The mock-data generator now emits servicing as `maintenanceRecords`
+instead of zero-volume partial fill-ups, and tags each fill-up only with
+its own vehicle's trips.
+
+**Two findings deliberately not acted on.**
+
+- *"window.confirm is called unbound on web."* Not a defect. `confirm` is
+  an operation of the global object, and calling such an operation
+  without a receiver still uses the global object as its receiver — which
+  is why `const f = alert; f()` works. `utils/confirm.ts` extracts
+  `host.confirm` and calls it the same way, and it works on web for the
+  same reason.
+- *"The backup schema accepts a zero-volume fill-up that the CSV reader
+  rejects."* Left as is. The schema also guards the load path, and
+  tightening it would silently drop a record already stored on someone's
+  device — which is worse than keeping a fill-up that bought nothing.
 
 ### Layout and safe areas (follow-up pass)
 
@@ -1566,7 +1646,7 @@ which is acceptable at the scale the app targets.
 - F-07: the trip-cost and budget forms are locale-broken.
 - No localisation of *strings* — every user-facing string is hardcoded
   English. The app is otherwise genuinely international (22 currencies,
-  metric/imperial, a 21-column CSV with explicit unit columns), which makes
+  metric/imperial, a 20-column CSV with explicit unit columns), which makes
   the English-only UI a notable inconsistency.
 - `guessUnitSystemFromLocale` treats the UK as metric — correct for fuel,
   which is sold by the litre — but the app never explains this to a UK user,

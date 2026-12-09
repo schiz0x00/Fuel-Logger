@@ -511,5 +511,42 @@ test("merge fallback picks the first non-archived vehicle, not an archived one",
   assert.equal(mergeSettings(prev, incoming).activeVehicleId, "new");
 });
 
+console.log("\nparseBackup rejections — one index base, the raw array");
+
+test("a schema rejection and a ghost-vehicle rejection report their raw positions", () => {
+  // [bad-schema, ghost-vehicle, good]: schema rejections used the raw
+  // position while vehicle rejections used the position in the filtered
+  // list, so two different records could both report index 0 and neither
+  // report the line the user has to fix.
+  const parsed = parseBackup(
+    JSON.stringify({
+      fillUps: [
+        { id: "bad", vehicleId: "v1", unitSystem: "imperial", date: "2026-13-01", odometer: 1, volume: 1, pricePerUnit: 1, totalCost: 1 },
+        backupFillUp("ghost", "GHOST"),
+        backupFillUp("good", "v1"),
+      ],
+      settings: { vehicles: [{ id: "v1" }] },
+    }),
+  );
+  assert.ok(parsed !== null);
+  assert.equal(parsed.fillUps.length, 1);
+  assert.equal(parsed.fillUps[0].id, "good");
+  assert.equal(parsed.rejected.length, 2);
+  const byIndex = [...parsed.rejected].sort((a, b) => a.index - b.index);
+  assert.equal(byIndex[0].index, 0, "the bad-schema record is raw index 0");
+  assert.equal(byIndex[1].index, 1, "the ghost-vehicle record is raw index 1, not filtered index 0");
+  assert.ok(byIndex[1].reason.includes("GHOST"), byIndex[1].reason);
+});
+
+test("normalizeFillUpsWithReport exposes each kept item's raw source index", () => {
+  const report = normalizeFillUpsWithReport([
+    { id: "bad", vehicleId: "v1", unitSystem: "imperial", date: "nope", odometer: 1, volume: 1, pricePerUnit: 1, totalCost: 1 },
+    backupFillUp("a", "v1"),
+    backupFillUp("b", "v1"),
+  ]);
+  assert.equal(report.items.length, 2);
+  assert.deepEqual(report.sourceIndices, [1, 2]);
+});
+
 console.log(`\n${passed} passed, ${failed} failed\n`);
 if (failed > 0) process.exit(1);

@@ -259,21 +259,22 @@ export function parseCsvNumber(
 }
 
 /**
- * Whether one numeric column is written with comma decimals, decided from
- * every cell in it before any cell is parsed.
+ * Whether a numeric column carries unambiguous comma-decimal evidence,
+ * decided from every cell in it before any cell is parsed.
  *
  * Per cell the decision is impossible for `45,123`: three digits after a lone
  * comma is the shape of a thousands group, and it is also a volume written to
  * three decimal places — which is exactly the precision fuel is sold at. The
- * column settles what the cell cannot. A semicolon delimiter means the comma
- * was free to be the decimal separator; and a single comma NOT followed by
- * exactly three digits (`12,5`) cannot be grouping at all, so it settles its
- * column too. When neither holds — a column of only `12,345`-style cells —
- * the per-cell grouping rule stands, so an odometer written that way stays
- * twelve thousand.
+ * column's other cells settle what the cell cannot. A semicolon delimiter
+ * means the comma was free to be the decimal separator; and a single comma
+ * NOT followed by exactly three digits (`12,5`) cannot be grouping at all, so
+ * it is evidence for the whole file (see the caller, which applies one
+ * file-level decision to every numeric column). When neither holds — a
+ * column of only `12,345`-style cells — the per-cell grouping rule stands,
+ * so an odometer written that way stays twelve thousand.
  *
  * Cells carrying both separators settle themselves by their last separator,
- * so they are not evidence either way: `1,234.56` must not flip its column.
+ * so they are not evidence either way: `1,234.56` must not flip its file.
  */
 function columnIsCommaDecimal(
   cells: readonly string[],
@@ -378,7 +379,17 @@ export interface CsvImportSummary {
   duplicateCount: number; // rows skipped because the record is already here (or repeated in the file)
   delimiter: CsvDelimiter;
   unitSystems: UnitSystem[]; // distinct systems among the accepted records
-  unitSource: "file" | "fallback";
+  volumeUnitSystems: UnitSystem[]; // distinct volume systems among the accepted records
+  /**
+   * Whether the file itself stated each dimension's unit. Reported
+   * separately because the two are independent facts: a file can state its
+   * distance unit and leave its volume unit to follow it, and one shared
+   * flag would call the assumed volume "stated". Volume counts as stated
+   * only when a volume unit column or header said so — merely following
+   * the distance unit is "fallback", as is assuming both.
+   */
+  distanceUnitSource: "file" | "fallback";
+  volumeUnitSource: "file" | "fallback";
   dateOrder: DateOrder;
   /** True when every slash/dot date in the file was readable both ways, so the order was assumed. */
   dateOrderAssumed: boolean;
@@ -515,6 +526,52 @@ function normaliseHeader(raw: string): { normalised: string; hint: string } {
   return { normalised, hint: hintParts.join(" ") };
 }
 
+/**
+ * Bare unit words other apps write without parentheses (`Odometer km`,
+ * `Volume litres`). They are stripped from a header that matches no alias
+ * exactly and retried; the stripped words are kept as the column's unit
+ * hint, which is where `headerDistanceSystem`/`headerVolumeSystem` read
+ * them from anyway.
+ *
+ * A header that IS itself an alias (`Gallons`, `Litres`) never reaches the
+ * strip: the exact lookup runs first, so it stays the volume column it
+ * already is instead of being eaten as its own trailing unit word.
+ */
+const BARE_UNIT_TOKENS: ReadonlySet<string> = new Set([
+  "km",
+  "mi",
+  "mile",
+  "miles",
+  "kilometer",
+  "kilometers",
+  "kilometre",
+  "kilometres",
+  "l",
+  "litre",
+  "litres",
+  "liter",
+  "liters",
+  "gal",
+  "gallon",
+  "gallons",
+]);
+
+function stripBareUnitTokens(normalised: string): { stripped: string; units: string[] } {
+  const tokens = normalised.split(" ").filter((t) => t !== "");
+  const units: string[] = [];
+  while (tokens.length > 0) {
+    const last = tokens[tokens.length - 1] ?? "";
+    if (!BARE_UNIT_TOKENS.has(last)) break;
+    units.unshift(tokens.pop() ?? "");
+  }
+  while (tokens.length > 0) {
+    const first = tokens[0] ?? "";
+    if (!BARE_UNIT_TOKENS.has(first)) break;
+    units.push(tokens.shift() ?? "");
+  }
+  return { stripped: tokens.join(" "), units };
+}
+
 function analyseHeader(headerRow: readonly string[]): HeaderAnalysis {
   const fields: Partial<Record<ImportField, number>> = {};
   const hints = new Map<number, string>();
@@ -525,7 +582,21 @@ function analyseHeader(headerRow: readonly string[]): HeaderAnalysis {
     const { normalised, hint } = normaliseHeader(rawHeader);
     if (hint.trim() !== "") hints.set(index, hint);
 
-    const field = normalised === "" ? undefined : ALIAS_TO_FIELD.get(normalised);
+    let field = normalised === "" ? undefined : ALIAS_TO_FIELD.get(normalised);
+    if (field === undefined && normalised !== "") {
+      const { stripped, units } = stripBareUnitTokens(normalised);
+      if (stripped !== "" && units.length > 0) {
+        const retried = ALIAS_TO_FIELD.get(stripped);
+        if (retried !== undefined) {
+          field = retried;
+          // The stripped unit words state this column's unit, so they join
+          // any parenthesised hint rather than being thrown away with the
+          // rest of the header text.
+          const existing = hints.get(index) ?? "";
+          hints.set(index, [existing, units.join(" ")].filter((p) => p.trim() !== "").join(" "));
+        }
+      }
+    }
     // First matching column wins. A spreadsheet a user has edited often has
     // the real column plus a stray copy of a header somewhere to the right;
     // taking the LAST copy would import the edited scratch column instead of
@@ -935,8 +1006,11 @@ function parseFuelCsvInner(
   const headerVolume = headerVolumeSystem(analysis, headerRow);
   // Header-stated units are file information even before any row is read: a
   // file whose headers say `(km)`/`(litres)` stated its units, and reporting
-  // "fallback" would tell the user the device guessed when it did not.
-  let fileStatedUnits = headerDistance !== null || headerVolume !== null;
+  // "fallback" would tell the user the device guessed when it did not. The
+  // two dimensions are tracked apart — stating one says nothing about the
+  // other.
+  let distanceStatedInFile = headerDistance !== null;
+  let volumeStatedInFile = headerVolume !== null;
 
   const knownVehicleIds = new Set(options.knownVehicleIds);
   const knownTripIds = new Set(options.knownTripIds ?? []);
@@ -956,6 +1030,7 @@ function parseFuelCsvInner(
   const rejected: { index: number; reason: string }[] = [];
   const acceptedIds = new Set<string>();
   const unitSystems: UnitSystem[] = [];
+  const volumeUnitSystems: UnitSystem[] = [];
   let duplicateCount = 0;
   let assignedToTargetCount = 0;
 
@@ -964,11 +1039,14 @@ function parseFuelCsvInner(
     return column === undefined ? "" : (row[column] ?? "");
   };
 
-  // Decimal commas are a property of a column, not of a cell: `45,123` is a
-  // thousands group in one column and forty-five litres in the next, and only
-  // the column's other cells (or a `;` delimiter) can say which. Decided once
-  // here, before any number is parsed, so every cell in a column is read the
-  // same way.
+  // Decimal commas are decided ONCE per file, not per column: a European
+  // file dot-groups its odometers ("12.345" is twelve thousand) while its
+  // volumes carry the comma-decimal evidence ("45,5"), and reading each
+  // column on its own evidence turned that odometer into 12.345. A `;`
+  // delimiter, or unambiguous comma-decimal evidence in ANY numeric
+  // column, makes every numeric column comma-decimal — lone commas are
+  // decimals and dots group thousands. Decided before any number is
+  // parsed, so every cell in the file is read the same way.
   const NUMERIC_FIELDS: readonly ImportField[] = [
     "odometer",
     "volume",
@@ -976,19 +1054,18 @@ function parseFuelCsvInner(
     "pricePerUnit",
     "totalCost",
   ];
-  const commaDecimalFields = new Set<ImportField>();
-  for (const field of NUMERIC_FIELDS) {
-    const column = fields[field];
-    if (column === undefined) continue;
-    const cells = dataRows.map((row) => row[column] ?? "");
-    if (columnIsCommaDecimal(cells, delimiter)) commaDecimalFields.add(field);
-  }
+  const fileIsCommaDecimal =
+    delimiter === ";" ||
+    NUMERIC_FIELDS.some((field) => {
+      const column = fields[field];
+      if (column === undefined) return false;
+      const cells = dataRows.map((row) => row[column] ?? "");
+      // "," as the delimiter argument asks only for the evidence test in
+      // `columnIsCommaDecimal`, without its semicolon shortcut.
+      return columnIsCommaDecimal(cells, ",");
+    });
   const numberFor = (row: readonly string[], field: ImportField): number | null =>
-    parseCsvNumber(
-      cellFor(row, field),
-      delimiter,
-      commaDecimalFields.has(field),
-    );
+    parseCsvNumber(cellFor(row, field), delimiter, fileIsCommaDecimal);
 
   dataRows.forEach((row, rowIndex) => {
     // Header is row 1 within the table, so the first data row is row 2.
@@ -1032,7 +1109,7 @@ function parseFuelCsvInner(
     const distanceUnitCell = cellFor(row, "distanceUnit").trim();
     if (distanceUnitCell !== "") {
       distanceSystem = distanceSystemFromText(distanceUnitCell);
-      if (distanceSystem !== null) fileStatedUnits = true;
+      if (distanceSystem !== null) distanceStatedInFile = true;
     }
     if (distanceSystem === null) distanceSystem = headerDistance;
     if (distanceSystem === null) distanceSystem = options.fallbackUnitSystem;
@@ -1042,7 +1119,7 @@ function parseFuelCsvInner(
     const volumeUnitCell = cellFor(row, "volumeUnit").trim();
     if (volumeUnitCell !== "") {
       volumeSystem = volumeSystemFromText(volumeUnitCell);
-      if (volumeSystem !== null) fileStatedUnits = true;
+      if (volumeSystem !== null) volumeStatedInFile = true;
     }
     if (volumeSystem === null) volumeSystem = headerVolume;
     if (volumeSystem === null) volumeSystem = recordSystem;
@@ -1268,6 +1345,9 @@ function parseFuelCsvInner(
     if (!unitSystems.includes(record.unitSystem)) {
       unitSystems.push(record.unitSystem);
     }
+    if (!volumeUnitSystems.includes(volumeSystem)) {
+      volumeUnitSystems.push(volumeSystem);
+    }
   });
 
   return {
@@ -1282,7 +1362,9 @@ function parseFuelCsvInner(
       duplicateCount,
       delimiter,
       unitSystems,
-      unitSource: fileStatedUnits ? "file" : "fallback",
+      volumeUnitSystems,
+      distanceUnitSource: distanceStatedInFile ? "file" : "fallback",
+      volumeUnitSource: volumeStatedInFile ? "file" : "fallback",
       dateOrder,
       dateOrderAssumed,
       assignedToTargetCount,

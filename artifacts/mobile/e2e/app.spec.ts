@@ -332,6 +332,61 @@ test.describe("importing", () => {
     await expect(page.getByText("3 fill-ups").first()).toBeVisible();
     await expect(page.getByText(/Imported Station/).first()).toBeVisible();
   });
+
+  test("a CSV naming a known second vehicle is reviewed as going to that vehicle", async ({ page }) => {
+    // The device knows two vehicles and the first is active. Rows carrying
+    // the second vehicle's ID keep it (parseFuelCsv only re-homes unknown
+    // vehicles), so the review must name the second vehicle as the
+    // destination — saying the active vehicle would send the user's
+    // other car's history to the wrong place on screen.
+    const vehicle = (id: string, name: string) => ({
+      id,
+      name,
+      make: "",
+      model: "",
+      year: "",
+      fuelType: "gasoline",
+      archived: false,
+    });
+    const settings = {
+      unitSystem: "imperial",
+      currency: "USD",
+      vehicles: [vehicle("v-first", "First Vehicle"), vehicle("v-second", "Second Vehicle")],
+      activeVehicleId: "v-first",
+      remindersEnabled: false,
+      reminderDaysBefore: 2,
+      maintenanceReminders: [],
+      maintenanceRecords: [],
+      trips: [],
+      monthlyBudget: null,
+      colorScheme: "system",
+      hasCompletedOnboarding: true,
+      odometerReminderEnabled: false,
+    };
+    await seedStorage(
+      page,
+      SETTINGS_KEY,
+      JSON.stringify({ v: 2, savedAt: Date.now(), data: settings }),
+    );
+
+    await expect(page.getByRole("button", { name: /Showing First Vehicle/ })).toBeVisible();
+    await openTab(page, "Settings");
+    await page.getByRole("button", { name: "Import Data" }).click();
+    await expect(field(page, "Pasted file contents")).toBeVisible();
+
+    const csv = [
+      "Date,Odometer,Volume,Total Cost,Vehicle ID",
+      "2026-01-01,40000,40,60,v-second",
+      "2026-01-15,40400,38,57,v-second",
+      "",
+    ].join("\n");
+    await field(page, "Pasted file contents").fill(csv);
+    await page.getByRole("button", { name: "Review File" }).click();
+
+    await expect(page.getByText("How this file was read")).toBeVisible();
+    await expect(page.getByText(/Fill-ups go to:.*Second Vehicle \(2 fill-ups\)/)).toBeVisible();
+    await expect(page.getByText(/Fill-ups go to:.*First Vehicle/)).toHaveCount(0);
+  });
 });
 
 // AsyncStorage on web is window.localStorage, under the keys in

@@ -198,23 +198,28 @@ Three items that used to be on this list are now built:
   primitives that `app/log.tsx`, `app/trip.tsx`, `app/vehicle.tsx` and
   `app/maintenance.tsx` each used to define, in the two families the screens
   actually use (the sheet family's `Field`/`FieldGroup`/`FieldRow` and the
-  grouped family's `FormGroup`/`StackedField`). One copy remains: `SheetBar`
-  is still defined separately in `app/log.tsx` and `app/trip.tsx`, the two
-  screens that use it, and the guard in `tests/form-primitives.test.ts`
-  covers the listed primitives rather than that bar.
+  grouped family's `FormGroup`/`StackedField`), including the sheet family's
+  Cancel/Save bar, `SheetBar` — the one bar `app/log.tsx` and `app/trip.tsx`
+  used to define separately, now in `components/form.tsx` and sized by
+  `theme.platform.minTouch` (44 on iOS, 48 on Android). The guard in
+  `tests/form-primitives.test.ts` covers it alongside the listed primitives,
+  so a local copy in a screen fails the suite.
 
-Two findings from the second audit pass were deliberately left as open
-design questions, not changed:
+Two findings from the second audit pass were open design questions. Both
+are now decided, and the decisions are implemented rather than left to drift:
 
-- The **price chart** plots partial fill-ups (each with the price actually
-  paid for that fill), while the **average-price statistic** counts full
-  tanks only. Whether the two should describe the same population is a
-  decision, not a defect with an obvious fix.
-- `components/stats-utils.ts`'s `sliceRange` comment says the first fill-up
-  in a range has no economy figure, because there is no tank in range to
-  measure it against. A filtered range in fact keeps the first in-range
-  tank's figure, measured from a full tank before the range. Whether the
-  comment or the behaviour is the intended rule is likewise open.
+- The **price chart** and the **average-price statistic** now measure the
+  same population, and the statistic is the one that stayed: the chart plots
+  full-tank fill-ups in the range, falling back to every fill-up only when
+  the range holds no full tank (the fallback `summariseStations` uses), and
+  its caption and readout say when partials were left out.
+- `components/stats-utils.ts`'s `sliceRange` keeps the behaviour and drops
+  the wrong words: a filtered range keeps the first in-range tank's economy
+  figure, measured from a full tank before the range, because a tank's
+  economy belongs to the day it was filled — a range reports the tanks
+  completed in it. The range's economy can therefore include distance driven
+  shortly before the range began, while its spend and volume stay exact to
+  the range; the comment now says so, and a test pins it.
 
 None of the three unbuilt items are correctness defects. They are the cost
 of having fixed the defects first.

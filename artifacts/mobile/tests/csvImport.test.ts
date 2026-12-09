@@ -595,5 +595,93 @@ test("JSON text and empty text are not CSV files", () => {
   assert.equal(blank.ok, false);
 });
 
+console.log("\nDecimal commas — decided per column, not per cell");
+
+test("a semicolon file reads 45,123 litres as 45.123, not 45123", () => {
+  // The old per-cell rule took a lone comma followed by exactly three digits
+  // as a thousands group, so a European volume of forty-five point one two
+  // three litres became forty-five thousand. A semicolon delimiter settles
+  // it: the comma is the decimal separator in every cell of the column.
+  const result = parseFuelCsv(
+    "Date;Odometer;Volume\n" + "2026-01-01;10000;45,123\n",
+    opts(),
+  );
+  assert.ok(result.ok, result.ok ? "" : result.error);
+  if (!result.ok) return;
+  assert.equal(result.fillUps[0]?.volume, 45.123);
+});
+
+test("one 12,5 cell makes its whole comma-delimited column comma-decimal", () => {
+  // Quoted "12,5" can only be twelve and a half, and that settles the column:
+  // the "45,123" beside it is then forty-five point one two three, not a
+  // thousands group. Per-cell reading gave the two rows different conventions.
+  const result = parseFuelCsv(
+    'Date,Odometer,Volume\n2026-01-01,10000,"12,5"\n2026-01-08,10400,"45,123"\n',
+    opts(),
+  );
+  assert.ok(result.ok, result.ok ? "" : result.error);
+  if (!result.ok) return;
+  assert.equal(result.fillUps[0]?.volume, 12.5);
+  assert.equal(result.fillUps[1]?.volume, 45.123);
+});
+
+test("an odometer column of only 12,345-style cells still reads as thousands", () => {
+  // Nothing in the column forces comma-decimal, so the existing rule stands:
+  // a lone comma followed by exactly three digits groups thousands. Reading
+  // these as decimals would shrink a twelve-thousand odometer to twelve.
+  const result = parseFuelCsv(
+    'Date,Odometer,Volume\n2026-01-01,"12,345",40\n2026-01-08,"13,345",38\n',
+    opts(),
+  );
+  assert.ok(result.ok, result.ok ? "" : result.error);
+  if (!result.ok) return;
+  assert.equal(result.fillUps[0]?.odometer, 12345);
+  assert.equal(result.fillUps[1]?.odometer, 13345);
+});
+
+test("1.234,5 reads as 1234.5 — the dot groups, the comma decimals", () => {
+  const result = parseFuelCsv(
+    "Date;Odometer;Volume\n2026-01-01;1.234,5;40\n",
+    opts(),
+  );
+  assert.ok(result.ok, result.ok ? "" : result.error);
+  if (!result.ok) return;
+  assert.equal(result.fillUps[0]?.odometer, 1234.5);
+});
+
+test("a station named ' =SUM(A1)' round-trips through the export guard", () => {
+  // The export prefixes an apostrophe to a cell starting with whitespace then
+  // a formula character, so spreadsheets do not execute it. Reading it back
+  // must remove that one apostrophe — otherwise the station keeps a leading
+  // "'" the user never typed.
+  const original = f({
+    station: " =SUM(A1)",
+    date: "2026-01-01",
+    odometer: 10000,
+    volume: 40,
+    pricePerUnit: 1.5,
+    totalCost: 60,
+  });
+  const csv = buildCsv(deriveChain([original], "metric"), "metric", "USD");
+  const result = parseFuelCsv(csv, opts());
+  assert.ok(result.ok, result.ok ? "" : result.error);
+  if (!result.ok) return;
+  assert.equal(result.fillUps[0]?.station, "=SUM(A1)");
+});
+
+test("the ok result previews the first three accepted records", () => {
+  const text =
+    "Date,Odometer,Volume\n" +
+    "2026-01-01,1000,40\n" +
+    "2026-01-08,1400,38\n" +
+    "2026-01-15,1800,39\n" +
+    "2026-01-22,2200,41\n";
+  const result = parseFuelCsv(text, opts());
+  assert.ok(result.ok, result.ok ? "" : result.error);
+  if (!result.ok) return;
+  assert.equal(result.preview.length, 3);
+  assert.deepEqual(result.preview, result.fillUps.slice(0, 3));
+});
+
 console.log(`\n${passed} passed, ${failed} failed\n`);
 if (failed > 0) process.exit(1);

@@ -35,8 +35,8 @@ import { useMoney } from "@/hooks/useMoney";
 import { useNotificationPermission } from "@/hooks/useReminders";
 import { CONTACT_LEGAL, CONTACT_PRIVACY } from "@/legal/content";
 import { useTheme, type Theme } from "@/theme";
-import { sortFillUps, type DerivedFillUp } from "@/utils/analytics";
-import type { ColorSchemePreference, PersistedSettings, Vehicle } from "@/types";
+import { parseIsoDate, sortFillUps, type DerivedFillUp } from "@/utils/analytics";
+import type { ColorSchemePreference, FillUp, PersistedSettings, Vehicle } from "@/types";
 import { getFuelTypeOption } from "@/utils/co2";
 import { CURRENCY_OPTIONS, currencyFractionDigits, currencySymbol } from "@/utils/currency";
 import { budgetSeedDigits } from "@/utils/displayRules";
@@ -51,7 +51,11 @@ import {
   subscribeToStorageStatus,
   type StorageStatus,
 } from "@/utils/storage";
-import type { UnitSystem } from "@/utils/units";
+import { parseFuelCsv, type CsvImportResult } from "@/utils/csvImport";
+import { detectImportKind } from "@/utils/importSource";
+import { formatDayMonthYear } from "@/utils/intl";
+import { pickTextFile } from "@/utils/pickTextFile";
+import { distanceLabel, volumeLabel, type UnitSystem } from "@/utils/units";
 
 /**
  * Settings.
@@ -713,16 +717,57 @@ type ImportStage = "paste" | "review" | "done";
  */
 type ImportMode = "merge" | "replace";
 
+/**
+ * What the review stage is reviewing. A backup and a CSV are different
+ * shapes with different promises — a backup can replace the whole history, a
+ * CSV only ever adds to it — so the two are kept apart rather than bent into
+ * one another's type.
+ */
+type CsvOkResult = Extract<CsvImportResult, { ok: true }>;
+type ReviewedImport =
+  | { kind: "backup"; parsed: ParsedBackup }
+  | { kind: "csv"; result: CsvOkResult };
+
+/** The plain-words name for a CSV field key, for the "how this file was read" card. */
+const CSV_FIELD_WORDS: Readonly<Record<string, string>> = {
+  date: "Date",
+  odometer: "Odometer",
+  volume: "Volume",
+  listedPrice: "Listed Price Per Unit",
+  pricePerUnit: "Price Per Unit",
+  totalCost: "Total Cost",
+  fullTank: "Full Tank",
+  partial: "Partial",
+  station: "Station",
+  fuelGrade: "Fuel Grade",
+  notes: "Notes",
+  vehicleId: "Vehicle ID",
+  tripId: "Trip",
+  distanceUnit: "Distance Unit",
+  volumeUnit: "Volume Unit",
+};
+
+/** "3 reminders" / "1 reminder" — every count here goes through Intl. */
+function countLabel(n: number, one: string, many: string): string {
+  return `${formatNumber(n)} ${n === 1 ? one : many}`;
+}
+
 interface ImportSheetProps {
   visible: boolean;
   stage: ImportStage;
   onStage: (stage: ImportStage) => void;
-  parsed: ParsedBackup | null;
-  onParsed: (parsed: ParsedBackup) => void;
+  reviewed: ReviewedImport | null;
+  onReviewed: (reviewed: ReviewedImport) => void;
   onClose: () => void;
-  onRun: (parsed: ParsedBackup, mode: ImportMode) => Promise<void>;
+  onRunBackup: (parsed: ParsedBackup, mode: ImportMode) => Promise<void>;
+  onRunCsv: (result: CsvOkResult) => Promise<void>;
   currentCounts: { fillUps: number; vehicles: number };
-  unknownVehicleCount: number;
+  deviceVehicleIds: readonly string[];
+  knownTripIds: readonly string[];
+  existingFillUps: readonly FillUp[];
+  activeVehicleId: string | null;
+  activeVehicleName: string | null;
+  unitSystem: UnitSystem;
   importError: string | null;
   onError: (message: string) => void;
 }
@@ -731,45 +776,128 @@ function ImportSheet({
   visible,
   stage,
   onStage,
-  parsed,
-  onParsed,
+  reviewed,
+  onReviewed,
   onClose,
-  onRun,
+  onRunBackup,
+  onRunCsv,
   currentCounts,
-  unknownVehicleCount,
+  deviceVehicleIds,
+  knownTripIds,
+  existingFillUps,
+  activeVehicleId,
+  activeVehicleName,
+  unitSystem,
   importError,
   onError,
 }: ImportSheetProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const money = useMoney();
   const [text, setText] = useState("");
   const [parseError, setParseError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [picking, setPicking] = useState(false);
 
-  const review = useCallback(() => {
-    const found = parseBackup(text);
-    if (!found) {
-      setParseError(
-        "That isn't a Fuel Logger backup. Export a backup from this app first, then paste the whole file.",
-      );
-      return;
-    }
-    if (found.summary.fillUpCount === 0) {
-      setParseError(
-        "This file parsed, but it holds no usable fill-ups. Nothing has been changed.",
-      );
-      return;
-    }
+  // Pasted text is a staging area, not storage: closing the sheet clears it,
+  // so a backup pasted once is never silently re-offered on the next open.
+  // Every close path in the sheet goes through here for that reason.
+  const handleClose = useCallback(() => {
+    setText("");
     setParseError(null);
-    onParsed(found);
-    onStage("review");
-  }, [text, onParsed, onStage]);
+    onClose();
+  }, [onClose]);
 
-  const confirm = useCallback(
+  const reviewText = useCallback(
+    (rawText: string) => {
+      const kind = detectImportKind(rawText);
+      if (kind === "empty") {
+        setParseError(
+          "That file is empty. Choose a Fuel Logger backup (.json) or a fuel-history CSV file.",
+        );
+        return;
+      }
+      if (kind === "backup") {
+        const found = parseBackup(rawText, deviceVehicleIds);
+        if (!found) {
+          setParseError(
+            "That isn't a Fuel Logger backup. Export a backup from this app first, then choose that file or paste its whole contents.",
+          );
+          return;
+        }
+        if (
+          found.summary.fillUpCount === 0 &&
+          found.summary.deviceOnlyFillUpCount === 0
+        ) {
+          setParseError(
+            "This file parsed, but it holds no usable fill-ups. Nothing has been changed.",
+          );
+          return;
+        }
+        setParseError(null);
+        onReviewed({ kind: "backup", parsed: found });
+        onStage("review");
+        return;
+      }
+      // A CSV does not say which vehicle its fill-ups belong to, and guessing
+      // would file them under a vehicle nobody chose.
+      if (activeVehicleId === null) {
+        setParseError(
+          "Add a vehicle first - a CSV file does not say which vehicle its fill-ups belong to.",
+        );
+        return;
+      }
+      const result = parseFuelCsv(rawText, {
+        targetVehicleId: activeVehicleId,
+        knownVehicleIds: deviceVehicleIds,
+        knownTripIds,
+        fallbackUnitSystem: unitSystem,
+        existing: existingFillUps,
+      });
+      if (!result.ok) {
+        setParseError(result.error);
+        return;
+      }
+      setParseError(null);
+      onReviewed({ kind: "csv", result });
+      onStage("review");
+    },
+    [
+      deviceVehicleIds,
+      knownTripIds,
+      existingFillUps,
+      activeVehicleId,
+      unitSystem,
+      onReviewed,
+      onStage,
+    ],
+  );
+
+  const chooseFile = useCallback(() => {
+    setPicking(true);
+    setParseError(null);
+    pickTextFile().then(
+      (picked) => {
+        setPicking(false);
+        if (picked.canceled) return;
+        reviewText(picked.text);
+      },
+      (e: unknown) => {
+        setPicking(false);
+        setParseError(
+          e instanceof Error
+            ? e.message
+            : "The file could not be opened. Choose the file again, or paste its contents below.",
+        );
+      },
+    );
+  }, [reviewText]);
+
+  const confirmBackup = useCallback(
     (mode: ImportMode) => {
-      if (!parsed) return;
+      if (reviewed?.kind !== "backup") return;
       setBusy(true);
-      onRun(parsed, mode).then(
+      onRunBackup(reviewed.parsed, mode).then(
         () => {
           setBusy(false);
           onStage("done");
@@ -783,17 +911,34 @@ function ImportSheet({
         },
       );
     },
-    [parsed, onRun, onStage, onError],
+    [reviewed, onRunBackup, onStage, onError],
   );
 
-  const summary = parsed?.summary ?? null;
+  const confirmCsv = useCallback(() => {
+    if (reviewed?.kind !== "csv") return;
+    setBusy(true);
+    onRunCsv(reviewed.result).then(
+      () => {
+        setBusy(false);
+        onStage("done");
+      },
+      (e: unknown) => {
+        setBusy(false);
+        onError(e instanceof Error ? e.message : "The import did not finish.");
+      },
+    );
+  }, [reviewed, onRunCsv, onStage, onError]);
+
+  const backupParsed = reviewed?.kind === "backup" ? reviewed.parsed : null;
+  const backupSummary = backupParsed?.summary ?? null;
+  const csvResult = reviewed?.kind === "csv" ? reviewed.result : null;
 
   return (
     <Modal
       visible={visible}
       animationType="slide"
       presentationStyle="pageSheet"
-      onRequestClose={onClose}
+      onRequestClose={handleClose}
     >
       <View style={[styles.sheet, { backgroundColor: theme.colors.background }]}>
         <View
@@ -804,7 +949,7 @@ function ImportSheet({
         >
           <View style={styles.sheetSide}>
             <Touchable
-              onPress={onClose}
+              onPress={handleClose}
               scaleOnPress={false}
               haptic="light"
               accessibilityRole="button"
@@ -820,7 +965,7 @@ function ImportSheet({
               </Txt>
             </Touchable>
           </View>
-          <Txt variant="headline">Import Backup</Txt>
+          <Txt variant="headline">Import Data</Txt>
           <View style={styles.sheetSide} />
         </View>
 
@@ -834,10 +979,20 @@ function ImportSheet({
           {stage === "paste" ? (
             <View style={styles.group}>
               <Txt variant="subhead" color="textSecondary">
-                This build cannot open the system file picker, so a backup has
-                to be pasted in. Open the .json file in any text editor, select
-                all, and paste it below. Nothing is written until you have seen
-                what the file contains.
+                Choose a Fuel Logger backup (.json) or a fuel-history CSV file.
+                Nothing is written until you have seen what the file contains
+                and how it was read.
+              </Txt>
+              <Button
+                label="Choose File"
+                icon="folder"
+                onPress={chooseFile}
+                loading={picking}
+                accessibilityHint="Opens the system file picker to choose a backup or CSV file"
+              />
+              {parseError ? <InlineError message={parseError} /> : null}
+              <Txt variant="subhead" color="textSecondary">
+                or paste the file&apos;s contents
               </Txt>
               <View
                 style={[
@@ -857,12 +1012,13 @@ function ImportSheet({
                     setText(next);
                     setParseError(null);
                   }}
-                  placeholder='{"fillUps":[…]}'
+                  placeholder="Paste a backup (.json) or CSV file…"
                   placeholderTextColor={theme.colors.placeholder}
                   multiline
                   autoCapitalize="none"
                   autoCorrect={false}
-                  accessibilityLabel="Backup file contents"
+                  accessibilityLabel="Pasted file contents"
+                  accessibilityHint="Backup JSON or CSV text to review before anything is written"
                   style={[
                     styles.pasteInput,
                     { color: theme.colors.inputText },
@@ -870,49 +1026,53 @@ function ImportSheet({
                   selectionColor={theme.colors.primary}
                 />
               </View>
-              {parseError ? <InlineError message={parseError} /> : null}
               <Button
-                label="Review Backup"
+                label="Review File"
                 icon="search"
-                onPress={review}
+                onPress={() => reviewText(text)}
                 disabled={text.trim().length === 0}
-                accessibilityHint="Checks the file and shows what it contains before anything is written"
+                accessibilityHint="Checks the pasted file and shows what it contains before anything is written"
               />
             </View>
           ) : null}
 
-          {stage === "review" && parsed !== null && summary !== null ? (
+          {stage === "review" && backupParsed !== null && backupSummary !== null ? (
             <View style={styles.group}>
               <Card>
                 <Txt variant="headline">What this backup contains</Txt>
                 <View style={styles.summaryGrid}>
                   <SummaryFigure
                     label="Fill-ups"
-                    value={String(summary.fillUpCount)}
+                    value={formatNumber(backupSummary.fillUpCount)}
                   />
                   <SummaryFigure
                     label="Vehicles"
-                    value={summary.hasSettings ? String(summary.vehicleCount) : "—"}
+                    value={
+                      backupSummary.hasSettings
+                        ? formatNumber(backupSummary.vehicleCount)
+                        : "—"
+                    }
                   />
                   <SummaryFigure
                     label="Rejected"
-                    value={String(summary.rejectedCount)}
-                    tone={summary.rejectedCount > 0 ? "bad" : "neutral"}
+                    value={formatNumber(backupSummary.rejectedCount)}
+                    tone={backupSummary.rejectedCount > 0 ? "bad" : "neutral"}
                   />
                 </View>
               </Card>
 
               <Txt variant="subhead" color="textSecondary">
-                Right now you have {currentCounts.fillUps} fill-ups and{" "}
-                {currentCounts.vehicles}{" "}
+                Right now you have {formatNumber(currentCounts.fillUps)}{" "}
+                {currentCounts.fillUps === 1 ? "fill-up" : "fill-ups"} and{" "}
+                {formatNumber(currentCounts.vehicles)}{" "}
                 {currentCounts.vehicles === 1 ? "vehicle" : "vehicles"}. This
-                backup holds {summary.fillUpCount}
-                {summary.hasSettings
-                  ? ` fill-ups and ${summary.vehicleCount} vehicles.`
+                backup holds {formatNumber(backupSummary.fillUpCount)}
+                {backupSummary.hasSettings
+                  ? ` fill-ups and ${formatNumber(backupSummary.vehicleCount)} vehicles.`
                   : " fill-ups."}
               </Txt>
 
-              {!summary.hasSettings ? (
+              {!backupSummary.hasSettings ? (
                 <Notice
                   tone="warning"
                   icon={sym("exclamationmark.triangle.fill", "alert-triangle")}
@@ -920,21 +1080,53 @@ function ImportSheet({
                 />
               ) : null}
 
-              {unknownVehicleCount > 0 ? (
+              {backupSummary.deviceOnlyFillUpCount > 0 ? (
                 <Notice
                   tone="warning"
                   icon={sym("exclamationmark.triangle.fill", "alert-triangle")}
-                  message={`${unknownVehicleCount} of these fill-ups belong to a vehicle that is not in the backup. They will be stored but will not appear anywhere in the app.`}
+                  message={`${countLabel(backupSummary.deviceOnlyFillUpCount, "fill-up belongs", "fill-ups belong")} to a vehicle that exists on this device but not in the backup. Merge keeps them; Replace does not.`}
                 />
               ) : null}
 
-              {summary.rejectedCount > 0 ? (
+              {backupSummary.unknownVehicleCount > 0 ? (
+                <Notice
+                  tone="warning"
+                  icon={sym("exclamationmark.triangle.fill", "alert-triangle")}
+                  message={`${countLabel(backupSummary.unknownVehicleCount, "fill-up belongs", "fill-ups belong")} to a vehicle that is not in this backup or on this device. Those fill-ups have been rejected and will not be restored.`}
+                />
+              ) : null}
+
+              {backupSummary.droppedReminderCount > 0 ||
+              backupSummary.droppedRecordCount > 0 ||
+              backupSummary.droppedTripCount > 0 ||
+              backupSummary.droppedVehicleCount > 0 ? (
+                <Notice
+                  tone="warning"
+                  icon={sym("exclamationmark.triangle.fill", "alert-triangle")}
+                  message={`${[
+                    backupSummary.droppedVehicleCount > 0
+                      ? countLabel(backupSummary.droppedVehicleCount, "vehicle", "vehicles")
+                      : null,
+                    backupSummary.droppedReminderCount > 0
+                      ? countLabel(backupSummary.droppedReminderCount, "reminder", "reminders")
+                      : null,
+                    backupSummary.droppedRecordCount > 0
+                      ? countLabel(backupSummary.droppedRecordCount, "service record", "service records")
+                      : null,
+                    backupSummary.droppedTripCount > 0
+                      ? countLabel(backupSummary.droppedTripCount, "trip", "trips")
+                      : null,
+                  ]
+                    .filter((part) => part !== null)
+                    .join(", ")} in this backup could not be read and will be skipped.`}
+                />
+              ) : null}
+
+              {backupSummary.rejectedCount > 0 ? (
                 <Notice
                   tone="bad"
                   icon={sym("xmark.octagon.fill", "alert-octagon")}
-                  message={`${summary.rejectedCount} record${
-                    summary.rejectedCount === 1 ? "" : "s"
-                  } failed validation and will be skipped rather than restored. First reasons: ${parsed.rejected
+                  message={`${countLabel(backupSummary.rejectedCount, "record failed", "records failed")} validation and will be skipped rather than restored. First reasons: ${backupParsed.rejected
                     .slice(0, 3)
                     .map((r) => r.reason)
                     .join("; ")}.`}
@@ -946,7 +1138,7 @@ function ImportSheet({
                 icon="download"
                 variant="primary"
                 loading={busy}
-                onPress={() => confirm("merge")}
+                onPress={() => confirmBackup("merge")}
                 accessibilityHint="Adds the backup to what is already here, keeping both"
               />
               <Button
@@ -954,41 +1146,241 @@ function ImportSheet({
                 icon="trash"
                 variant="destructive"
                 loading={busy}
-                onPress={() => confirm("replace")}
+                onPress={() => confirmBackup("replace")}
                 accessibilityHint="Overwrites the data on this device with the backup"
               />
-              <Button label="Keep What I Have" variant="ghost" onPress={onClose} />
+              <Button label="Keep What I Have" variant="ghost" onPress={handleClose} />
             </View>
           ) : null}
 
-          {stage === "done" && summary !== null ? (
+          {stage === "review" && csvResult !== null ? (
+            <View style={styles.group}>
+              <Card>
+                <Txt variant="headline">What this file contains</Txt>
+                <View style={styles.summaryGrid}>
+                  <SummaryFigure
+                    label="To Add"
+                    value={formatNumber(csvResult.summary.fillUpCount)}
+                  />
+                  <SummaryFigure
+                    label="Already Here"
+                    value={formatNumber(csvResult.summary.duplicateCount)}
+                  />
+                  <SummaryFigure
+                    label="Rejected"
+                    value={formatNumber(csvResult.summary.rejectedCount)}
+                    tone={csvResult.summary.rejectedCount > 0 ? "bad" : "neutral"}
+                  />
+                </View>
+              </Card>
+
+              <Card>
+                <Txt variant="headline">How this file was read</Txt>
+                <View style={styles.readLines}>
+                  <Txt variant="footnote" color="textSecondary">
+                    {csvResult.summary.unitSource === "file"
+                      ? `Units: ${
+                          csvResult.summary.unitSystems.length > 0
+                            ? csvResult.summary.unitSystems
+                                .map((u) => (u === "metric" ? "Metric" : "Imperial"))
+                                .join(", ")
+                            : unitSystem === "metric"
+                              ? "Metric"
+                              : "Imperial"
+                        } (stated in the file)`
+                      : `Units: ${unitSystem === "metric" ? "Metric" : "Imperial"} (assumed from your settings, because the file does not state them)`}
+                  </Txt>
+                  <Txt variant="footnote" color="textSecondary">
+                    Dates:{" "}
+                    {csvResult.summary.dateOrder === "ymd"
+                      ? "year first"
+                      : csvResult.summary.dateOrder === "dmy"
+                        ? "day first"
+                        : "month first"}
+                  </Txt>
+                  <Txt variant="footnote" color="textSecondary">
+                    Fill-ups go to: {activeVehicleName ?? "the active vehicle"}
+                  </Txt>
+                  {csvResult.summary.assignedToTargetCount > 0 ? (
+                    <Txt variant="footnote" color="textSecondary">
+                      {countLabel(
+                        csvResult.summary.assignedToTargetCount,
+                        "row names",
+                        "rows name",
+                      )}{" "}
+                      no vehicle this device knows, so{" "}
+                      {csvResult.summary.assignedToTargetCount === 1
+                        ? "it goes"
+                        : "they go"}{" "}
+                      to {activeVehicleName ?? "the active vehicle"}.
+                    </Txt>
+                  ) : null}
+                  {csvResult.summary.mappedColumns.map((m) => (
+                    <Txt
+                      key={`${m.header}-${m.field}`}
+                      variant="footnote"
+                      color="textSecondary"
+                    >
+                      {m.header} -&gt; {CSV_FIELD_WORDS[m.field] ?? m.field}
+                    </Txt>
+                  ))}
+                  <Txt variant="footnote" color="textSecondary">
+                    Ignored columns:{" "}
+                    {csvResult.summary.ignoredColumns.length > 0
+                      ? csvResult.summary.ignoredColumns.join(", ")
+                      : "none"}
+                  </Txt>
+                </View>
+                {csvResult.summary.dateOrderAssumed ? (
+                  <Notice
+                    tone="warning"
+                    icon={sym("exclamationmark.triangle.fill", "alert-triangle")}
+                    message={`Dates like 03/04/2026 could be read two ways. This file was read as ${
+                      csvResult.summary.dateOrder === "dmy"
+                        ? "day first (03/04/2026 is 3 April)"
+                        : "month first (03/04/2026 is March 4)"
+                    }, because every date in it was ambiguous.`}
+                  />
+                ) : null}
+              </Card>
+
+              {csvResult.preview.length > 0 ? (
+                <Card>
+                  <Txt variant="headline">First fill-ups as read</Txt>
+                  <View style={styles.readLines}>
+                    {csvResult.preview.map((record) => {
+                      const parsedDate = parseIsoDate(record.date);
+                      const dateText =
+                        parsedDate !== null
+                          ? formatDayMonthYear(parsedDate)
+                          : record.date;
+                      const stationText =
+                        record.station !== undefined
+                          ? ` · ${record.station}`
+                          : "";
+                      return (
+                        <Txt
+                          key={record.id}
+                          variant="footnote"
+                          color="textSecondary"
+                        >
+                          {`${dateText} · ${formatNumber(record.odometer, 1)} ${distanceLabel(record.unitSystem)} · ${formatNumber(record.volume, 3)} ${volumeLabel(record.unitSystem)} · ${money.format(record.totalCost)}${stationText}`}
+                        </Txt>
+                      );
+                    })}
+                  </View>
+                </Card>
+              ) : null}
+
+              {csvResult.rejected.length > 0 ? (
+                <Card>
+                  <Txt variant="headline">Rejected rows</Txt>
+                  <View style={styles.readLines}>
+                    {csvResult.rejected.slice(0, 5).map((r) => (
+                      <Txt
+                        key={r.index}
+                        variant="footnote"
+                        color="textSecondary"
+                      >
+                        {`Row ${formatNumber(r.index)}: ${r.reason}`}
+                      </Txt>
+                    ))}
+                    {csvResult.rejected.length > 5 ? (
+                      <Txt variant="footnote" color="textSecondary">
+                        {`and ${formatNumber(csvResult.rejected.length - 5)} more`}
+                      </Txt>
+                    ) : null}
+                  </View>
+                </Card>
+              ) : null}
+
+              {csvResult.summary.fillUpCount > 0 ? (
+                <>
+                  <Button
+                    label={`Add ${formatNumber(csvResult.summary.fillUpCount)} ${csvResult.summary.fillUpCount === 1 ? "Fill-Up" : "Fill-Ups"}`}
+                    icon="download"
+                    variant="primary"
+                    loading={busy}
+                    onPress={confirmCsv}
+                    accessibilityHint={`Adds ${formatNumber(csvResult.summary.fillUpCount)} fill-ups from this CSV file to ${activeVehicleName ?? "the active vehicle"}`}
+                  />
+                  <Button label="Cancel" variant="ghost" onPress={handleClose} />
+                </>
+              ) : (
+                <>
+                  <Notice
+                    tone="info"
+                    icon={sym("checkmark.circle.fill", "check-circle")}
+                    message={
+                      csvResult.summary.duplicateCount > 0
+                        ? "These fill-ups are already here, so there is nothing new to add."
+                        : "No fill-ups in this file could be added."
+                    }
+                  />
+                  <Button label="Done" onPress={handleClose} />
+                </>
+              )}
+            </View>
+          ) : null}
+
+          {stage === "done" && backupSummary !== null ? (
             <View style={styles.group}>
               <Notice
-                tone={summary.rejectedCount > 0 ? "warning" : "info"}
+                tone={backupSummary.rejectedCount > 0 ? "warning" : "info"}
                 icon={
-                  summary.rejectedCount > 0
+                  backupSummary.rejectedCount > 0
                     ? sym("exclamationmark.triangle.fill", "alert-triangle")
                     : sym("checkmark.circle.fill", "check-circle")
                 }
-                message={`Restored ${summary.fillUpCount} fill-ups${
-                  summary.hasSettings
-                    ? ` and ${summary.vehicleCount} vehicles`
+                message={`Restored ${formatNumber(backupSummary.fillUpCount)} fill-ups${
+                  backupSummary.hasSettings
+                    ? ` and ${formatNumber(backupSummary.vehicleCount)} vehicles`
                     : ""
                 }.`}
               />
-              {summary.rejectedCount > 0 ? (
+              {backupSummary.rejectedCount > 0 ? (
                 <Notice
                   tone="bad"
                   icon={sym("xmark.octagon.fill", "alert-octagon")}
-                  message={`${summary.rejectedCount} record${
-                    summary.rejectedCount === 1 ? " was" : "s were"
-                  } rejected and not restored: ${parsed?.rejected
+                  message={`${countLabel(backupSummary.rejectedCount, "record was", "records were")} rejected and not restored: ${backupParsed?.rejected
                     .slice(0, 5)
                     .map((r) => r.reason)
-                    .join("; ")}${summary.rejectedCount > 5 ? "…" : ""}`}
+                    .join("; ")}${backupSummary.rejectedCount > 5 ? "…" : ""}`}
                 />
               ) : null}
-              <Button label="Done" onPress={onClose} />
+              <Button label="Done" onPress={handleClose} />
+            </View>
+          ) : null}
+
+          {stage === "done" && csvResult !== null ? (
+            <View style={styles.group}>
+              <Notice
+                tone={csvResult.rejected.length > 0 ? "warning" : "info"}
+                icon={
+                  csvResult.rejected.length > 0
+                    ? sym("exclamationmark.triangle.fill", "alert-triangle")
+                    : sym("checkmark.circle.fill", "check-circle")
+                }
+                message={`Added ${formatNumber(csvResult.summary.fillUpCount)} ${csvResult.summary.fillUpCount === 1 ? "fill-up" : "fill-ups"}.`}
+              />
+              {csvResult.summary.duplicateCount > 0 ? (
+                <Notice
+                  tone="info"
+                  icon={sym("checkmark.circle.fill", "check-circle")}
+                  message={`${countLabel(csvResult.summary.duplicateCount, "fill-up was", "fill-ups were")} already here and ${csvResult.summary.duplicateCount === 1 ? "was" : "were"} skipped.`}
+                />
+              ) : null}
+              {csvResult.rejected.length > 0 ? (
+                <Notice
+                  tone="bad"
+                  icon={sym("xmark.octagon.fill", "alert-octagon")}
+                  message={`${countLabel(csvResult.rejected.length, "row was", "rows were")} rejected and not added: ${csvResult.rejected
+                    .slice(0, 5)
+                    .map((r) => `row ${formatNumber(r.index)}: ${r.reason}`)
+                    .join("; ")}${csvResult.rejected.length > 5 ? "…" : ""}`}
+                />
+              ) : null}
+              <Button label="Done" onPress={handleClose} />
             </View>
           ) : null}
 
@@ -996,7 +1388,11 @@ function ImportSheet({
             <Notice
               tone="bad"
               icon={sym("xmark.octagon.fill", "alert-octagon")}
-              message={`The restore did not finish: ${importError} Your data may be half-restored — import the same backup again to put it right.`}
+              message={
+                reviewed?.kind === "csv"
+                  ? `The import did not finish: ${importError} No fill-ups were added. Try importing the file again.`
+                  : `The restore did not finish: ${importError} Your data may be half-restored — import the same backup again to put it right.`
+              }
             />
           ) : null}
         </ScrollView>
@@ -1193,7 +1589,7 @@ export default function SettingsScreen() {
   const [importVisible, setImportVisible] = useState(false);
   const [currencyVisible, setCurrencyVisible] = useState(false);
   const [importStage, setImportStage] = useState<ImportStage>("paste");
-  const [parsed, setParsed] = useState<ParsedBackup | null>(null);
+  const [reviewed, setReviewed] = useState<ReviewedImport | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -1253,18 +1649,6 @@ export default function SettingsScreen() {
     for (const n of counts.values()) total += n;
     return { total, counts };
   }, [allFillUps, vehicles]);
-
-  const unknownVehicleCount = useMemo(() => {
-    if (!parsed) return 0;
-    const known = new Set(
-      parsed.settings
-        ? parsed.settings.vehicles.map((v) => v.id)
-        : vehicles.map((v) => v.id),
-    );
-    let n = 0;
-    for (const f of parsed.fillUps) if (!known.has(f.vehicleId)) n += 1;
-    return n;
-  }, [parsed, vehicles]);
 
   // ── vehicles ─────────────────────────────────────────────────────────────
 
@@ -1447,7 +1831,7 @@ export default function SettingsScreen() {
     );
   }, [backupRows, backupSettings, reportFailure]);
 
-  const runImport = useCallback(
+  const runImportBackup = useCallback(
     async (found: ParsedBackup, mode: ImportMode) => {
       setImportError(null);
       if (mode === "merge") {
@@ -1456,7 +1840,10 @@ export default function SettingsScreen() {
         // fill-ups, and a failed settings write would leave orphaned records
         // behind.
         if (found.settings) await mergeAllSettings(found.settings);
-        await mergeFillUps(found.fillUps);
+        // Device-only fill-ups ride along with a merge — their vehicle exists
+        // on this device, so a merge displays them — and are excluded from a
+        // replace, whose settings block would strand them again.
+        await mergeFillUps([...found.fillUps, ...found.deviceOnlyFillUps]);
         return;
       }
       // Settings first: a fill-up whose vehicle has not been created yet is
@@ -1473,15 +1860,26 @@ export default function SettingsScreen() {
     ],
   );
 
+  // A CSV only ever merges. Replacing a whole history with one vehicle's
+  // spreadsheet would be a foot-gun dressed as a feature, so there is no
+  // replace path for it to take.
+  const runImportCsv = useCallback(
+    async (result: CsvOkResult) => {
+      setImportError(null);
+      await mergeFillUps(result.fillUps);
+    },
+    [mergeFillUps],
+  );
+
   const closeImport = useCallback(() => {
     setImportVisible(false);
     setImportStage("paste");
-    setParsed(null);
+    setReviewed(null);
     setImportError(null);
   }, []);
 
   const openImport = useCallback(() => {
-    setParsed(null);
+    setReviewed(null);
     setImportError(null);
     setImportStage("paste");
     setImportVisible(true);
@@ -1926,11 +2324,11 @@ export default function SettingsScreen() {
         >
           <SettingRow
             first
-            title="Import Backup"
-            subtitle="Restore fill-ups and settings from a backup"
+            title="Import Data"
+            subtitle="Restore a backup (.json) or add fill-ups from a CSV file"
             icon={sym("square.and.arrow.down", "download")}
             onPress={openImport}
-            accessibilityHint="Shows what the backup contains before anything is written"
+            accessibilityHint="Shows what the backup or CSV file contains before anything is written"
           />
           <SettingRow
             title="Export Fill-Up History"
@@ -2079,12 +2477,18 @@ export default function SettingsScreen() {
         visible={importVisible}
         stage={importStage}
         onStage={setImportStage}
-        parsed={parsed}
-        onParsed={setParsed}
+        reviewed={reviewed}
+        onReviewed={setReviewed}
         onClose={closeImport}
-        onRun={runImport}
+        onRunBackup={runImportBackup}
+        onRunCsv={runImportCsv}
         currentCounts={{ fillUps: allFillUps.length, vehicles: vehicles.length }}
-        unknownVehicleCount={unknownVehicleCount}
+        deviceVehicleIds={vehicles.map((v) => v.id)}
+        knownTripIds={trips.map((t) => t.id)}
+        existingFillUps={allFillUps}
+        activeVehicleId={activeVehicleId}
+        activeVehicleName={activeVehicleName}
+        unitSystem={unitSystem}
         importError={importError}
         onError={setImportError}
       />
@@ -2169,4 +2573,5 @@ const styles = StyleSheet.create({
   pasteInput: { minHeight: 160, fontSize: 12, textAlignVertical: "top" },
   summaryGrid: { flexDirection: "row", gap: 16, marginTop: 8 },
   summaryCell: { flex: 1, gap: 2 },
+  readLines: { gap: 4, marginTop: 8 },
 });

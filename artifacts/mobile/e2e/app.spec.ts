@@ -302,3 +302,34 @@ test.describe("other screens", () => {
     expect(await layoutIssues(page)).toEqual([]);
   });
 });
+
+test.describe("importing", () => {
+  test("a pasted CSV is reviewed, added, and appears in history", async ({ page }) => {
+    await onboard(page);
+    await openTab(page, "Settings");
+    await page.getByRole("button", { name: "Import Data" }).click();
+    await expect(field(page, "Pasted file contents")).toBeVisible();
+
+    const csv = [
+      "Date,Odometer,Volume,Total Cost,Station",
+      "2026-01-01,40000,40,60,Imported Station",
+      "2026-01-15,40400,38,57,Imported Station",
+      "2026-02-01,40800,39,58.5,Imported Station",
+      "",
+    ].join("\n");
+    await field(page, "Pasted file contents").fill(csv);
+    await page.getByRole("button", { name: "Review File" }).click();
+
+    // The review says how the file was read before anything is written.
+    await expect(page.getByText("How this file was read")).toBeVisible();
+    await expect(page.getByText(/Imported Station/).first()).toBeVisible();
+    await page.getByRole("button", { name: "Add 3 Fill-Ups" }).click();
+
+    await expect(page.getByText("Added 3 fill-ups.")).toBeVisible();
+    await page.getByRole("button", { name: "Done" }).click();
+
+    await openTab(page, "History");
+    await expect(page.getByText("3 fill-ups").first()).toBeVisible();
+    await expect(page.getByText(/Imported Station/).first()).toBeVisible();
+  });
+});

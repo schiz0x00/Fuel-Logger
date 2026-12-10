@@ -379,7 +379,7 @@
             </div>
           </div>
 
-          <div class="step qr-section">
+          <div class="step qr-section" id="qr-section">
             <div class="step-header">
               <div class="step-number">2</div>
               <h2 class="step-title">Scan QR Code</h2>
@@ -407,6 +407,29 @@
           (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
         const deepLink = "exps://EXPS_URL_PLACEHOLDER";
+        // No usable host reached the template, so the placeholder resolved
+        // to an empty link: the QR section would point at "exps://" and
+        // nothing on it can work. Hide it rather than offer a broken path
+        // into Expo Go.
+        const hasDeepLink = deepLink !== "exps://";
+        const qrSectionEl = document.getElementById("qr-section");
+        if (!hasDeepLink && qrSectionEl) {
+          qrSectionEl.style.display = "none";
+        }
+
+        // The mobile redirect comes before any third-party script is used:
+        // handing a phone visitor into Expo Go is this page's one job on
+        // mobile, and a blocked QR-code CDN must not be able to stop it by
+        // throwing before the redirect runs.
+        if ((isAndroid || isIOS) && hasDeepLink) {
+          loadingEl.style.display = "block";
+          contentEl.style.display = "none";
+          window.location.href = deepLink;
+          setTimeout(function () {
+            loadingEl.style.display = "none";
+            contentEl.style.display = "block";
+          }, 500);
+        }
 
         // Adjust store buttons based on platform
         const appStoreBtn = document.getElementById("app-store-btn");
@@ -421,38 +444,34 @@
           storeButtonsContainer.insertBefore(playStoreBtn, appStoreBtn);
         }
 
-        const qrCode = new QRCodeStyling({
-          width: 400,
-          height: 400,
-          data: deepLink,
-          dotsOptions: {
-            color: "#333333",
-            type: "rounded",
-          },
-          backgroundOptions: {
-            color: "#ffffff",
-          },
-          cornersSquareOptions: {
-            type: "extra-rounded",
-          },
-          cornersDotOptions: {
-            type: "dot",
-          },
-          qrOptions: {
-            errorCorrectionLevel: "H",
-          },
-        });
+        // Guarded: if the QR script's CDN is unreachable the global is
+        // undefined, and constructing it would throw — the Open in Expo Go
+        // button below still works without it, and on mobile the redirect
+        // above has already run.
+        if (hasDeepLink && typeof QRCodeStyling !== "undefined") {
+          const qrCode = new QRCodeStyling({
+            width: 400,
+            height: 400,
+            data: deepLink,
+            dotsOptions: {
+              color: "#333333",
+              type: "rounded",
+            },
+            backgroundOptions: {
+              color: "#ffffff",
+            },
+            cornersSquareOptions: {
+              type: "extra-rounded",
+            },
+            cornersDotOptions: {
+              type: "dot",
+            },
+            qrOptions: {
+              errorCorrectionLevel: "H",
+            },
+          });
 
-        qrCode.append(document.getElementById("qr-code"));
-
-        if (isAndroid || isIOS) {
-          loadingEl.style.display = "block";
-          contentEl.style.display = "none";
-          window.location.href = deepLink;
-          setTimeout(function () {
-            loadingEl.style.display = "none";
-            contentEl.style.display = "block";
-          }, 500);
+          qrCode.append(document.getElementById("qr-code"));
         }
       })();
     </script>

@@ -4,10 +4,14 @@
  * Run:   pnpm --filter @workspace/scripts exec tsx ./src/generate-mock-data.ts
  * Output: fuel-tracker-backup.json
  *
- * Import via Settings → Data Backup → Import Backup (paste the JSON).
+ * Import via Settings → Import Data → Choose File (paste the JSON as a
+ * fallback).
  *
  * Schema:
- *   { version: 1, exportedAt: string, fillUps: FillUp[], settings: PersistedSettings }
+ *   { version: 1, exportedAt: string, fillUps: FillUp[],
+ *     settings: PersistedSettings } — settings carries vehicles,
+ *     maintenanceReminders, maintenanceRecords and trips alongside the
+ *     unit/currency/reminder preferences.
  */
 
 import { writeFileSync } from "fs";
@@ -241,7 +245,8 @@ interface FillUp {
   pricePerUnit: number;
   totalCost: number;
   notes: string;
-  efficiency: number | null;
+  // No efficiency field: economy is derived from the gap between fill-ups,
+  // never stored on a record, and the importer discards one if present.
   tripId?: string;
   station?: string;
   isPartial?: boolean;
@@ -331,7 +336,7 @@ function getNote(vehicleId: string): string {
 function generateFillUps(
   vehicle: VehicleProfile,
   endDate: Date,
-  tripIds: string[],
+  vehicleTrips: Trip[],
 ): FillUp[] {
   const years = (endDate.getTime() - vehicle.startDate.getTime()) / (365.25 * 24 * 3600 * 1000);
   const totalKm = vehicle.avgKmPerYear * years;
@@ -362,23 +367,24 @@ function generateFillUps(
       volume = Math.round(rand(vehicle.tankSizeL * 0.72, vehicle.tankSizeL * 0.99) * 10) / 10;
     }
 
-    const baseEff = vehicle.avgConsumption;
-    const variation = (Math.random() - 0.5) * 0.5;
-    const seasonalAdj = (vehicle.seasonalEff[si] - 1.0) * baseEff * 0.3;
-    const driveTypeNoise = Math.random() < 0.25 ? -0.4 : Math.random() < 0.15 ? 0.6 : 0;
-    const efficiency = Math.round((baseEff + variation + seasonalAdj + driveTypeNoise) * 10) / 10;
-
     const pricePerUnit = getPrice(vehicle.fuelGrade, date);
     const totalCost = Math.round(volume * pricePerUnit * 100) / 100;
     const station = pick(vehicle.stations);
     const notes = getNote(vehicle.id);
 
+    // A fill-up carries a trip only when its date falls inside the trip's
+    // window: tagging it with a journey from another year files fuel bought
+    // outside the trip under the trip's cost.
+    const fillDate = isoDate(date);
+    const containingTrips = vehicleTrips.filter(
+      (t) =>
+        fillDate >= t.createdAt &&
+        (t.endedAt === undefined || fillDate <= t.endedAt),
+    );
     let tripId: string | undefined;
-    if (tripIds.length > 0 && Math.random() < 0.25) {
-      tripId = pick(tripIds);
+    if (containingTrips.length > 0 && Math.random() < 0.25) {
+      tripId = pick(containingTrips).id;
     }
-
-    const eff = (i === 0 || isPartial) ? null : efficiency;
 
     fillUps.push({
       id: `fu_${vehicle.id}_${String(i).padStart(4, "0")}`,
@@ -390,7 +396,6 @@ function generateFillUps(
       pricePerUnit,
       totalCost,
       notes,
-      efficiency: eff,
       tripId,
       station,
       isPartial: isPartial || undefined,
@@ -408,17 +413,17 @@ function generateFillUps(
 // History screen, so these are MaintenanceRecords, carried in settings.
 function generateServicing(): MaintenanceRecord[] {
   const servicing: FillUp[] = [
-    { id: "srv_oil_golf_1",    vehicleId: "v1_golf",    unitSystem: "metric", date: "2024-06-15", odometer: 30500,  volume: 0, pricePerUnit: 0, totalCost: 289.00,  notes: "Oil change + filter — dealership",               efficiency: null, station: "VW Dealer",      isPartial: true },
-    { id: "srv_oil_golf_2",    vehicleId: "v1_golf",    unitSystem: "metric", date: "2025-12-10", odometer: 52000,  volume: 0, pricePerUnit: 0, totalCost: 310.00,  notes: "Oil change + inspection",                        efficiency: null, station: "VW Dealer",      isPartial: true },
-    { id: "srv_brakes_bmw",    vehicleId: "v2_bmw",     unitSystem: "metric", date: "2025-02-10", odometer: 78500,  volume: 0, pricePerUnit: 0, totalCost: 1240.00, notes: "Front & rear brake pads + discs",                 efficiency: null, station: "BMW Service",    isPartial: true },
-    { id: "srv_tires_bmw",     vehicleId: "v2_bmw",     unitSystem: "metric", date: "2024-11-20", odometer: 62000,  volume: 0, pricePerUnit: 0, totalCost: 960.00,  notes: "Winter tyres + alloy swap",                      efficiency: null, station: "Tire Center",    isPartial: true },
-    { id: "srv_tires_transit", vehicleId: "v5_transit",  unitSystem: "metric", date: "2025-01-20", odometer: 88000,  volume: 0, pricePerUnit: 0, totalCost: 780.00,  notes: "4x winter tyres + fitting",                      efficiency: null, station: "Tire Center",    isPartial: true },
-    { id: "srv_hybrid_toyota", vehicleId: "v3_toyota",   unitSystem: "metric", date: "2025-10-05", odometer: 38000,  volume: 0, pricePerUnit: 0, totalCost: 450.00,  notes: "Hybrid battery health check + software update",   efficiency: null, station: "Toyota Service", isPartial: true },
-    { id: "srv_timing_volvo",  vehicleId: "v7_volvo",    unitSystem: "metric", date: "2025-08-15", odometer: 45000,  volume: 0, pricePerUnit: 0, totalCost: 920.00,  notes: "Major service + polestar optimization",           efficiency: null, station: "Volvo Dealer",   isPartial: true },
-    { id: "srv_transit_clutch",vehicleId: "v5_transit",  unitSystem: "metric", date: "2024-08-01", odometer: 72000,  volume: 0, pricePerUnit: 0, totalCost: 1850.00, notes: "Clutch replacement + DMF",                        efficiency: null, station: "Ford Truck Ctr", isPartial: true },
-    { id: "srv_abarth_exh",    vehicleId: "v6_abarth",   unitSystem: "metric", date: "2024-04-20", odometer: 28000,  volume: 0, pricePerUnit: 0, totalCost: 650.00,  notes: "Record Monza exhaust fitted \ud83d\udca5",        efficiency: null, station: "Abarth Garage",  isPartial: true },
-    { id: "srv_mx5_service",   vehicleId: "v4_mx5",      unitSystem: "metric", date: "2024-07-01", odometer: 32000,  volume: 0, pricePerUnit: 0, totalCost: 540.00,  notes: "Annual service + transmission oil",               efficiency: null, station: "Mazda Specialist",isPartial: true },
-    { id: "srv_volvo_tyres",   vehicleId: "v7_volvo",    unitSystem: "metric", date: "2024-10-10", odometer: 28000,  volume: 0, pricePerUnit: 0, totalCost: 1100.00, notes: "Premium winter tyres 19\"",                       efficiency: null, station: "Volvo Dealer",   isPartial: true },
+    { id: "srv_oil_golf_1",    vehicleId: "v1_golf",    unitSystem: "metric", date: "2024-06-15", odometer: 30500,  volume: 0, pricePerUnit: 0, totalCost: 289.00,  notes: "Oil change + filter — dealership",               station: "VW Dealer",      isPartial: true },
+    { id: "srv_oil_golf_2",    vehicleId: "v1_golf",    unitSystem: "metric", date: "2025-12-10", odometer: 52000,  volume: 0, pricePerUnit: 0, totalCost: 310.00,  notes: "Oil change + inspection",                        station: "VW Dealer",      isPartial: true },
+    { id: "srv_brakes_bmw",    vehicleId: "v2_bmw",     unitSystem: "metric", date: "2025-02-10", odometer: 78500,  volume: 0, pricePerUnit: 0, totalCost: 1240.00, notes: "Front & rear brake pads + discs",                 station: "BMW Service",    isPartial: true },
+    { id: "srv_tires_bmw",     vehicleId: "v2_bmw",     unitSystem: "metric", date: "2024-11-20", odometer: 62000,  volume: 0, pricePerUnit: 0, totalCost: 960.00,  notes: "Winter tyres + alloy swap",                      station: "Tire Center",    isPartial: true },
+    { id: "srv_tires_transit", vehicleId: "v5_transit",  unitSystem: "metric", date: "2025-01-20", odometer: 88000,  volume: 0, pricePerUnit: 0, totalCost: 780.00,  notes: "4x winter tyres + fitting",                      station: "Tire Center",    isPartial: true },
+    { id: "srv_hybrid_toyota", vehicleId: "v3_toyota",   unitSystem: "metric", date: "2025-10-05", odometer: 38000,  volume: 0, pricePerUnit: 0, totalCost: 450.00,  notes: "Hybrid battery health check + software update",   station: "Toyota Service", isPartial: true },
+    { id: "srv_timing_volvo",  vehicleId: "v7_volvo",    unitSystem: "metric", date: "2025-08-15", odometer: 45000,  volume: 0, pricePerUnit: 0, totalCost: 920.00,  notes: "Major service + polestar optimization",           station: "Volvo Dealer",   isPartial: true },
+    { id: "srv_transit_clutch",vehicleId: "v5_transit",  unitSystem: "metric", date: "2024-08-01", odometer: 72000,  volume: 0, pricePerUnit: 0, totalCost: 1850.00, notes: "Clutch replacement + DMF",                        station: "Ford Truck Ctr", isPartial: true },
+    { id: "srv_abarth_exh",    vehicleId: "v6_abarth",   unitSystem: "metric", date: "2024-04-20", odometer: 28000,  volume: 0, pricePerUnit: 0, totalCost: 650.00,  notes: "Record Monza exhaust fitted \ud83d\udca5",        station: "Abarth Garage",  isPartial: true },
+    { id: "srv_mx5_service",   vehicleId: "v4_mx5",      unitSystem: "metric", date: "2024-07-01", odometer: 32000,  volume: 0, pricePerUnit: 0, totalCost: 540.00,  notes: "Annual service + transmission oil",               station: "Mazda Specialist",isPartial: true },
+    { id: "srv_volvo_tyres",   vehicleId: "v7_volvo",    unitSystem: "metric", date: "2024-10-10", odometer: 28000,  volume: 0, pricePerUnit: 0, totalCost: 1100.00, notes: "Premium winter tyres 19\"",                       station: "Volvo Dealer",   isPartial: true },
   ];
   return servicing.map((s) => ({
     id: s.id,
@@ -504,10 +509,8 @@ function main() {
     // A fill-up can only carry one of its own vehicle's trips: tagging it
     // with another vehicle's trip would file it under a journey on a car
     // it was never driven in.
-    const ownTripIds = trips
-      .filter((t) => t.vehicleId === vehicle.id)
-      .map((t) => t.id);
-    const fillUps = generateFillUps(vehicle, endDate, ownTripIds);
+    const ownTrips = trips.filter((t) => t.vehicleId === vehicle.id);
+    const fillUps = generateFillUps(vehicle, endDate, ownTrips);
     allFillUps = allFillUps.concat(fillUps);
     const last = fillUps[fillUps.length - 1];
     console.log(
@@ -566,8 +569,8 @@ function main() {
   console.log(`   ${maintenanceReminders.length} maintenance reminders`);
   console.log(`   File: ${outputPath}`);
   console.log(`   Size: ${mb} MB`);
-  console.log(`\n\ud83d\udccc Import: Settings \u2192 Data Backup \u2192 Import Backup`);
-  console.log(`   (open ${outputPath}, copy the JSON, paste into the modal)`);
+  console.log(`\n\ud83d\udccc Import: Settings \u2192 Import Data \u2192 Choose File`);
+  console.log(`   (open ${outputPath} in the picker; paste its JSON into the sheet as a fallback)`);
 }
 
 main();

@@ -25,17 +25,27 @@ async function persisted(page: Page, text: string) {
 
 /**
  * React's render-phase warnings ("Cannot update a component while rendering
- * a different component") only reach the console, so every test fails on
- * one instead of letting it pass silently.
+ * a different component", duplicate keys, and "Unknown event handler
+ * property" when a native-only prop reaches a DOM element) only reach the
+ * console, so every test fails on one instead of letting it pass silently.
+ *
+ * There is no exception. The populated bar chart used to raise six unknown-
+ * handler warnings on every render — react-native-svg turns an onPress on an
+ * SVG element into responder props on a DOM <g> — and the dev warning banner
+ * they brought up then covered the tab bar. The chart's touch targets are
+ * React Native views now, and this guard is what keeps it that way.
  */
 const reactErrors = new WeakMap<Page, string[]>();
 test.beforeEach(({ page }) => {
   const errors: string[] = [];
   reactErrors.set(page, errors);
   page.on("console", (m) => {
-    if (m.type() === "error" && /Cannot update a component|Maximum update depth|Each child in a list/.test(m.text())) {
-      errors.push(m.text().slice(0, 200));
+    if (m.type() !== "error") return;
+    const text = m.text();
+    if (!/Cannot update a component|Maximum update depth|Each child in a list|Unknown event handler property/.test(text)) {
+      return;
     }
+    errors.push(text.slice(0, 200));
   });
 });
 test.afterEach(({ page }) => {
@@ -161,39 +171,6 @@ async function layoutIssues(page: Page): Promise<string[]> {
   });
 }
 
-/**
- * Dismisses the React Native LogBox banner if the dev export has raised one.
- *
- * LogBox is dev-harness UI pinned over the app — it exists only in this
- * `--dev` export, never in a shipped build — so leaving it up measures the
- * harness covering the tab bar, not the app covering it. Populated Stats
- * charts raise "Unknown event handler property" warnings on web, which is
- * what brings the banner up; the banner is dismissed, the warnings are not
- * hidden from any other test's console-error guard.
- */
-async function dismissLogBox(page: Page) {
-  // The close control is a <button> nested in the banner <button>, so a
-  // click on its centre hit-tests back to the banner and opens the details
-  // instead of dismissing it. Hide the banner's fixed root directly: this
-  // removes only the harness overlay, and only in this test page.
-  // LogBox renders into its own portal root appended to <body>, outside
-  // the app root, and that root is what elementFromPoint meets over the
-  // tab bar. Hide body-level overlay roots (positioned, and not the app
-  // root); the app's own modals live inside the app root, so they are
-  // untouched. The banner only mounts once the charts have measured,
-  // which the warm-up layout pass in the caller has just forced.
-  await page.evaluate(() => {
-    for (const el of document.body.children) {
-      if (el.tagName !== "DIV" || el.id === "root") continue;
-      const pos = getComputedStyle(el).position;
-      if (pos === "absolute" || pos === "fixed") {
-        (el as HTMLElement).style.display = "none";
-      }
-    }
-  });
-  await page.waitForTimeout(300);
-}
-
 /** Scrolls every vertical scroller on the page to its end. */
 async function scrollToEnd(page: Page) {
   await page.evaluate(() => {
@@ -304,35 +281,76 @@ test.describe("other screens", () => {
     await start.click();
     await expect(page).toHaveURL(/\/trip/);
     await page.waitForTimeout(600);
+    // The trip form itself, not any screen the trip URL might render: its
+    // first field is the trip's name.
+    await expect(field(page, "Name")).toBeVisible();
     expect(await layoutIssues(page)).toEqual([]);
   });
 
-  test("vehicle and maintenance forms reach their last field", async ({ page }) => {
+  test("vehicle and maintenance forms reach their last field and Save control", async ({ page }) => {
     await onboard(page);
-    for (const route of ["/vehicle", "/maintenance"]) {
-      await page.goto(route);
+    // Each form's last field and its Save control, asserted visible after
+    // scrolling: a form that renders the wrong screen, or whose end is
+    // scrolled out of reach, must not pass on layout alone.
+    const forms = [
+      {
+        route: "/vehicle",
+        lastField: page.locator('input[aria-label^="Tank size ("]'),
+        save: page.getByRole("button", { name: "Add Vehicle" }),
+      },
+      {
+        route: "/maintenance",
+        // The spoken label carries the required marker ("Date, required").
+        lastField: page.locator('input[aria-label^="Date"]').last(),
+        // The mode switch carries the same label at the top; Save is last.
+        save: page.getByRole("button", { name: "Add Reminder" }).last(),
+      },
+    ];
+    for (const form of forms) {
+      await page.goto(form.route);
       await page.waitForTimeout(800);
-      expect(await layoutIssues(page), route).toEqual([]);
+      expect(await layoutIssues(page), form.route).toEqual([]);
       await scrollToEnd(page);
       const issues = (await layoutIssues(page)).filter((i) => !/is covered by/.test(i));
-      expect(issues, route).toEqual([]);
+      expect(issues, form.route).toEqual([]);
+      await expect(form.lastField, form.route).toBeVisible();
+      await expect(form.save, form.route).toBeVisible();
     }
   });
 
+  const LEGAL_TITLES: Record<string, string> = {
+    privacy: "Privacy Policy",
+    terms: "Terms of Service",
+  };
   for (const doc of ["privacy", "terms"]) {
-    test(`the ${doc} document renders below its header`, async ({ page }) => {
+    test(`the ${doc} document renders its own title below the header`, async ({ page }) => {
       await onboard(page);
       await page.goto(`/legal/${doc}`);
       await page.waitForTimeout(800);
+      // Its own title, and not the other document's: a screen that ignored
+      // the param and always rendered one document would pass layout alone.
+      await expect(page.getByText(LEGAL_TITLES[doc], { exact: true })).toBeVisible();
+      const other = doc === "privacy" ? LEGAL_TITLES.terms : LEGAL_TITLES.privacy;
+      await expect(page.getByText(other, { exact: true })).toHaveCount(0);
       expect(await layoutIssues(page)).toEqual([]);
     });
   }
 
-  test("an unknown route shows the not-found screen", async ({ page }) => {
+  test("an unknown legal document shows the not-found state", async ({ page }) => {
+    await onboard(page);
+    await page.goto("/legal/does-not-exist");
+    await page.waitForTimeout(800);
+    await expect(page.getByText("Document not found")).toBeVisible();
+    expect(await layoutIssues(page)).toEqual([]);
+  });
+
+  test("an unknown route shows the not-found screen and its way out", async ({ page }) => {
     await onboard(page);
     await page.goto("/no-such-screen");
-    await expect(page.getByRole("button").first()).toBeVisible();
+    await expect(page.getByText("That page does not exist")).toBeVisible();
     expect(await layoutIssues(page)).toEqual([]);
+    await page.getByRole("button", { name: "Go to Dashboard" }).click();
+    await expect(page.getByRole("tab", { name: "Dashboard" })).toBeVisible();
   });
 });
 
@@ -455,11 +473,6 @@ test.describe("with data", () => {
 
     for (const tab of ["Dashboard", "Stats"]) {
       await openTab(page, tab);
-      // Measuring forces the charts to lay out, which is what raises the
-      // LogBox warnings; settle that first, dismiss the harness banner,
-      // then measure for real below.
-      await layoutIssues(page);
-      await dismissLogBox(page);
       // The Dashboard's recent fill-ups carry Edit/Delete swipe actions
       // under the card surface, revealed by swiping the card — the card
       // itself is the button (tap opens the editor, long-press deletes),
@@ -475,6 +488,20 @@ test.describe("with data", () => {
       const issues = (await layoutIssues(page)).filter((i) => !/is covered by/.test(i));
       expect(issues, tab).toEqual([]);
     }
+
+    // The bar chart's touch targets are views laid over the SVG, not a
+    // press handler on it, so that they work on web without warnings.
+    // Tapping a bar has to still show that bar's value: the tooltip adds
+    // text inside the chart that was not there before the tap.
+    const bars = page.getByRole("img", { name: /^Bar chart/ }).first();
+    await bars.scrollIntoViewIfNeeded();
+    const textBefore = await bars.innerText();
+    const box = await bars.boundingBox();
+    expect(box).not.toBeNull();
+    if (box !== null) {
+      await bars.click({ position: { x: box.width / 2, y: 30 } });
+    }
+    await expect.poll(async () => (await bars.innerText()).length).toBeGreaterThan(textBefore.length);
   });
 });
 

@@ -171,8 +171,15 @@ test("the month key rolls over at the boundary and is stable within a month", ()
 console.log("\nD6 — the best-economy caption must not contradict its value");
 
 test("one measured tank shows a real value with a singular caption", () => {
-  assert.equal(bestEconomyCaption(30, 1), "best economy across 1 measured tank");
-  assert.equal(bestEconomyCaption(30, 3), "best economy across 3 measured tanks");
+  const whole = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
+  assert.equal(
+    bestEconomyCaption(30, 1),
+    `best economy across ${whole.format(1)} measured tank`,
+  );
+  assert.equal(
+    bestEconomyCaption(30, 3),
+    `best economy across ${whole.format(3)} measured tanks`,
+  );
   assert.match(bestEconomyCaption(null, 0), /two full tanks needed/);
 });
 

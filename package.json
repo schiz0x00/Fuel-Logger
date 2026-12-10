@@ -9,6 +9,7 @@
     "typecheck:libs": "tsc --build",
     "typecheck": "pnpm run typecheck:libs && pnpm -r --filter \"./artifacts/**\" --filter \"./scripts\" --if-present run typecheck",
     "test": "cd artifacts/mobile && for f in tests/*.test.ts; do ../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json \"$f\" || exit 1; done",
+    "test:locales": "cd artifacts/mobile && fail=0; for env in 'LC_ALL=de_DE.UTF-8 TZ=America/New_York' 'LC_ALL=fa_IR.UTF-8 TZ=Asia/Tehran' 'LC_ALL=fr_FR.UTF-8 TZ=Pacific/Kiritimati'; do for f in tests/*.test.ts; do env $env ../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json \"$f\" > /tmp/fuel-logger-locale-test.log 2>&1 || { fail=1; echo \"FAILED under $env: $f\"; grep -A3 '^  FAIL' /tmp/fuel-logger-locale-test.log; }; done; done; [ $fail -eq 0 ] && echo 'every test file passes under every locale and zone'; exit $fail",
     "verify": "pnpm run typecheck && pnpm run test",
     "e2e": "pnpm --filter @workspace/mobile run e2e"
   },

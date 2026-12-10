@@ -65,18 +65,50 @@ const SHARED_PRIMITIVES = LOCAL_PRIMITIVES;
 for (const screen of SCREENS) {
   test(`${relative(APP_ROOT, join(APP_ROOT, screen))} declares no local form primitive`, () => {
     const source = readFileSync(join(APP_ROOT, screen), "utf8");
-    // Both declaration shapes: a copy written as an arrow function is still
+    // Every declaration shape: a copy written as an arrow function is still
     // a copy, and `function Name(` alone let `const Glyph = () => null`
-    // through.
-    const declared = LOCAL_PRIMITIVES.filter(
-      (name) =>
-        new RegExp(`function ${name}\\(`).test(source) ||
-        new RegExp(`const ${name}\\s*=`).test(source),
+    // through — as would a generic `function Field<T>(...)` or a
+    // `let`/`var` declaration, which the narrower patterns missed.
+    const declared = LOCAL_PRIMITIVES.filter((name) =>
+      new RegExp(
+        `(?:function|const|let|var)\\s+${name}(?:\\s*<[^>]*>)?\\s*[(=]`,
+      ).test(source),
     );
     assert.deepEqual(
       declared,
       [],
       `local form primitives still declared: ${declared.join(", ")}`,
+    );
+  });
+
+  test(`${relative(APP_ROOT, join(APP_ROOT, screen))} imports every primitive it uses from "@/components/form"`, () => {
+    const source = readFileSync(join(APP_ROOT, screen), "utf8");
+    const importMatch = source.match(
+      /import\s*\{([^}]*)\}\s*from\s*"@\/components\/form";/,
+    );
+    assert.ok(importMatch, `${screen} must import from "@/components/form"`);
+    const imported = new Set(
+      (importMatch[1] ?? "")
+        .split(",")
+        .map((part) => part.trim().split(/\s+/)[0])
+        .filter((part): part is string => part !== undefined && part !== ""),
+    );
+    const body = source.replace(importMatch[0], "");
+    // A use is a JSX tag, a call, or (for the value helpers) a bare
+    // reference. A screen that inlines a copy's JSX while importing nothing
+    // declares no local primitive and passes the test above — this one
+    // fails it, because the primitives it uses are not the shared ones.
+    const used = LOCAL_PRIMITIVES.filter(
+      (name) =>
+        new RegExp(`<${name}(?=[\\s/>])`).test(body) ||
+        new RegExp(`\\b${name}\\(`).test(body) ||
+        name === "groupSurface" && new RegExp(`\\b${name}\\b`).test(body),
+    );
+    const notImported = used.filter((name) => !imported.has(name));
+    assert.deepEqual(
+      notImported,
+      [],
+      `used but not imported from "@/components/form": ${notImported.join(", ")}`,
     );
   });
 }
@@ -85,8 +117,9 @@ test("components/form.tsx exports each shared primitive", () => {
   const source = readFileSync(join(APP_ROOT, "components/form.tsx"), "utf8");
   const missing = SHARED_PRIMITIVES.filter(
     (name) =>
-      !new RegExp(`export function ${name}\\(`).test(source) &&
-      !new RegExp(`export const ${name}\\s*=`).test(source),
+      !new RegExp(
+        `export (?:function|const|let|var)\\s+${name}(?:\\s*<[^>]*>)?\\s*[(=]`,
+      ).test(source),
   );
   assert.deepEqual(missing, [], `not exported from components/form.tsx: ${missing.join(", ")}`);
 });

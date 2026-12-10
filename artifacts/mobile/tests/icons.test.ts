@@ -13,7 +13,7 @@
  */
 
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 
@@ -161,6 +161,29 @@ test("every bare icon name is mapped to an SF Symbol or is an SF name itself", (
     [],
     `bare icon names with no SF Symbol mapping:\n       ${missing.join("\n       ")}`,
   );
+});
+
+test("every iOS tab-bar glyph is an SF Symbol the installed types declare", () => {
+  // The tab specs are typed SFSymbol now, so a typo fails typecheck; this
+  // reads the installed declaration text so the names are also pinned
+  // against the union itself, in case the tab specs ever leave that type.
+  const tabSource = readFileSync(join(APP_ROOT, "app/(tabs)/_layout.tsx"), "utf8");
+  const names = [
+    ...tabSource.matchAll(/\bios(?:Selected)?:\s*"([^"]+)"/g),
+  ].map((m) => m[1]);
+  assert.ok(names.length > 0, "no iOS tab glyphs found in the tab layout");
+  // expo-symbols does not export ./package.json, so its entry point locates
+  // the package root (build/index.js), and sf-symbols-typescript — the
+  // package its SFSymbol type is re-exported from — sits beside it.
+  const symbolsRoot = dirname(dirname(require.resolve("expo-symbols")));
+  const declarationPath = join(symbolsRoot, "../sf-symbols-typescript/dist/index.d.ts");
+  assert.ok(
+    existsSync(declarationPath),
+    `installed SFSymbol declaration not found at ${declarationPath}`,
+  );
+  const declaration = readFileSync(declarationPath, "utf8");
+  const unknown = names.filter((name) => !declaration.includes(`'${name}'`));
+  assert.deepEqual(unknown, [], `not SF Symbol names:\n       ${unknown.join("\n       ")}`);
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

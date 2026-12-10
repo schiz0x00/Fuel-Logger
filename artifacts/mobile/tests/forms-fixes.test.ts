@@ -15,7 +15,12 @@ import {
   tankSizeInputInvalid,
   tankSizeSeed,
 } from "@/utils/formRules";
-import { formatNumber, parseLocalizedNumber, sameNumber } from "@/utils/localeNumber";
+import {
+  formatNumber,
+  parseLocalizedNumber,
+  sameNumber,
+  setNumberLocale,
+} from "@/utils/localeNumber";
 
 let passed = 0;
 let failed = 0;
@@ -79,12 +84,20 @@ test("2026-02-30, 2026-13-01 and 2026-01-00 are not real dates", () => {
 console.log("\nC11 — fractional month intervals are rejected");
 
 test("1.5 and 0.5 months are rejected, whole months from 1 pass", () => {
-  assert.notEqual(intervalMonthsError("1.5"), null);
-  assert.notEqual(intervalMonthsError("0.5"), null);
-  assert.notEqual(intervalMonthsError("0"), null);
-  assert.equal(intervalMonthsError("1"), null);
-  assert.equal(intervalMonthsError("12"), null);
-  assert.equal(intervalMonthsError(""), null, "blank means no calendar trigger");
+  // The typed text is the subject, so the locale it is typed in is pinned:
+  // in a comma-decimal locale "1.5" groups to 15, a whole number of months,
+  // and this test would pin a parsing accident instead of the rule.
+  setNumberLocale("en-US");
+  try {
+    assert.notEqual(intervalMonthsError("1.5"), null);
+    assert.notEqual(intervalMonthsError("0.5"), null);
+    assert.notEqual(intervalMonthsError("0"), null);
+    assert.equal(intervalMonthsError("1"), null);
+    assert.equal(intervalMonthsError("12"), null);
+    assert.equal(intervalMonthsError(""), null, "blank means no calendar trigger");
+  } finally {
+    setNumberLocale(undefined);
+  }
 });
 
 console.log("\nZ1 — an untouched vehicle form does not open dirty on a stored tank size");

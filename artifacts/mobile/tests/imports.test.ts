@@ -336,6 +336,48 @@ function callsDeleteVehicle(code: string): boolean {
   return false;
 }
 
+/** The text from the `{` at `open` to its matching `}`, string contents skipped. */
+function braceSlice(text: string, open: number): string {
+  let depth = 0;
+  let state: "code" | "single" | "double" | "template" = "code";
+  for (let i = open; i < text.length; i++) {
+    const ch = text[i];
+    if (state === "code") {
+      if (ch === "'") state = "single";
+      else if (ch === '"') state = "double";
+      else if (ch === "`") state = "template";
+      else if (ch === "{") depth++;
+      else if (ch === "}") {
+        depth--;
+        if (depth === 0) return text.slice(open, i + 1);
+      }
+    } else if (ch === "\\") {
+      i++;
+    } else if (
+      (state === "single" && ch === "'") ||
+      (state === "double" && ch === '"') ||
+      (state === "template" && ch === "`")
+    ) {
+      state = "code";
+    }
+  }
+  assert.fail("brace block never closes");
+  throw new Error("brace block never closes");
+}
+
+/**
+ * The handler body enclosing `at`: from the nearest arrow-function body
+ * opened before it to that body's matching close. A cascade elsewhere in
+ * the file — another handler, after an early return — cannot satisfy a
+ * check made inside this slice.
+ */
+function enclosingHandler(code: string, at: number): string {
+  const arrowAt = code.lastIndexOf("=> {", at);
+  assert.ok(arrowAt !== -1, "the deleteVehicle call is not inside an arrow handler");
+  const open = code.indexOf("{", arrowAt);
+  return braceSlice(code, open);
+}
+
 test("every screen that deletes a vehicle deletes its fill-ups too", () => {
   const files = ["app", "components", "hooks", "context"].flatMap((root) =>
     collectAppSourceFiles(resolve(APP_ROOT, root)),
@@ -346,20 +388,34 @@ test("every screen that deletes a vehicle deletes its fill-ups too", () => {
     const code = stripSourceComments(readFileSync(file, "utf8"));
     if (!callsDeleteVehicle(code)) continue;
     const shown = file.slice(APP_ROOT.length + 1);
+    // The cascade must sit in the same handler as the deleteVehicle call,
+    // before it: a cascade call that survives somewhere unrelated in the
+    // file would strand the fill-ups again while passing a file-wide check.
+    const callAt = code.search(/\bdeleteVehicle\s*\(/);
+    const handler = enclosingHandler(code, callAt);
+    const cascadeAt = handler.search(/\bdeleteFillUpsForVehicle\s*\(/);
     assert.ok(
-      /\bdeleteFillUpsForVehicle\s*\(/.test(code),
-      `${shown} deletes a vehicle without cascading to its fill-ups, which strands them`,
+      cascadeAt !== -1,
+      `${shown} deletes a vehicle without cascading to its fill-ups in the same handler, which strands them`,
+    );
+    assert.ok(
+      cascadeAt < handler.search(/\bdeleteVehicle\s*\(/),
+      `${shown} cascades only after deleteVehicle runs in the same handler`,
     );
     callSites.push(shown);
   }
   // The scan must not be able to pass vacuously: the two known call sites
-  // (Settings and the vehicle screen) have to be among what it found, so a
-  // third site added without the cascade fails in the loop above, and a
-  // rename that drops a known site fails here.
-  assert.ok(
-    callSites.length >= 2,
-    `scan found only ${callSites.length} deleteVehicle call site(s) (${callSites.join(", ") || "none"}); expected at least the two known ones`,
-  );
+  // (Settings and the vehicle screen) have to be among what it found, by
+  // path, so a third site added without the cascade fails in the loop
+  // above, and a rename that drops a known site fails here — a count
+  // would still pass if a known site vanished and another file took its
+  // place.
+  for (const known of VEHICLE_DELETE_CALL_SITES) {
+    assert.ok(
+      callSites.includes(known),
+      `${known} no longer calls deleteVehicle (found: ${callSites.join(", ") || "none"})`,
+    );
+  }
 });
 
 test("no screen promises a backup restore that the app cannot deliver", () => {
@@ -601,6 +657,160 @@ test("every @expo/ui symbol the iOS widget imports is declared by the installed 
       `@expo/ui/swift-ui/modifiers no longer declares ${name}, which the iOS widget imports`,
     );
   }
+});
+
+/**
+ * Names a createWidget body may reference besides its own locals: only the
+ * exports of @expo/ui/swift-ui and .../modifiers exist where the body is
+ * evaluated, so a module-scope constant or any other import used inside it
+ * breaks the iOS extension build — the one build this machine cannot run.
+ */
+const WIDGET_BODY_GLOBALS = new Set([
+  "true", "false", "null", "undefined", "this", "NaN", "Infinity",
+  "Math", "JSON", "Number", "String", "Boolean", "Array", "Object",
+  "Date", "RegExp", "parseInt", "parseFloat", "isNaN", "isFinite",
+  "encodeURIComponent", "decodeURIComponent",
+]);
+const WIDGET_BODY_KEYWORDS = new Set([
+  "const", "let", "var", "return", "if", "else", "new", "typeof",
+  "function", "for", "of", "in", "while", "do", "switch", "case",
+  "break", "continue", "try", "catch", "finally", "throw",
+]);
+
+/** Local names bound by `import { ... } from "module"`, aliases resolved. */
+function localImportNames(source: string, moduleName: string): string[] {
+  const escaped = moduleName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(
+    `import\\s*\\{([^}]*)\\}\\s*from\\s*["']${escaped}["']`,
+    "g",
+  );
+  const names: string[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(source)) !== null) {
+    for (const part of match[1].split(",")) {
+      const trimmed = part.trim().replace(/^type\s+/, "");
+      if (trimmed === "") continue;
+      const pieces = trimmed.split(/\s+as\s+/);
+      names.push(pieces[pieces.length - 1].trim());
+    }
+  }
+  return names;
+}
+
+/** String contents blanked (length preserved), so literals yield no identifiers. */
+function blankStrings(text: string): string {
+  let out = "";
+  let state: "code" | "single" | "double" | "template" = "code";
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (state === "code") {
+      if (ch === "'") state = "single";
+      else if (ch === '"') state = "double";
+      else if (ch === "`") state = "template";
+      out += ch;
+    } else {
+      const closes =
+        (state === "single" && ch === "'") ||
+        (state === "double" && ch === '"') ||
+        (state === "template" && ch === "`");
+      if (ch === "\\") {
+        out += " ";
+        if (i + 1 < text.length) {
+          out += text[i + 1] === "\n" ? "\n" : " ";
+          i++;
+        }
+      } else {
+        out += ch === "\n" ? "\n" : closes ? ch : " ";
+        if (closes) state = "code";
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Identifiers referenced by the createWidget callback body that are not
+ * allowed there: a parameter, a local declared inside the body, a property
+ * name (after a dot), an object key, a JSX attribute name, a JS global or
+ * keyword, or a name imported from one of the two swift-ui modules.
+ */
+function widgetBodyViolations(sourceText: string): string[] {
+  const widgetAt = sourceText.indexOf("createWidget");
+  assert.ok(widgetAt !== -1, "the widget source never calls createWidget");
+  const arrow = /\(\s*([A-Za-z_$][\w$]*)\s*,\s*([A-Za-z_$][\w$]*)\s*\)\s*=>\s*\{/.exec(
+    sourceText.slice(widgetAt),
+  );
+  assert.ok(arrow !== null, "the createWidget callback parameters are not found");
+  const params = [arrow[1], arrow[2]];
+  const open = widgetAt + arrow.index + arrow[0].length - 1;
+  const body = blankStrings(stripSourceComments(braceSlice(sourceText, open)));
+
+  const allowed = new Set<string>([
+    ...params,
+    ...WIDGET_BODY_GLOBALS,
+    ...WIDGET_BODY_KEYWORDS,
+    ...localImportNames(sourceText, "@expo/ui/swift-ui"),
+    ...localImportNames(sourceText, "@expo/ui/swift-ui/modifiers"),
+  ]);
+  for (const m of body.matchAll(/\b(?:const|let|var|function)\s+([A-Za-z_$][\w$]*)/g)) {
+    allowed.add(m[1]);
+  }
+  for (const m of body.matchAll(/\b(?:const|let|var)\s+[[{]([^}\]]*)[}\]]/g)) {
+    for (const part of m[1].split(",")) {
+      const name = part.trim().split(/[:=]/)[0].trim();
+      if (/^[A-Za-z_$][\w$]*$/.test(name)) allowed.add(name);
+    }
+  }
+
+  const violations: string[] = [];
+  for (const m of body.matchAll(/[A-Za-z_$][\w$]*/g)) {
+    const name = m[0];
+    if (allowed.has(name)) continue;
+    const before = body.slice(0, m.index).trimEnd();
+    if (before.endsWith(".")) continue; // a property name
+    const after = body.slice(m.index + name.length).trimStart();
+    const prevToken = before.slice(-1);
+    if (after.startsWith(":") && (prevToken === "{" || prevToken === ",")) continue; // object key
+    if (after.startsWith("=") && !after.startsWith("==") && !after.startsWith("=>")) continue; // JSX attribute / assignment target
+    if (!violations.includes(name)) violations.push(name);
+  }
+  return violations;
+}
+
+test("the iOS widget body references only swift-ui names, its parameters and its own locals", () => {
+  const iosSource = readFileSync(
+    resolve(APP_ROOT, "widgets/ios/FuelEconomyWidget.tsx"),
+    "utf8",
+  );
+  assert.deepEqual(
+    widgetBodyViolations(iosSource),
+    [],
+    "the createWidget body is evaluated where only swift-ui exports exist",
+  );
+
+  // A module-scope constant used in the body is left behind when the body
+  // is lifted into the extension — the file's own header warns against it.
+  const withModuleConstant =
+    'const moduleAccent = "#000000";\n' +
+    iosSource.replace("foregroundStyle(secondary)", "foregroundStyle(moduleAccent)");
+  assert.deepEqual(
+    widgetBodyViolations(withModuleConstant),
+    ["moduleAccent"],
+    "a module-scope constant used in the body must be caught",
+  );
+
+  // An imported non-swift-ui function is likewise absent in the extension.
+  const withForeignImport =
+    'import { formatNumber } from "@/utils/localeNumber";\n' +
+    iosSource.replace(
+      "{props.headlineValue}",
+      "{formatNumber(props.headlineValue)}",
+    );
+  assert.deepEqual(
+    widgetBodyViolations(withForeignImport),
+    ["formatNumber"],
+    "a non-swift-ui import used in the body must be caught",
+  );
 });
 
 test("every react-native-android-widget symbol the Android widget files import is declared upstream", () => {

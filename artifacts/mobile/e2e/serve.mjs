@@ -6,7 +6,7 @@
 // crash that takes the test server down with every later test behind it.
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer } from "node:http";
-import { extname, join, normalize, resolve } from "node:path";
+import { extname, join, normalize, relative, resolve, sep } from "node:path";
 
 const root = resolve(process.argv[2]);
 const port = Number(process.argv[3]);
@@ -30,7 +30,13 @@ createServer((req, res) => {
     return;
   }
   let file = join(root, path);
-  if (!file.startsWith(root) || !existsSync(file) || statSync(file).isDirectory()) {
+  // Containment is root-plus-separator, not a string prefix: a prefix test
+  // lets a sibling whose name begins with the root's (".web-backup" beside
+  // ".web") pass, and serves files from outside the export.
+  const insideRoot = file === root || file.startsWith(root + sep);
+  const rel = relative(root, file);
+  const escapesRoot = rel.startsWith(".." + sep) || rel === "..";
+  if (!insideRoot || escapesRoot || !existsSync(file) || statSync(file).isDirectory()) {
     if (extname(path) !== "") {
       res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
       res.end("Not Found");

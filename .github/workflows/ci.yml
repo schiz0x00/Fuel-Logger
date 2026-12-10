@@ -43,6 +43,15 @@ jobs:
       - name: Typecheck and test
         run: pnpm run verify
 
+      # The suite above runs in UTC on an English host, where the calendar
+      # tests (local midnight, spring-forward day counting) and the
+      # comma-decimal and non-Latin-digit tests cannot fail. This runs every
+      # test file under German, Persian and French locales in three time
+      # zones. Node's Intl follows LC_ALL from its bundled ICU data, so no
+      # OS locale needs to be installed on the runner for this to bite.
+      - name: Test under other locales and time zones
+        run: pnpm run test:locales
+
       # expo-doctor catches the config schema errors and the SDK version
       # drift that the typechecker cannot see. It is a locked devDependency:
       # `npx expo-doctor` fetched whatever was published that day, outside

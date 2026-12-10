@@ -149,12 +149,34 @@ overrides:
   "@expo/ngrok-bin>@expo/ngrok-bin-win32-x64": "-"
   # drizzle-kit uses esbuild internally on an older version that's vulnerable, this overrides it
   "@esbuild-kit/esm-loader": "npm:tsx@^4.21.0"
+  # esbuild 0.28.1 sits OUTSIDE every parent's declared range here: tsx
+  # (~0.27.0), vite (^0.27.0), drizzle-kit (^0.25.4), @orval/core (^0.27.4)
+  # and esbuild-plugin-pino (peer >=0.25.0 <=0.25.8). It works today only
+  # because esbuild's JS transform API is additive across 0.25→0.28: tsx
+  # imports esbuild and calls transformSync (verified in its dist), and
+  # the other parents call the same transform/build entry points. Nothing
+  # here may start using a 0.28-only or removed API without re-checking.
   esbuild: "0.28.1"
   # Security: force pinned minimal patched versions of vulnerable transitive dependencies
+  # uuid 11.1.1 sits OUTSIDE every runtime parent's range: @expo/ngrok
+  # (^3.3.2), xcode (^7.0.3) and drizzle-kit (^9.0.1). It works today only
+  # because every parent calls it as a namespace — `uuid.v4()` on the
+  # require() result (@expo/ngrok index.js, xcode lib/pbxProject.js,
+  # drizzle-kit's bin) — and uuid 11's CJS build still exposes that named
+  # v4 property. A parent that default-imports or calls renamed exports
+  # would break; tests/toolchain.test.ts pins the ngrok and xcode calls.
   uuid: "11.1.1"
   qs: "6.16.1"
+  # The next three pins were also flagged against parents' devDependencies
+  # (eslint's markdown-it, cross-fetch's body-parser, mime-db's undici).
+  # A published package's devDependencies are not installed for consumers,
+  # so those ranges never governed this workspace; each runtime parent
+  # (typedoc, express, @react-native/dev-middleware) asks in-range.
   markdown-it: "14.2.0"
   postcss: "8.5.26"
+  # js-yaml 4.3.2 sits outside orval's exact "4.1.1" dependency. It works
+  # today only because orval's sole use is `yaml.load(file)` on the default
+  # import (verified in its dist), and the 4.x load/dump API is stable.
   js-yaml: "4.3.2"
   body-parser: "2.3.0"
   tar: "7.5.22"
@@ -162,17 +184,32 @@ overrides:
   linkify-it: "5.0.2"
   fast-uri: "3.1.5"
   undici: "6.28.0"
+  # nanoid 3.3.18 sits outside vite's ^5.1.6 range (3.x is the CJS
+  # default-export line, 5.x ESM named exports — not interchangeable). It
+  # works today only because vite never imports the package: its dist
+  # defines a local `nanoid` (module-runner.js) and no file imports
+  # "nanoid", so the pinned copy is dead weight for vite — and a break the
+  # moment vite starts importing its declared dependency. The 3.x pin is
+  # in-range for its other parents (expo-router, postcss).
   nanoid: "3.3.18"
   # minimatch@3 asks for brace-expansion ^1.1.7. 1.1.21 carries the
   # CVE-2026-14257 length cap and stays inside that range; 2.x would work
   # too, but it is a major version the parent does not ask for.
   "minimatch@3>brace-expansion": "1.1.21"
+  # Dormant pins: no minimatch@9/@12/@13 is installed (the store holds
+  # 3.1.5, 10.2.x and 11.0.12), so nothing resolves through these today.
+  # If a future install pulls one of those majors it inherits the pin
+  # silently — re-verify the new parent's range when one appears.
   "minimatch@9>brace-expansion": "2.1.7"
   # minimatch@10 asks for ^5.0.5 and calls the NAMED export `expand`, which
   # 2.x does not have: with 2.1.7 here every brace pattern
   # (`*.{ts,tsx}`) threw "expand is not a function" inside
   # @expo/fingerprint and glob@13.
   "minimatch@10>brace-expansion": "5.0.9"
+  # minimatch@11 asks for ^5.0.12, so 5.0.9 is below its range. It works
+  # today only because the one API minimatch@11 needs — the named `expand`
+  # export (`import { expand } from 'brace-expansion'`) — exists in 5.0.9;
+  # 5.0.12 is a later patch on the same API, not a new one.
   "minimatch@11>brace-expansion": "5.0.9"
   proxy-addr: "2.0.8"
   source-map-js: "1.2.2"
@@ -190,6 +227,11 @@ overrides:
   #    parseFromString(xml) with no MIME type. 0.9 throws on that, which
   #    failed `expo prebuild --platform ios` at the Info.plist step, so no
   #    iOS build could be produced. 0.8.15 is the patched 0.8 (lts) line.
+  #    This global pin is also outside plist@3.1.1's ^0.9.10 range (plist
+  #    reaches this workspace via simple-plist and sf-symbols-typescript),
+  #    and works there only because plist's sole call passes the MIME
+  #    type — parseFromString(xml, "text/xml") in plist/lib/parse.js —
+  #    which 0.8.x accepts. The opposite call shape from @expo/plist's.
   #  - query-string asks for decode-uri-component ^0.2.2 and require()s it
   #    as a function. 0.4 and later are ESM-only with a default export, so
   #    queryString.parse threw "decodeComponent is not a function". 0.2.2

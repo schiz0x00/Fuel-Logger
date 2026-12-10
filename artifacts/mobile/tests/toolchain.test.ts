@@ -116,6 +116,30 @@ test("the Xcode project writer can still mint ids and read plists", () => {
   );
 });
 
+test("@expo/ngrok can mint a uuid the way ngrok asks for it", () => {
+  // ngrok asks for uuid ^3.3.2 and is given 11; it works only because
+  // ngrok does `const uuid = require("uuid")` and calls uuid.v4() on the
+  // namespace (index.js), and 11's CJS build still exposes that property.
+  // Resolve uuid from ngrok's own location, as ngrok would.
+  const ngrokRequire = requireFrom(require, "@expo/ngrok");
+  const uuid = ngrokRequire("uuid") as { v4(): string };
+  assert.match(uuid.v4(), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+});
+
+test("esbuild, as tsx resolves it, can transform a line of TypeScript", () => {
+  // tsx asks for esbuild ~0.27.0 and is given 0.28.1; it works only
+  // because tsx imports esbuild and calls transformSync, an entry point
+  // unchanged across 0.25→0.28. tsx lives in the scripts workspace (it is
+  // what runs this suite), so resolve it from there, then esbuild from tsx.
+  const scriptsRequire = createRequire(resolve(APP_ROOT, "../../scripts/package.json"));
+  const tsxRequire = requireFrom(scriptsRequire, "tsx");
+  const esbuild = tsxRequire("esbuild") as {
+    transformSync(code: string, options: { loader: string }): { code: string };
+  };
+  const out = esbuild.transformSync("const answer: number = 42;", { loader: "ts" });
+  assert.match(out.code, /const answer = 42;/);
+});
+
 console.log("\nLocal config plugins");
 
 test("every local plugin app.json names exists and exports a function", () => {

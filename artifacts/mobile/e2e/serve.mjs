@@ -1,5 +1,9 @@
-// Serves a web export as a single-page app: unknown paths get index.html, as
-// they would behind any static host configured for client-side routing.
+// Serves a web export as a single-page app: unknown extensionless paths get
+// index.html, as they would behind any static host configured for
+// client-side routing. A missing path WITH a file extension is a 404: a
+// missing JS chunk answered with HTML surfaces as a MIME-type error far
+// from the cause. A malformed URI (a bare "%" is enough) is a 400, not a
+// crash that takes the test server down with every later test behind it.
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, normalize, resolve } from "node:path";
@@ -17,9 +21,21 @@ const types = {
 };
 
 createServer((req, res) => {
-  const path = normalize(decodeURIComponent(new URL(req.url, "http://x").pathname));
+  let path;
+  try {
+    path = normalize(decodeURIComponent(new URL(req.url, "http://x").pathname));
+  } catch {
+    res.writeHead(400, { "content-type": "text/plain; charset=utf-8" });
+    res.end("Bad Request");
+    return;
+  }
   let file = join(root, path);
   if (!file.startsWith(root) || !existsSync(file) || statSync(file).isDirectory()) {
+    if (extname(path) !== "") {
+      res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+      res.end("Not Found");
+      return;
+    }
     file = join(root, "index.html");
   }
   res.writeHead(200, { "content-type": types[extname(file)] ?? "application/octet-stream" });

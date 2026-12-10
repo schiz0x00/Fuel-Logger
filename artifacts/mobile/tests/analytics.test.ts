@@ -190,10 +190,12 @@ test("backdating a record moves the interval it belongs to", () => {
 
 console.log("\naggregates");
 
-test("average economy is distance-weighted, not the mean of ratios", () => {
-  // 10 miles on 10 gal = 1 mpg, then 990 miles on 10 gal = 99 mpg.
-  // The mean of ratios is 50 mpg; the truth is 1000 miles on 20 gal = 50 mpg...
-  // so build a case where they genuinely differ.
+test("average economy over two wildly different tanks is total distance over total volume", () => {
+  // Retitled: this case does not separate the two formulas — 20 miles on
+  // 10 gallons and 1000 miles on 10 gallons make both 51 mpg — so what it
+  // pins is the total-over-total figure itself. The separation is pinned
+  // by "average economy is distance-weighted where the mean of ratios
+  // differs" below.
   const d = deriveChain(
     [f({ odometer: 0, volume: 10, date: "2026-01-01" }),
      f({ odometer: 20, volume: 10, date: "2026-02-01" }),   // 2 mpg
@@ -219,7 +221,8 @@ test("a tiny tank cannot dominate the lifetime average", () => {
   const stats = computeStats(d, "imperial", 2.31, Date.parse("2026-03-02"));
   // 2005 miles over 30 gallons. The unweighted mean of ratios would be
   // (0.5 + 100 + 100) / 3 = 66.8 — the same here, so this test pins the
-  // outlier's pull rather than the weighting; the next test separates them.
+  // total-over-total figure across an implausible tank rather than the
+  // weighting; the next test separates weighting from mean-of-ratios.
   assert.equal(stats.averageEfficiency, Math.round((2005 / 30) * 10) / 10);
   assert.ok((stats.averageEfficiency ?? 0) < 70, "weighted average must ignore the 0.5 outlier's pull");
 });
@@ -390,7 +393,11 @@ test("a 5000-record history derives without blowing up", () => {
   const ms = performance.now() - t0;
   assert.equal(d.length, 5000);
   assert.equal(s.fillUpCount, 5000);
-  assert.ok(ms < 400, `derive+stats took ${ms.toFixed(0)}ms`);
+  // A blow-up-only bound, not a performance gate: a 400 ms budget fails
+  // spuriously on a loaded machine with no defect, while 5 s still catches
+  // an accidental exponential or quadratic blow-up. The counts above are
+  // the correctness assertion.
+  assert.ok(ms < 5000, `derive+stats took ${ms.toFixed(0)}ms`);
   console.log(`       (5000 records derived + aggregated in ${ms.toFixed(1)}ms)`);
 });
 

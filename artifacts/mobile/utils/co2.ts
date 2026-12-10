@@ -84,10 +84,6 @@ export function volumeInLitres(row: DerivedFillUp): number {
   return row.litres;
 }
 
-export function fillUpCo2Kg(row: DerivedFillUp, kgPerLitre = 2.31): number {
-  return volumeInLitres(row) * kgPerLitre;
-}
-
 /**
  * The CO2 from a set of fill-ups, in kilograms.
  *

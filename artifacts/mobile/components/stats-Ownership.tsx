@@ -109,9 +109,11 @@ function OwnershipImpl({
             max: 100,
             now: Math.round(fuelShare * 100),
           }}
-          accessibilityLabel={`Of ${format(ownership.total)} total running cost, ${Math.round(
-            fuelShare * 100,
-          )} percent is fuel and ${Math.round(maintShare * 100)} percent is servicing.`}
+          accessibilityLabel={`Of ${format(ownership.total)} total running cost, ${number(
+            Math.round(fuelShare * 100),
+          )} percent is fuel and ${number(
+            Math.round(maintShare * 100),
+          )} percent is servicing.`}
         >
           <View
             style={[
@@ -148,7 +150,7 @@ function OwnershipImpl({
           <Text
             style={[theme.type.caption, { color: theme.colors.textSecondary }]}
           >
-            Fuel {Math.round(fuelShare * 100)}%
+            Fuel {number(Math.round(fuelShare * 100))}%
           </Text>
         </View>
         <View style={styles.legendItem}>
@@ -158,7 +160,7 @@ function OwnershipImpl({
           <Text
             style={[theme.type.caption, { color: theme.colors.textSecondary }]}
           >
-            Servicing {Math.round(maintShare * 100)}%
+            Servicing {number(Math.round(maintShare * 100))}%
           </Text>
         </View>
       </View>

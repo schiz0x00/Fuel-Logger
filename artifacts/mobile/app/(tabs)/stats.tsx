@@ -31,6 +31,8 @@ import {
   latestTrustedEfficiency,
   monthsSpanned,
   number,
+  plottedPriceAverage,
+  plottedPriceValue,
   priceSeriesSelection,
   rangeCutoffDate,
   rangeOption,
@@ -168,8 +170,8 @@ export default function StatsScreen() {
   );
 
   const rangeStats = useMemo(
-    () => computeStats(rangeChain, unitSystem, kgPerLitre, now),
-    [rangeChain, unitSystem, kgPerLitre, now],
+    () => computeStats(rangeChain, unitSystem, now),
+    [rangeChain, unitSystem, now],
   );
 
   // Emissions are a function of litres burned, and `rangeStats.totalVolume` is
@@ -194,7 +196,8 @@ export default function StatsScreen() {
     // library's cut is by volume: truncating to any number of the biggest
     // stations first would quietly drop the cheap station the user is
     // being told to find, whenever it ranks below the cut by volume. The
-    // card already shows only a handful.
+    // card caps what it renders instead: a handful of priced stations, and
+    // a capped few of the unpriced ones with the rest counted.
     () => summariseStations(rangeChain, Number.POSITIVE_INFINITY),
     [rangeChain],
   );
@@ -386,12 +389,11 @@ export default function StatsScreen() {
       priceIndices.map((i) => {
         const d = rangeChain[i];
         const cost = Number.isFinite(d.fillUp.totalCost) ? d.fillUp.totalCost : 0;
-        // A price that is not a number would poison the chart's min and max.
         // The price actually paid at this tank — the full tanks the selection
-        // above kept, or every fill-up when the range holds no full tank.
-        const price = Number.isFinite(d.effectivePricePerUnit)
-          ? d.effectivePricePerUnit
-          : null;
+        // above kept, or every fill-up when the range holds no full tank. A
+        // tank with no usable price (0, or not a number) is a gap, not a
+        // point at zero: the average beside the line already excludes it.
+        const price = plottedPriceValue(d);
         return {
           label: shortDate(d.fillUp.date),
           value: price,
@@ -561,15 +563,34 @@ export default function StatsScreen() {
   // Every average on this screen comes out of the one computeStats call above.
   // None of them is recomputed from the plotted points: an arithmetic mean of
   // per-tank ratios is a different number, and showing both would be drift.
+  // The one exception is the price fallback below, where the range average is
+  // null by construction (no full tank in range) yet priced partials are
+  // plotted — there the readout averages the plotted population itself,
+  // volume-weighted, rather than reporting no data over visible prices. The
+  // Average price tile reads this same `priceAverageValue`, so the tile and
+  // the readout cannot disagree exactly where the fallback applies.
   const economyAverage =
     rangeStats.averageEfficiency === null
       ? null
       : `${number(rangeStats.averageEfficiency, 1)} ${eff} average`;
 
-  const priceAverage =
+  const plottedEntries = useMemo(
+    () => pricePopulation.indices.map((i) => rangeChain[i]),
+    [pricePopulation, rangeChain],
+  );
+  const fallbackPriceAverage = useMemo(
+    () => plottedPriceAverage(plottedEntries),
+    [plottedEntries],
+  );
+  const priceAverageValue =
     rangeStats.avgPricePerUnit === null
+      ? fallbackPriceAverage
+      : rangeStats.avgPricePerUnit;
+
+  const priceAverage =
+    priceAverageValue === null
       ? null
-      : `${formatUnit(rangeStats.avgPricePerUnit)} average per ${vol}`;
+      : `${formatUnit(priceAverageValue)} average per ${vol}`;
 
   const distanceCostAverage =
     rangeStats.costPerDistance === null
@@ -772,7 +793,7 @@ export default function StatsScreen() {
             </StatCell>
             <StatCell>
               <Stat
-                value={formatUnit(rangeStats.avgPricePerUnit)}
+                value={formatUnit(priceAverageValue)}
                 unit={`per ${vol}`}
                 label="Average price"
                 size="title3"

@@ -6,10 +6,10 @@ import type {
 } from "@/types";
 import {
   type UnitSystem,
+  L_PER_GAL,
   convertDistance,
   convertVolume,
-  isHigherBetter,
-  l100kmToMpg,
+  toMpg,
 } from "@/utils/units";
 import { formatShortMonth } from "@/utils/intl";
 
@@ -20,7 +20,6 @@ import { formatShortMonth } from "@/utils/intl";
  * makes it testable and safe to call from a render.
  */
 
-const L_PER_GAL = 3.78541;
 const MS_PER_DAY = 86_400_000;
 
 /**
@@ -134,7 +133,15 @@ export function parseIsoDate(iso: string): Date | null {
     return null;
   }
   const d = new Date(year, month - 1, day);
-  return Number.isFinite(d.getTime()) ? d : null;
+  if (!Number.isFinite(d.getTime())) return null;
+  // `new Date` rolls an impossible date over (30 February becomes 2 March,
+  // month 13 becomes next January) instead of producing NaN, so a date that
+  // does not exist must be refused here rather than read as another day —
+  // the same check `addMonths` makes on its stored date.
+  if (d.getFullYear() !== year || d.getMonth() !== month - 1 || d.getDate() !== day) {
+    return null;
+  }
+  return d;
 }
 
 /** YYYY-MM for a stored calendar date, in the reader's own timezone. */
@@ -536,10 +543,6 @@ function effectivePricePerUnitIn(
   return fallback;
 }
 
-function toMpg(value: number, unit: UnitSystem): number {
-  return unit === "imperial" ? value : l100kmToMpg(value);
-}
-
 /**
  * How many trustworthy readings make a history rather than a coincidence.
  *
@@ -587,6 +590,55 @@ export function trustedAverageEfficiency(
   if (measured < MIN_INTERVALS_FOR_AN_AVERAGE) return null;
   if (distance <= 0 || fuel <= 0) return null;
   return unitSystem === "imperial" ? distance / fuel : (fuel / distance) * 100;
+}
+
+/**
+ * The best trusted economy in a chain, and how many trusted readings it was
+ * taken over — the one definition of "personal best" every screen uses.
+ *
+ * Flagged intervals are skipped: a dropped odometer digit or a missed
+ * fill-up yields a figure that is computable and entirely wrong, and a best
+ * taken over all readings is exactly the record a typo would set. "Best" is
+ * the good end of the display scale — the highest mpg, or the lowest
+ * L/100km — so `higher` says which end that is for the caller's unit system.
+ */
+export function trustedBestEconomy(
+  entries: readonly DerivedFillUp[],
+  higher: boolean,
+): { best: number | null; measured: number } {
+  let best: number | null = null;
+  let measured = 0;
+  for (const entry of entries) {
+    if (entry.isAnomaly || entry.efficiency === null) continue;
+    measured += 1;
+    if (
+      best === null ||
+      (higher ? entry.efficiency > best : entry.efficiency < best)
+    ) {
+      best = entry.efficiency;
+    }
+  }
+  return { best, measured };
+}
+
+/** The best trusted economy in a chain — `trustedBestEconomy` without the count. */
+export function bestTrustedEfficiency(
+  entries: readonly DerivedFillUp[],
+  higher: boolean,
+): number | null {
+  return trustedBestEconomy(entries, higher).best;
+}
+
+/**
+ * The caption under the lifetime distance figure when there is no distance
+ * to show. "Appears at your second fill-up" is only true before the second
+ * fill-up: after it, the same words tell the user a past event is still to
+ * come, so a history with no recorded distance gets the neutral wording.
+ */
+export function lifetimeDistanceCaption(fillUpCount: number): string {
+  return fillUpCount < 2
+    ? "of fuel so far — distance appears at your second fill-up"
+    : "of fuel so far — no distance recorded yet";
 }
 
 /**
@@ -684,67 +736,33 @@ export function convertPricePerUnit(
 export interface FuelStats {
   /** Distance-weighted (harmonic) mean, in display units. */
   averageEfficiency: number | null;
-  lastEfficiency: number | null;
-  bestEfficiency: number | null;
-  worstEfficiency: number | null;
-  medianEfficiency: number | null;
   totalSpent: number;
   /**
    * Every litre or gallon bought, including fuel bought but not yet burned.
    */
   totalVolume: number;
-  /**
-   * The fuel that was actually charged to a measured interval.
-   *
-   * `totalVolume` is all the fuel bought; this is the fuel that an economy
-   * figure was computed from. They differ at the end of a tank cycle: a
-   * trailing partial's fuel has been bought and paid for, but no interval
-   * has closed over it yet, so it is in `totalVolume` and not here.
-   *
-   * Both are exposed because a fuel app says "you spent $X on Y gallons" and
-   * "your car does Z miles per gallon" and those are two different
-   * populations. Which one the UI shows is a product decision; the point is
-   * that the number is available and named.
-   */
-  measuredVolume: number;
   totalDistance: number;
   fillUpCount: number;
   /** Volume-weighted mean price, in display units. */
   avgPricePerUnit: number | null;
   costPerDistance: number | null;
-  /** Cost per unit distance, in display units. */
-  co2Kg: number;
   lastFillUpDate: string | null;
   daysSinceLastFillUp: number | null;
   /** Mean days between full tanks. */
   avgFillIntervalDays: number | null;
-  /** Mean distance between full tanks, display units. */
-  avgFillDistance: number | null;
-  /** Volume of the most recent full tank, display units. */
-  lastFullVolume: number | null;
-  partialCount: number;
 }
 
 export const EMPTY_STATS: FuelStats = {
   averageEfficiency: null,
-  lastEfficiency: null,
-  bestEfficiency: null,
-  worstEfficiency: null,
-  medianEfficiency: null,
   totalSpent: 0,
   totalVolume: 0,
-  measuredVolume: 0,
   totalDistance: 0,
   fillUpCount: 0,
   avgPricePerUnit: null,
   costPerDistance: null,
-  co2Kg: 0,
   lastFillUpDate: null,
   daysSinceLastFillUp: null,
   avgFillIntervalDays: null,
-  avgFillDistance: null,
-  lastFullVolume: null,
-  partialCount: 0,
 };
 
 function round(n: number, places = 1): number {
@@ -752,18 +770,18 @@ function round(n: number, places = 1): number {
   return Math.round(n * f) / f;
 }
 
+// No CO2 here: it is summed once, by `totalCo2Kg` in utils/co2.ts. A second
+// total in this function agreed with that one only while both were handed
+// the same factor, which is why this no longer takes one.
 export function computeStats(
   derived: DerivedFillUp[],
   displayUnit: UnitSystem,
-  kgPerLitre = 2.31,
   now: number = Date.now(),
 ): FuelStats {
   if (derived.length === 0) return EMPTY_STATS;
 
   let totalSpent = 0;
   let totalVolume = 0;
-  let co2Kg = 0;
-  let partialCount = 0;
 
   // Economy is aggregated as total distance over total fuel, NOT as the mean
   // of per-tank ratios. A short tank and a long tank carry very different
@@ -772,10 +790,6 @@ export function computeStats(
   // MPG misleads.
   let measuredDistance = 0;
   let measuredFuel = 0;
-  // deriveChain already normalises every value to the display unit, so these
-  // are directly comparable and need no further conversion.
-  const efficiencies: number[] = [];
-  const fillDistances: number[] = [];
 
   let priceWeighted = 0;
   let priceWeight = 0;
@@ -784,9 +798,6 @@ export function computeStats(
     const f = d.fillUp;
     if (Number.isFinite(f.totalCost)) totalSpent += f.totalCost;
     totalVolume += d.volume;
-    // Litres, not display volume: the factor is per litre, and multiplying a
-    // display-unit volume by it would count a metric user's litres as gallons.
-    co2Kg += d.litres * kgPerLitre;
     if (d.isFullTank) {
       // The price actually paid, not the keypad's unit price. This is the
       // same number the station table and the ownership card use, so the app
@@ -799,25 +810,17 @@ export function computeStats(
         priceWeighted += d.effectivePricePerUnit * d.volume;
         priceWeight += d.volume;
       }
-    } else {
-      partialCount++;
     }
 
-    if (d.efficiency !== null) {
-      efficiencies.push(d.efficiency);
-      if (d.distance !== null && d.consumed !== null) {
-        measuredDistance += d.distance;
-        measuredFuel += d.consumed;
-        fillDistances.push(d.distance);
-      }
+    if (d.efficiency !== null && d.distance !== null && d.consumed !== null) {
+      measuredDistance += d.distance;
+      measuredFuel += d.consumed;
     }
   }
 
   const totalDistance = coveredDistance(derived);
 
   const last = derived[derived.length - 1];
-  const lastEfficiency =
-    efficiencies.length > 0 ? efficiencies[efficiencies.length - 1] : null;
   // Guards on the LAST record: the first being in the past says nothing
   // about the latest fill-up, and a future-dated latest record would
   // otherwise clamp to a confident "0 days since".
@@ -853,54 +856,20 @@ export function computeStats(
         : (measuredFuel / measuredDistance) * 100
       : null;
 
-  const lastFull = [...derived].reverse().find((d) => d.isFullTank);
-
   return {
     averageEfficiency: averageEfficiency === null ? null : round(averageEfficiency),
-    lastEfficiency: lastEfficiency === null ? null : round(lastEfficiency),
-    // "Best" is the end of the scale that is good in the display unit:
-    // the largest mpg, or the smallest L/100km. Taking max/min blindly
-    // swapped the two for every metric user.
-    bestEfficiency:
-      efficiencies.length === 0
-        ? null
-        : round(
-            isHigherBetter(displayUnit)
-              ? Math.max(...efficiencies)
-              : Math.min(...efficiencies),
-          ),
-    worstEfficiency:
-      efficiencies.length === 0
-        ? null
-        : round(
-            isHigherBetter(displayUnit)
-              ? Math.min(...efficiencies)
-              : Math.max(...efficiencies),
-          ),
-    medianEfficiency:
-      efficiencies.length === 0 ? null : round(median(efficiencies)),
     totalSpent,
     totalVolume,
-    measuredVolume: round(measuredFuel, 2),
     totalDistance: round(totalDistance),
     fillUpCount: derived.length,
     avgPricePerUnit:
       priceWeight > 0 ? round(priceWeighted / priceWeight, 3) : null,
     costPerDistance:
       totalDistance > 0 ? round(totalSpent / totalDistance, 3) : null,
-    co2Kg: round(co2Kg, 1),
     lastFillUpDate: last.fillUp.date,
     daysSinceLastFillUp: daysSince,
     avgFillIntervalDays:
       averageFillIntervalDays(derived),
-    avgFillDistance:
-      fillDistances.length > 0
-        ? round(
-            fillDistances.reduce((a, b) => a + b, 0) / fillDistances.length,
-          )
-        : null,
-    lastFullVolume: lastFull ? round(lastFull.volume, 2) : null,
-    partialCount,
   };
 }
 
@@ -1133,23 +1102,6 @@ export function bucketByMonth(
   }
 
   return [...buckets.values()];
-}
-
-/** Centred moving average; nulls are skipped so gaps do not poison the window. */
-export function movingAverage(
-  values: (number | null)[],
-  window: number,
-): (number | null)[] {
-  const half = Math.max(0, Math.floor((window - 1) / 2));
-  return values.map((_, i) => {
-    const slice = values.slice(
-      Math.max(0, i - half),
-      Math.min(values.length, i + half + 1),
-    );
-    const nums = slice.filter((v): v is number => v !== null && Number.isFinite(v));
-    if (nums.length === 0) return null;
-    return nums.reduce((a, b) => a + b, 0) / nums.length;
-  });
 }
 
 export interface StationSummary {

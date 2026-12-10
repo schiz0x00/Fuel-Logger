@@ -73,7 +73,7 @@ test("the dashboard and the station table report the same average price", () => 
     ],
     "imperial",
   );
-  const stats = computeStats(chain, "imperial", 2.31, Date.parse("2026-02-01"));
+  const stats = computeStats(chain, "imperial", Date.parse("2026-02-01"));
   const stations = summariseStations(chain);
   assert.equal(stats.avgPricePerUnit, 3.5, "the price actually paid");
   assert.equal(stations[0].avgPricePerUnit, 3.5, "and the station table agrees");
@@ -127,7 +127,7 @@ test("a partial fill-up does not shorten the measured tank interval", () => {
     ],
     "imperial",
   );
-  const stats = computeStats(chain, "imperial", 2.31, Date.parse("2026-02-01"));
+  const stats = computeStats(chain, "imperial", Date.parse("2026-02-01"));
   assert.equal(stats.avgFillIntervalDays, 14);
 });
 
@@ -151,7 +151,7 @@ test("the forecast and the stats card report the same tank interval", () => {
     "imperial",
   );
   const now = Date.parse("2026-02-01T12:00:00Z");
-  const stats = computeStats(chain, "imperial", 2.31, now);
+  const stats = computeStats(chain, "imperial", now);
   const forecast = computeForecast(chain, now);
   assert.equal(
     forecast.avgFillUpIntervalDays,

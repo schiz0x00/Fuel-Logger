@@ -1,5 +1,5 @@
 import React from "react";
-import { Modal, StyleSheet, View } from "react-native";
+import { Modal, ScrollView, StyleSheet, View } from "react-native";
 
 import { Button, Card, Txt } from "@/components/ui";
 import { useTheme } from "@/theme";
@@ -71,34 +71,36 @@ export function ActionDialog({
       <View style={[styles.scrim, { backgroundColor: theme.colors.scrim }]}>
         <View style={styles.wrap} pointerEvents="box-none">
           <Card padded={false} style={styles.dialog}>
-            <View style={styles.body}>
-              <Txt variant="headline" center>
-                {spec.title}
-              </Txt>
-              {spec.message ? (
-                <Txt variant="subhead" color="textSecondary" center>
-                  {spec.message}
+            <ScrollView style={styles.scrollBody} bounces={false}>
+              <View style={styles.body}>
+                <Txt variant="headline" center>
+                  {spec.title}
                 </Txt>
-              ) : null}
-            </View>
-            <View
-              style={{
-                height: theme.platform.hairlineWidth,
-                backgroundColor: theme.colors.separator,
-              }}
-            />
-            <View style={styles.actionList}>
-              {spec.actions.map((action) => (
-                <Button
-                  key={action.label}
-                  label={action.label}
-                  variant={action.destructive ? "destructive" : "secondary"}
-                  onPress={action.onPress}
-                  fullWidth={false}
-                  style={styles.listAction}
-                />
-              ))}
-            </View>
+                {spec.message ? (
+                  <Txt variant="subhead" color="textSecondary" center>
+                    {spec.message}
+                  </Txt>
+                ) : null}
+              </View>
+              <View
+                style={{
+                  height: theme.platform.hairlineWidth,
+                  backgroundColor: theme.colors.separator,
+                }}
+              />
+              <View style={styles.actionList}>
+                {spec.actions.map((action) => (
+                  <Button
+                    key={action.label}
+                    label={action.label}
+                    variant={action.destructive ? "destructive" : "secondary"}
+                    onPress={action.onPress}
+                    fullWidth={false}
+                    style={styles.listAction}
+                  />
+                ))}
+              </View>
+            </ScrollView>
             <View
               style={{
                 height: theme.platform.hairlineWidth,
@@ -141,14 +143,16 @@ export function ConfirmDialog({
       <View style={[styles.scrim, { backgroundColor: theme.colors.scrim }]}>
         <View style={styles.wrap} pointerEvents="box-none">
           <Card padded={false} style={styles.dialog}>
-            <View style={styles.body}>
-              <Txt variant="headline" center>
-                {spec.title}
-              </Txt>
-              <Txt variant="subhead" color="textSecondary" center>
-                {spec.message}
-              </Txt>
-            </View>
+            <ScrollView style={styles.scrollBody} bounces={false}>
+              <View style={styles.body}>
+                <Txt variant="headline" center>
+                  {spec.title}
+                </Txt>
+                <Txt variant="subhead" color="textSecondary" center>
+                  {spec.message}
+                </Txt>
+              </View>
+            </ScrollView>
             <View
               style={{
                 height: theme.platform.hairlineWidth,
@@ -195,8 +199,13 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     padding: 24,
   },
-  wrap: { width: "100%", maxWidth: 400 },
-  dialog: { overflow: "hidden" },
+  // The wrap and dialog take the scrim's height as a ceiling and the body
+  // absorbs the squeeze, scrolling when it must: without a bound, a short
+  // viewport centred the whole dialog past both edges and the actions —
+  // outside the scroll, always on screen — were unreachable.
+  wrap: { width: "100%", maxWidth: 400, maxHeight: "100%", flexShrink: 1 },
+  dialog: { width: "100%", overflow: "hidden", maxHeight: "100%", flexShrink: 1 },
+  scrollBody: { flexShrink: 1 },
   body: { padding: 24, gap: 8 },
   actions: { flexDirection: "row", flexWrap: "wrap", padding: 12 },
   action: { marginLeft: 8 },

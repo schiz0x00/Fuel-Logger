@@ -31,10 +31,8 @@ import { useTheme } from "@/theme";
  */
 
 export interface Point {
-  /** X position: an index into the array, or a timestamp. */
-  x: number;
   y: number | null;
-  /** Optional explicit label; falls back to the x value. */
+  /** Optional explicit label; falls back to the point's 1-based position. */
   label?: string;
 }
 
@@ -317,11 +315,19 @@ export function LineChart({
         onResponderTerminate={clearScrub}
       >
       {activePoint && active !== null ? (
-        <View style={styles.tooltip} pointerEvents="none">
-          <Text style={[theme.type.micro, { color: theme.colors.text }]}>
-            {activePoint.label ?? `#${active + 1}`}
+        // The tooltip surface is the text role and its text is the
+        // background role — an inverted pair, so the two stay opposite in
+        // both schemes. The scrub readout is the one thing this chart
+        // exists to show; a theme surface with theme text on a fixed dark
+        // scrim read dark-on-black in light mode.
+        <View
+          style={[styles.tooltip, { backgroundColor: theme.colors.text }]}
+          pointerEvents="none"
+        >
+          <Text style={[theme.type.micro, { color: theme.colors.background }]}>
+            {activePoint.label ?? `#${formatNumber(active + 1)}`}
           </Text>
-          <Text style={[theme.type.footnote, { color: color }]}>
+          <Text style={[theme.type.footnote, { color: theme.colors.background }]}>
             {activePoint.y === null ? "—" : withUnit(format, activePoint.y, unit)}
           </Text>
         </View>
@@ -569,11 +575,14 @@ export function BarChart({
       accessibilityLabel={`Bar chart, ${formatNumber(data.length)} bars, largest ${format(max)}.`}
     >
       {activeDatum ? (
-        <View style={styles.tooltip} pointerEvents="none">
-          <Text style={[theme.type.micro, { color: theme.colors.text }]}>
+        <View
+          style={[styles.tooltip, { backgroundColor: theme.colors.text }]}
+          pointerEvents="none"
+        >
+          <Text style={[theme.type.micro, { color: theme.colors.background }]}>
             {activeDatum.label}
           </Text>
-          <Text style={[theme.type.footnote, { color: color }]}>
+          <Text style={[theme.type.footnote, { color: theme.colors.background }]}>
             {format(activeDatum.value)}
           </Text>
         </View>
@@ -761,6 +770,8 @@ const styles = StyleSheet.create({
   },
   headerText: { flex: 1, gap: 2 },
   emptyChart: { height: 180, justifyContent: "center" },
+  // No surface here: the colour is the inverted theme pair applied at the
+  // render site, where the theme is in scope.
   tooltip: {
     position: "absolute",
     top: 0,
@@ -768,7 +779,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 8,
-    backgroundColor: "rgba(0,0,0,0.72)",
     gap: 1,
     zIndex: 10,
   },

@@ -27,6 +27,7 @@ import Swipeable, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Segmented } from "@/components/charts";
+import { sym } from "@/components/form";
 import { FloatingLayer, useScreenInsets } from "@/components/layout";
 import {
   Button,
@@ -52,10 +53,12 @@ import {
   byWorstEconomy,
   fillUpCountLabel,
   fillUpsShownLabel,
+  historyPrefsToWriteAfterRetry,
   isOdometerResetReading,
   isSuspiciousReading,
   loadedPreferencesToApply,
   otherEconomyChangesOnDelete,
+  shouldWriteHistoryPrefs,
 } from "@/utils/displayRules";
 import { confirmDestructive, showAlert } from "@/utils/confirm";
 import { shareCsv } from "@/utils/exportCsv";
@@ -246,24 +249,10 @@ function parsePrefs(raw: unknown): HistoryPrefs {
 
 // ─── Platform constants ─────────────────────────────────────────────────────
 
-const IS_IOS = Platform.OS === "ios";
 const IS_WEB = Platform.OS === "web";
 
 /** The search field row: 40pt of field plus 6pt of breathing room either side. */
 const SEARCH_HEIGHT = 52;
-
-/**
- * The icon for a glyph, named for both platforms.
- *
- * `Icon` chooses the glyph *set* by platform but takes the name verbatim, and
- * `@expo/vector-icons` renders a literal "?" for a name its glyph map does not
- * have. Most SF Symbol names are not in Feather — `magnifyingglass`, `checkmark`,
- * `line.3.horizontal.decrease.circle` all fall through — so naming both here is
- * the only way to keep Android and web from rendering a row of question marks.
- */
-function iconName(sf: string, feather: string): string {
-  return IS_IOS ? sf : feather;
-}
 
 // ─── Screen ─────────────────────────────────────────────────────────────────
 
@@ -276,7 +265,6 @@ export default function HistoryScreen() {
   const { format: formatMoney, code: currencyCode } = useMoney();
 
   const [prefs, setPrefs] = useState<HistoryPrefs>(DEFAULT_PREFS);
-  const [prefsLoaded, setPrefsLoaded] = useState(false);
   const [query, setQuery] = useState("");
   const [sortSheet, setSortSheet] = useState(false);
   const [filterSheet, setFilterSheet] = useState(false);
@@ -297,15 +285,25 @@ export default function HistoryScreen() {
   // current value, which must not count as a touch at all.
   const prefsTouchedRef = useRef<ReadonlySet<keyof HistoryPrefs>>(new Set());
   const prefsRef = useRef<HistoryPrefs>(DEFAULT_PREFS);
+  // Which way the saved-preferences read went. Refs, read by the write
+  // effect when `prefs` changes: the effect is what must stay shut after a
+  // failed read, and a ref records that outcome without itself triggering
+  // a write the way a "loaded" flag flipping true used to. A change made
+  // after a failure retries the read (see `commitPrefs`) rather than
+  // opening the gate itself, so only a load — initial or retry — that
+  // actually succeeded sets `prefsLoadSucceededRef`.
+  const prefsLoadSucceededRef = useRef(false);
+  const prefsLoadFailedRef = useRef(false);
 
   // Read the saved sort/filter once, then mirror every change back. The write
-  // is gated on the read having landed so a cold start cannot overwrite the
-  // user's choices with the defaults.
+  // is gated by `shouldWriteHistoryPrefs` so a cold start — or a failed read —
+  // cannot overwrite the user's choices with the defaults.
   useEffect(() => {
     let cancelled = false;
-    loadJSON<HistoryPrefs>(PREFS_KEY, parsePrefs, DEFAULT_PREFS)
-      .then((loaded) => {
+    loadJSON<HistoryPrefs>(PREFS_KEY, parsePrefs, DEFAULT_PREFS).then(
+      (loaded) => {
         if (cancelled) return;
+        prefsLoadSucceededRef.current = true;
         const merged = loadedPreferencesToApply(
           loaded,
           prefsRef.current,
@@ -313,30 +311,31 @@ export default function HistoryScreen() {
         );
         prefsRef.current = merged;
         setPrefs(merged);
-      })
-      .then(
-        () => {
-          if (!cancelled) setPrefsLoaded(true);
-        },
-        // A failed read must still release the write gate. Chaining only
-        // `.then` skipped this step, so `prefsLoaded` stayed false for the
-        // life of the screen: the user's sort and filter choices were never
-        // written, and the rejection surfaced as an unhandled promise error.
-        // The preferences are a convenience, not the user's data, so
-        // defaulting them and carrying on is the right recovery.
-        () => {
-          if (!cancelled) setPrefsLoaded(true);
-        },
-      );
+      },
+      // A failed read records only that it failed. Opening the write gate
+      // here would persist the defaults over the saved choices the read
+      // never delivered, so the gate stays shut until a load succeeds
+      // (see `shouldWriteHistoryPrefs`) — a later user change retries the
+      // read first instead of opening it (see `commitPrefs`).
+      () => {
+        if (!cancelled) prefsLoadFailedRef.current = true;
+      },
+    );
     return () => {
       cancelled = true;
     };
   }, []);
 
   useEffect(() => {
-    if (!prefsLoaded) return;
+    if (
+      !shouldWriteHistoryPrefs({
+        loadSucceeded: prefsLoadSucceededRef.current,
+      })
+    ) {
+      return;
+    }
     queueWrite(PREFS_KEY, prefs);
-  }, [prefs, prefsLoaded]);
+  }, [prefs]);
 
   const { sort, grade, fill } = prefs;
 
@@ -359,6 +358,33 @@ export default function HistoryScreen() {
     prefsTouchedRef.current = touched;
     prefsRef.current = next;
     setPrefs(next);
+    // A change after a failed load must not be written as-is: `next` carries
+    // defaults for the fields the user did not touch, whose saved choices
+    // are still unread in storage. So the change retries the load first.
+    // A successful retry merges per field — touched fields keep the user's
+    // value, untouched ones take the saved value — and only that merged
+    // result is written, by marking the load succeeded so the write effect
+    // above lets it through. A failed retry writes nothing: the change
+    // stays in memory for the session, and the next change retries again.
+    if (prefsLoadFailedRef.current && !prefsLoadSucceededRef.current) {
+      loadJSON<HistoryPrefs>(PREFS_KEY, parsePrefs, DEFAULT_PREFS).then(
+        (loaded) => {
+          const merged = historyPrefsToWriteAfterRetry({
+            retryLoaded: loaded,
+            current: prefsRef.current,
+            touchedFields: prefsTouchedRef.current,
+          });
+          if (merged === null) return;
+          prefsLoadSucceededRef.current = true;
+          prefsLoadFailedRef.current = false;
+          prefsRef.current = merged;
+          setPrefs(merged);
+        },
+        () => {
+          prefsLoadFailedRef.current = true;
+        },
+      );
+    }
   }, []);
 
   const setSort = useCallback(
@@ -794,7 +820,7 @@ export default function HistoryScreen() {
       if (!activeVehicle) {
         return (
           <EmptyState
-            icon={iconName("gearshape", "settings")}
+            icon={sym("gearshape", "settings")}
             title="No vehicle selected"
             message="Choose a vehicle and its fill-up history will appear here."
             action={
@@ -825,7 +851,7 @@ export default function HistoryScreen() {
       if (fill !== "all") reasons.push(fill === "full" ? "full tanks" : "partial fills");
       return (
         <EmptyState
-          icon={iconName("magnifyingglass", "search")}
+          icon={sym("magnifyingglass", "search")}
           title="No matching fill-ups"
           message={`Nothing in ${activeVehicle?.name ?? "this vehicle"}'s history matches ${reasons.join(
             " · ",
@@ -858,9 +884,12 @@ export default function HistoryScreen() {
         for a large title is not a large title, and on the native-tab path the
         header is not even a react-navigation screen, so a JS bar here would
         stack a second navigation bar on top of the real one. This screen
-        contributes content only; `app/(tabs)/_layout.tsx` configures the
-        header, which owns the top inset; `useScreenInsets` says what is left
-        for the list to clear on whichever tab bar the platform is using.
+        contributes content only. On the classic tab path
+        `app/(tabs)/_layout.tsx` configures the header, which owns the top
+        inset; on the native-tab path there is no JS header to own it, so
+        `useScreenInsets` reports the safe-area top instead. Either way it
+        says what is left for the list to clear on whichever tab bar the
+        platform is using.
       */}
       <View style={[styles.screen, { paddingTop: scrollTop }]}>
         <SectionList
@@ -995,7 +1024,7 @@ const SearchField = React.memo(function SearchField({
           },
         ]}
       >
-        <Icon name={iconName("magnifyingglass", "search")} size={15} color={theme.colors.textTertiary} />
+        <Icon name={sym("magnifyingglass", "search")} size={15} color={theme.colors.textTertiary} />
         <TextInput
           value={value}
           onChangeText={onChange}
@@ -1026,7 +1055,7 @@ const SearchField = React.memo(function SearchField({
               justifyContent: "center",
             }}
           >
-            <Icon name={iconName("xmark.circle.fill", "x-circle")} size={16} color={theme.colors.textTertiary} />
+            <Icon name={sym("xmark.circle.fill", "x-circle")} size={16} color={theme.colors.textTertiary} />
           </Pressable>
         ) : null}
       </View>
@@ -1150,13 +1179,13 @@ const Toolbar = React.memo(function Toolbar({
         </Txt>
         <View style={styles.toolbarActions}>
           <ToolbarButton
-            icon={iconName("arrow.up.arrow.down", "list")}
+            icon={sym("arrow.up.arrow.down", "list")}
             label={sortLabel}
             hint="Changes the order of the list"
             onPress={onOpenSort}
           />
           <ToolbarButton
-            icon={iconName("line.3.horizontal.decrease.circle", "sliders")}
+            icon={sym("line.3.horizontal.decrease.circle", "sliders")}
             label={gradeLabel ?? "Filter"}
             hint="Filters by fuel grade and by full or partial fill"
             selected={gradeLabel !== null || fill !== "all"}
@@ -1165,8 +1194,8 @@ const Toolbar = React.memo(function Toolbar({
           <ToolbarButton
             icon={
               exporting
-                ? iconName("arrow.triangle.2.circlepath", "refresh-cw")
-                : iconName("square.and.arrow.up", "share-2")
+                ? sym("arrow.triangle.2.circlepath", "refresh-cw")
+                : sym("square.and.arrow.up", "share-2")
             }
             label={exporting ? "Exporting…" : "CSV"}
             hint={`Exports the ${fillUpCountLabel(count)} currently shown as a CSV file`}
@@ -1197,7 +1226,7 @@ const ActiveFilterBar = React.memo(function ActiveFilterBar({
   const theme = useTheme();
   return (
     <View style={styles.filterBar}>
-      <Icon name={iconName("line.3.horizontal.decrease.circle", "sliders")} size={15} color={theme.colors.textTertiary} />
+      <Icon name={sym("line.3.horizontal.decrease.circle", "sliders")} size={15} color={theme.colors.textTertiary} />
       <Txt variant="caption" color="textSecondary" style={styles.filterBarText}>
         Showing a filtered selection
       </Txt>
@@ -1353,7 +1382,7 @@ function renderSwipeActions(
       <View style={styles.swipeActions}>
         <SwipeAction
           label="Edit"
-          icon={iconName("pencil", "edit-2")}
+          icon={sym("pencil", "edit-2")}
           background="primary"
           onPress={() => {
             methods.close();
@@ -1547,7 +1576,7 @@ const SortSheet = React.memo(function SortSheet({
               trailing={
                 selected ? (
                   <View accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-                    <Icon name={iconName("checkmark", "check")} size={18} color={theme.colors.primary} />
+                    <Icon name={sym("checkmark", "check")} size={18} color={theme.colors.primary} />
                   </View>
                 ) : undefined
               }
@@ -1606,7 +1635,7 @@ const FilterSheet = React.memo(function FilterSheet({
           trailing={
             grade === "all" ? (
               <View accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-                <Icon name={iconName("checkmark", "check")} size={18} color={theme.colors.primary} />
+                <Icon name={sym("checkmark", "check")} size={18} color={theme.colors.primary} />
               </View>
             ) : undefined
           }
@@ -1624,7 +1653,7 @@ const FilterSheet = React.memo(function FilterSheet({
               trailing={
                 grade === option.key ? (
                   <View accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-                    <Icon name={iconName("checkmark", "check")} size={18} color={theme.colors.primary} />
+                    <Icon name={sym("checkmark", "check")} size={18} color={theme.colors.primary} />
                   </View>
                 ) : undefined
               }

@@ -23,6 +23,7 @@ import { convertDistance, distanceLabel, type UnitSystem } from "@/utils/units";
 import { formatNumber, parseLocalizedNumber, sameNumber } from "@/utils/localeNumber";
 import { confirmDestructive } from "@/utils/confirm";
 import { useDismiss } from "@/hooks/useDismiss";
+import { isMissingRouteId } from "@/utils/routeParams";
 import { formatDecimal, formatPlain } from "@/utils/intl";
 import { deriveChain } from "@/utils/analytics";
 import { moneySeed, storedMoneyValue } from "@/utils/formRules";
@@ -65,9 +66,10 @@ function PresetChip({ label, selected, onPress }: { label: string; selected: boo
         styles.chip,
         {
           borderRadius: theme.radius.pill,
-          // The full token, not a token minus something: Touchable sets
-          // hitSlop to 0 on Android, so a chip that is 8pt short of 48dp has
-          // no backstop and simply is not a legal touch target there.
+          // The full token, not a token minus something: the visual target
+          // stays at the platform minimum even though theme.hitSlop adds
+          // 8pt each side, so small text never has to rely on the slop to
+          // be tappable.
           minHeight: theme.platform.minTouch,
           backgroundColor: selected ? theme.colors.selected : theme.colors.fill,
           borderColor: selected ? theme.colors.primary : theme.colors.border,
@@ -481,7 +483,7 @@ function TripForm({ trip }: { trip: Trip | null }) {
               suffix={moneyLabel(code)}
               value={costInput}
               onChangeText={setCostInput}
-              placeholder="142.50"
+              placeholder={formatNumber(142.5, 2)}
               numeric
               error={(attempted || touched.cost) ? costError : null}
               onBlur={() => setTouched((t) => ({ ...t, cost: true }))}
@@ -564,8 +566,7 @@ export default function TripScreen() {
   // A present-but-unknown id is not "no id": resolving it to null would open
   // a New Trip form, and saving would create a trip the user believed they
   // were editing. Only an absent id opens the create form.
-  const missing =
-    !loading && typeof id === "string" && id !== "" && effectiveTrip === null;
+  const missing = !loading && isMissingRouteId(id, effectiveTrip);
 
   return (
     <>

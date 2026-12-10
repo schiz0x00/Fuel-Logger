@@ -552,6 +552,40 @@ test("a chain ending in a partial captions the measured figure as the last full 
   );
 });
 
+test("a chain ending in a reset-closing full tank captions the older figure as last measured, not last full tank", () => {
+  // The reset-closing tank is the newest full tank and has no figure of its
+  // own, so the headline scans back to the tank before it. Captioning that
+  // figure as the last full tank's attributes it to a tank that never
+  // measured — the dashboard caption said the same, so both move together.
+  const chain = deriveChain(
+    [
+      f({ odometer: 1000, date: "2026-01-01" }),
+      f({ odometer: 1300, date: "2026-01-15" }),
+      f({ odometer: 100, date: "2026-01-20" }),
+    ],
+    "imperial",
+  );
+  const summary = buildWidgetSummary({
+    chain,
+    unitSystem: "imperial",
+    currency: "USD",
+    activeVehicle: { name: "Roadster" },
+    now: NOW,
+  });
+  assert.equal(summary.headlineValue, oneDp.format(30));
+  assert.equal(summary.headlineCaption, "Last measured economy");
+  assert.ok(
+    summary.accessibilityLabel.includes(
+      `Last measured economy ${oneDp.format(30)} mpg`,
+    ),
+    summary.accessibilityLabel,
+  );
+  assert.ok(
+    !summary.accessibilityLabel.includes("Last full tank economy"),
+    summary.accessibilityLabel,
+  );
+});
+
 test("a forecast due later today is due about now, not a date that is already today", () => {
   // Intervals of 13, 13 and 14 days average 13.3 days (the forecast rounds
   // to one decimal), so the projected instant is 10 Feb + 13.3 days — the

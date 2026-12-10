@@ -764,8 +764,9 @@ function detectDateOrder(
   if (sawMdyEvidence) return { order: "mdy", assumed: false };
   if (sawNonYearFirst) {
     // Every date was readable both ways (`02/03/2026`), so the order is an
-    // assumption and the summary says so. The fallback unit system is the
-    // only signal left: a metric file is overwhelmingly likely to be
+    // assumption and the summary says so. The caller passes the unit system
+    // the file itself states when it states one, and the device fallback
+    // only when it does not: a metric file is overwhelmingly likely to be
     // day-first, an imperial one month-first.
     return {
       order: fallbackUnitSystem === "metric" ? "dmy" : "mdy",
@@ -1075,14 +1076,18 @@ function parseFuelCsvInner(
     return padded;
   });
 
+  const headerDistance = headerDistanceSystem(analysis, headerRow);
+  const headerVolume = headerVolumeSystem(analysis, headerRow);
+
+  // The file's own stated units outrank the device fallback for the date
+  // guess too: a metric file read on an imperial device would otherwise
+  // have every ambiguous date read month-first, even though the headers
+  // already said which convention the file was written in.
   const { order: dateOrder, assumed: dateOrderAssumed } = detectDateOrder(
     dataRows,
     dateColumn,
-    options.fallbackUnitSystem,
+    headerDistance ?? options.fallbackUnitSystem,
   );
-
-  const headerDistance = headerDistanceSystem(analysis, headerRow);
-  const headerVolume = headerVolumeSystem(analysis, headerRow);
   // Header-stated units are file information even before any row is read: a
   // file whose headers say `(km)`/`(litres)` stated its units, and reporting
   // "fallback" would tell the user the device guessed when it did not. The
@@ -1206,10 +1211,6 @@ function parseFuelCsvInner(
     const odometer = numberFor(row, "odometer");
     if (odometer === null) {
       reject("odometer: not a valid number");
-      return;
-    }
-    if (odometer < 0) {
-      reject("odometer: must be at least 0");
       return;
     }
 

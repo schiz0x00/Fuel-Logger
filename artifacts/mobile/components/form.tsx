@@ -490,6 +490,11 @@ export function StackedField({
   suffix?: string;
 }) {
   const theme = useTheme();
+  const hasError = typeof error === "string" && error !== "";
+  // The input carries its error when there is one, the way Field does: a
+  // screen-reader user who lands on the field hears why the save was refused,
+  // not the hint the error replaced on screen.
+  const spokenHint = hasError && error ? error : hint;
   const hasSuffix = typeof suffix === "string" && suffix !== "";
   // The visible label carries the suffix, so the spoken one must too —
   // otherwise VoiceOver reads "COST" and never says which currency. Omitting
@@ -524,21 +529,21 @@ export function StackedField({
         returnKeyType={nextRef ? "next" : "done"}
         onSubmitEditing={() => nextRef?.current?.focus()}
         accessibilityLabel={spokenLabel}
-        accessibilityHint={hint}
+        accessibilityHint={spokenHint}
         style={[
           styles.stackedInput,
           multiline === true ? styles.inputMultiline : null,
           {
             minHeight: theme.platform.minTouch,
             backgroundColor: theme.colors.input,
-            borderColor: error ? theme.colors.bad : theme.colors.border,
+            borderColor: hasError ? theme.colors.bad : theme.colors.border,
             borderRadius: theme.platform.controlRadius,
             color: theme.colors.inputText,
           },
         ]}
         selectionColor={theme.colors.primary}
       />
-      {error !== undefined && error !== null ? (
+      {hasError ? (
         <View style={styles.inlineError} accessibilityLiveRegion="polite">
           <Glyph
             name={sym("exclamationmark.circle.fill", "alert-circle")}

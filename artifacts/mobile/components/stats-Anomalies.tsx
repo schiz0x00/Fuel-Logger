@@ -95,7 +95,7 @@ function AnomaliesImpl({
           <Text
             style={[theme.type.caption, { color: theme.colors.textTertiary, marginTop: 8 }]}
           >
-            and {hidden} more in this range
+            and {number(hidden)} more in this range
           </Text>
         ) : null}
       </View>

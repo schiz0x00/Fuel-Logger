@@ -1,5 +1,6 @@
 import type { FillUp, FuelGrade } from "@/types";
 import {
+  bestTrustedEfficiency,
   convertPricePerUnit,
   deriveChain,
   trustedAverageEfficiency,
@@ -39,12 +40,6 @@ export function soleGradeForStation(
 }
 
 /**
- * Whether a non-empty tank-size input must block the save. Empty is allowed
- * (no tank size), but garbage is not "empty": parseLocalizedNumber returns
- * null for both, and treating garbage as empty silently erased a stored
- * tank size.
- */
-/**
  * How a stored tank size must be seeded into the vehicle form, and the value
  * that seed actually represents.
  *
@@ -62,6 +57,12 @@ export function tankSizeSeed(value: number): { digits: number; value: number } {
   return { digits, value: Math.round(value * scale) / scale };
 }
 
+/**
+ * Whether a non-empty tank-size input must block the save. Empty is allowed
+ * (no tank size), but garbage is not "empty": parseLocalizedNumber returns
+ * null for both, and treating garbage as empty silently erased a stored
+ * tank size.
+ */
 export function tankSizeInputInvalid(raw: string): boolean {
   if (raw.trim() === "") return false;
   const parsed = parseLocalizedNumber(raw);
@@ -82,11 +83,6 @@ export function maintenanceDateError(raw: string): string | null {
 }
 
 /**
- * "Every (months)" is a count of months. A fractional count would schedule
- * the next service mid-month, so only whole months of at least 1 are valid.
- * Blank stays valid: it means no calendar trigger.
- */
-/**
  * The preview's personal best and "your usual" over the fill-ups before the
  * one being logged.
  *
@@ -103,18 +99,8 @@ export function previewBestAndUsual(
   higher: boolean,
   unitSystem: UnitSystem,
 ): { bestBefore: number | null; averageBefore: number | null } {
-  let bestBefore: number | null = null;
-  for (const entry of pool) {
-    if (entry.isAnomaly || entry.efficiency === null) continue;
-    if (
-      bestBefore === null ||
-      (higher ? entry.efficiency > bestBefore : entry.efficiency < bestBefore)
-    ) {
-      bestBefore = entry.efficiency;
-    }
-  }
   return {
-    bestBefore,
+    bestBefore: bestTrustedEfficiency(pool, higher),
     averageBefore: trustedAverageEfficiency([...pool], unitSystem),
   };
 }
@@ -265,21 +251,11 @@ export function splitChainAtPosition(
  * The best trusted economy among these entries — the personal best a new
  * preview figure has to beat. Flagged intervals are skipped, for the same
  * reason `previewBestAndUsual` skips them: a missed fill-up's figure is a
- * record no real tank could beat.
+ * record no real tank could beat. The definition lives in
+ * `utils/analytics.ts` (`trustedBestEconomy`), so the form, the card and
+ * the dashboard cannot each keep a copy that drifts apart.
  */
-export function bestTrustedEfficiency(
-  entries: readonly DerivedFillUp[],
-  higher: boolean,
-): number | null {
-  let best: number | null = null;
-  for (const entry of entries) {
-    if (entry.isAnomaly || entry.efficiency === null) continue;
-    if (best === null || (higher ? entry.efficiency > best : entry.efficiency < best)) {
-      best = entry.efficiency;
-    }
-  }
-  return best;
-}
+export { bestTrustedEfficiency };
 
 /**
  * Whether the fill-up being saved is a personal best, judged against the
@@ -454,6 +430,11 @@ export function resolveStoredFillUpNumbers(args: {
   };
 }
 
+/**
+ * "Every (months)" is a count of months. A fractional count would schedule
+ * the next service mid-month, so only whole months of at least 1 are valid.
+ * Blank stays valid: it means no calendar trigger.
+ */
 export function intervalMonthsError(raw: string): string | null {
   if (raw.trim() === "") return null;
   const months = parseLocalizedNumber(raw);

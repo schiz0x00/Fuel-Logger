@@ -411,9 +411,50 @@ test("the fuel level is known once there is a full tank and a measured interval"
      f({ odometer: 300, volume: 12, date: "2026-01-15" })],
     "imperial",
   );
-  const forecast = computeForecast(chain, Date.parse("2026-01-20"), 12);
+  // Read on the day of the fill: nothing has been driven since.
+  const forecast = computeForecast(chain, new Date(2026, 0, 15, 12).getTime(), 12);
   assert.equal(forecast.fuelLevel, 1, "the tank was just filled");
   assert.equal(forecast.rangeRemaining, 300, "300 miles of range");
+});
+
+test("the fuel level is today's, not the last reading's", () => {
+  // The card said "about 100% of the tank left" four days after a fill-up,
+  // beside a countdown to the next one: the level was the level at the
+  // last odometer reading. 300 miles in 15 days is 20 miles a day; five
+  // days on that is 100 miles, 4 gallons at 25 mpg, leaving 8 of 12.
+  const chain = deriveChain(
+    [f({ odometer: 0, volume: 12, date: "2026-01-01" }),
+     f({ odometer: 300, volume: 12, date: "2026-01-16" })],
+    "imperial",
+  );
+  const forecast = computeForecast(chain, new Date(2026, 0, 21, 12).getTime(), 12);
+  assert.ok(Math.abs((forecast.fuelLevel ?? 0) - 8 / 12) < 1e-9, String(forecast.fuelLevel));
+  assert.ok(Math.abs((forecast.rangeRemaining ?? 0) - 200) < 1e-6, String(forecast.rangeRemaining));
+});
+
+test("a history left unlogged past empty reports no fuel level, not 0%", () => {
+  // Sixty days at 20 miles a day is four tanks' worth: the car has been
+  // refuelled without a record, or parked. Either way the level is
+  // unknown, and a confident "0% left" would be a guess.
+  const chain = deriveChain(
+    [f({ odometer: 0, volume: 12, date: "2026-01-01" }),
+     f({ odometer: 300, volume: 12, date: "2026-01-16" })],
+    "imperial",
+  );
+  const forecast = computeForecast(chain, new Date(2026, 2, 17, 12).getTime(), 12);
+  assert.equal(forecast.fuelLevel, null);
+  assert.equal(forecast.rangeRemaining, null);
+});
+
+test("a future-dated last reading is not projected backwards", () => {
+  // Nothing has been driven since a reading that has not happened yet.
+  const chain = deriveChain(
+    [f({ odometer: 0, volume: 12, date: "2026-01-01" }),
+     f({ odometer: 300, volume: 12, date: "2026-01-16" })],
+    "imperial",
+  );
+  const forecast = computeForecast(chain, new Date(2026, 0, 10, 12).getTime(), 12);
+  assert.equal(forecast.fuelLevel, 1);
 });
 
 test("a partial fill-up changes the fuel level", () => {
@@ -425,7 +466,8 @@ test("a partial fill-up changes the fuel level", () => {
      f({ odometer: 450, volume: 5, isPartial: true, date: "2026-01-20" })],
     "imperial",
   );
-  const forecast = computeForecast(chain, Date.parse("2026-01-21"), 12);
+  // Read on the day of the top-up, so nothing has been driven since it.
+  const forecast = computeForecast(chain, new Date(2026, 0, 20, 12).getTime(), 12);
   assert.ok(forecast.fuelLevel !== null);
   assert.ok(
     Math.abs((forecast.fuelLevel ?? 0) - 11 / 12) < 1e-9,

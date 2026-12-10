@@ -98,6 +98,11 @@ which imports no React, no storage and no context. See
     remainder) there is no fuel level rather than a confident 0%. Its
     confidence counts measured intervals — trustworthy full-tank readings
     — not fill-ups of any kind.
+    The fuel level is today's, not the last reading's: the level at the
+    last odometer reading, less the fuel for the distance the history's
+    daily pace says has been driven in the whole calendar days since. A
+    history left unlogged until that projection runs past empty has no
+    fuel level either.
 19. **A removed storage key cannot be written back by an older queued
     write.** Removing a key bumps its write generation, so a write already
     handed to the queue before the removal is dropped instead of

@@ -1,1 +1,0 @@
-- [Babel core override breaks bundle](babel-core-override.md) — never pin @babel/core in pnpm overrides; kills react-native-worklets @babel/generator resolution and crashes Metro.

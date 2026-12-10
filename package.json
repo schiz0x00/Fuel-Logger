@@ -1,19 +1,24 @@
 {
-  "name": "workspace",
-  "version": "0.0.0",
+  "name": "fuel-logger",
+  "version": "1.0.0",
+  "description": "A private, offline fuel and vehicle-cost tracker for iOS, Android and the web.",
   "license": "MIT",
+  "private": true,
+  "packageManager": "pnpm@12.14.0",
   "scripts": {
     "preinstall": "sh -c 'rm -f package-lock.json yarn.lock; case \"$npm_config_user_agent\" in pnpm/*) ;; *) echo \"Use pnpm instead\" >&2; exit 1 ;; esac'",
-    "build": "pnpm run typecheck && pnpm -r --filter \"!@workspace/mobile\" --if-present run build",
-    "build:mobile": "pnpm --filter @workspace/mobile run build",
-    "typecheck:libs": "tsc --build",
-    "typecheck": "pnpm run typecheck:libs && pnpm -r --filter \"./artifacts/**\" --filter \"./scripts\" --if-present run typecheck",
-    "test": "cd artifacts/mobile && for f in tests/*.test.ts; do ../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json \"$f\" || exit 1; done",
-    "test:locales": "cd artifacts/mobile && fail=0; for env in 'LC_ALL=de_DE.UTF-8 TZ=America/New_York' 'LC_ALL=fa_IR.UTF-8 TZ=Asia/Tehran' 'LC_ALL=fr_FR.UTF-8 TZ=Pacific/Kiritimati'; do for f in tests/*.test.ts; do env $env ../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json \"$f\" > /tmp/fuel-logger-locale-test.log 2>&1 || { fail=1; echo \"FAILED under $env: $f\"; grep -A3 '^  FAIL' /tmp/fuel-logger-locale-test.log; }; done; done; [ $fail -eq 0 ] && echo 'every test file passes under every locale and zone'; exit $fail",
+    "dev": "pnpm --filter @workspace/mobile run dev",
+    "start": "pnpm --filter @workspace/mobile run start",
+    "typecheck": "pnpm -r --if-present run typecheck",
+    "test": "cd apps/mobile && for f in tests/*.test.ts; do ../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json \"$f\" || exit 1; done",
+    "test:locales": "cd apps/mobile && fail=0; for env in 'LC_ALL=de_DE.UTF-8 TZ=America/New_York' 'LC_ALL=fa_IR.UTF-8 TZ=Asia/Tehran' 'LC_ALL=fr_FR.UTF-8 TZ=Pacific/Kiritimati'; do for f in tests/*.test.ts; do env $env ../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json \"$f\" > /tmp/fuel-logger-locale-test.log 2>&1 || { fail=1; echo \"FAILED under $env: $f\"; grep -A3 '^  FAIL' /tmp/fuel-logger-locale-test.log; }; done; done; [ $fail -eq 0 ] && echo 'every test file passes under every locale and zone'; exit $fail",
     "verify": "pnpm run typecheck && pnpm run test",
-    "e2e": "pnpm --filter @workspace/mobile run e2e"
+    "lint": "pnpm --filter @workspace/mobile run lint",
+    "bundle:check": "pnpm --filter @workspace/mobile run bundle:check",
+    "e2e": "pnpm --filter @workspace/mobile run e2e",
+    "legal:docs": "pnpm --filter @workspace/mobile run legal:docs",
+    "mock-data": "pnpm --filter @workspace/scripts run mock-data"
   },
-  "private": true,
   "devDependencies": {
     "prettier": "^3.8.3",
     "typescript": "~5.9.3"

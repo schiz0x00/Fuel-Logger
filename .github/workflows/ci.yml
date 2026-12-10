@@ -1,9 +1,9 @@
 name: CI
 
-# The repository has a real habit of fixing defects with regression tests --
-# 52 commits of it -- and nothing was running those tests automatically. A
-# habit that is not enforced is a habit that ends the first time someone is in
-# a hurry. This workflow is the gate.
+# Every gate the project has, on every push and pull request. Nothing here
+# needs a simulator or a device: the domain layer is pure, so its tests run
+# in plain Node. Building installable apps is a separate workflow
+# (build.yml), run by hand or by a version tag.
 
 on:
   push:
@@ -11,32 +11,22 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   verify:
-    name: Typecheck, test and lint
+    name: Typecheck, test, lint and bundle
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 11
-
-      - name: Set up Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
 
       # `verify` is typecheck + every test file. The test runner is plain
       # Node, so there is no simulator and no device in this job.
@@ -58,11 +48,11 @@ jobs:
       # the lockfile and the release-age rule, so the gate could change
       # without the tree changing.
       - name: Check the Expo config and SDK versions
-        working-directory: artifacts/mobile
+        working-directory: apps/mobile
         run: pnpm exec expo-doctor
 
       - name: Lint
-        working-directory: artifacts/mobile
+        working-directory: apps/mobile
         run: pnpm run lint
 
       # docs/PRIVACY.md and docs/TERMS.md are generated from
@@ -72,12 +62,12 @@ jobs:
       - name: Generated legal documents are up to date
         run: |
           pnpm --filter @workspace/mobile run legal:docs
-          git diff --exit-code -- artifacts/mobile/docs/PRIVACY.md artifacts/mobile/docs/TERMS.md
+          git diff --exit-code -- docs/PRIVACY.md docs/TERMS.md
 
       # The React Compiler and Hermes reject some shapes that TypeScript,
       # ESLint and the Node tests all accept (an optional chain nested in a
       # `??` inside another `??` did exactly that). Only bundling finds
       # them, and a native build that cannot bundle cannot ship.
       - name: Bundle for Android and iOS
-        working-directory: artifacts/mobile
+        working-directory: apps/mobile
         run: pnpm run bundle:check

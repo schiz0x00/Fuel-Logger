@@ -19,6 +19,10 @@ export function efficiencyLabel(u: UnitSystem) {
 export function distanceFullLabel(u: UnitSystem) {
   return u === "imperial" ? "miles" : "kilometers";
 }
+/** The singular, for "per kilometer": the full label above is a plural. */
+export function distanceSingularLabel(u: UnitSystem) {
+  return u === "imperial" ? "mile" : "kilometer";
+}
 export function volumeFullLabel(u: UnitSystem) {
   return u === "imperial" ? "gallons" : "liters";
 }

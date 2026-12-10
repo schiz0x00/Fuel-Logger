@@ -30,7 +30,7 @@ code the dev server prints, or build a native binary with EAS.
 
 | Command | What it does |
 | --- | --- |
-| `pnpm run verify` | Typecheck (below), then run every test file. **This is the gate**, with lint, `expo-doctor` and `bundle:check` alongside it in CI. |
+| `pnpm run verify` | Typecheck (below), then run every test file. **This is the gate**, with lint, `expo-doctor` and `bundle:check` alongside it in CI, plus a legal-docs step that regenerates `docs/PRIVACY.md`/`TERMS.md` and fails if the committed copies differ. |
 | `pnpm run test` | The tests alone. |
 | `pnpm run typecheck` | `tsc --build` over the `lib/` projects, then the `typecheck` script of every `artifacts/` workspace and the `scripts` workspace that declares one — today the mobile app, `api-server`, `mockup-sandbox` and `scripts`. It does not typecheck the whole repo by magic: a workspace with no `typecheck` script is skipped (`--if-present`). |
 | `pnpm --filter @workspace/mobile run dev` | Start the Expo dev server for a development build (`expo-dev-client` is installed). |
@@ -73,6 +73,11 @@ cd artifacts/mobile
 ../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/pass2-forms.test.ts
 ../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/pass2-stats.test.ts
 ../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/pass2-tabs.test.ts
+../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/pass3-domain.test.ts
+../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/pass3-forms.test.ts
+../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/pass3-guards.test.ts
+../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/pass3-stats.test.ts
+../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/pass3-tabs.test.ts
 ../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/toolchain.test.ts
 ```
 
@@ -95,7 +100,7 @@ app for Android and iOS finds it.
 | File | What it covers |
 | --- | --- |
 | `tests/analytics.test.ts` | The fuel-economy mathematics: tank-to-tank accounting, unit conversion, calendar dates, CSV export, settings import. |
-| `tests/csvImport.test.ts` | The CSV reader: the app's own export round-trips exactly, delimiter and decimal-separator detection, calendar-safe dates, unit detection and conversion, sectioned files, and duplicate skipping. |
+| `tests/csvImport.test.ts` | The CSV reader: the app's own export round-trips at the precision it prints (the JSON backup, not the CSV, is the exact path), delimiter and decimal-separator detection, calendar-safe dates, unit detection and conversion, sectioned files, and duplicate skipping. |
 | `tests/data-fixes.test.ts` | The second-pass data-layer defects: bad optional fields, settings reconciliation, reminder timing, non-Latin-digit locales, backup validation, and vehicle-removal cleanup in `utils/settingsOps.ts`. |
 | `tests/domain-fixes.test.ts` | The second-pass domain defects: lifetime distance across resets, calendar-due reminders, trusted averages, grade and station prices, CO₂ factors, and locale unit guessing. |
 | `tests/form-primitives.test.ts` | That the shared form primitives live in `components/form.tsx` and no screen declares its own copy. |
@@ -117,6 +122,11 @@ app for Android and iOS finds it.
 | `tests/pass2-forms.test.ts` | The second audit, forms: an edit's predecessor pool by position, stored numbers written back untouched in the record's own unit, grade options and personal-best judgement against the whole history, and the preview's first-tank wording. |
 | `tests/pass2-stats.test.ts` | The second audit, stats: the dearest station shown at its real rank, station and grade labels pluralising and carrying the trend, and a flagged latest reading not ranked against the average. |
 | `tests/pass2-tabs.test.ts` | The second audit, tabs: counts formatted and pluralised so visible and spoken counts agree, and loaded History preferences not overwriting a choice already made. |
+| `tests/pass3-domain.test.ts` | The third pass, integrity of the whole, domain: one trusted definition of best economy, `FuelStats` carrying no dead fields and no second CO₂ total (`computeStats` takes no CO₂ factor — `totalCo2Kg` is the only CO₂ path), impossible calendar dates rejected instead of rolled over, one gallon factor for price and volume conversion, a CSV's ambiguous date order following the units the file states, and the lifetime caption's second-fill-up wording. |
+| `tests/pass3-forms.test.ts` | The third pass, forms: maintenance due copy (distance and calendar triggers, day thresholds, cost totals) and whether a route id is missing (`utils/routeParams.ts`). |
+| `tests/pass3-guards.test.ts` | The third pass, test guards themselves: the mock-data generator emitting the EUR its prices are modelled in (validated back through `parseBackup`), the CSV export rounding a four-decimal volume to its column's 3dp, and the Terms not presenting the in-app documents as third-party websites. |
+| `tests/pass3-stats.test.ts` | The third pass, stats: a priceless full tank plots as a gap rather than at 0, the plotted price average over priced entries only, and unpriced stations shown capped with the rest counted. |
+| `tests/pass3-tabs.test.ts` | The third pass, tabs: the three-way caption for the newest measured economy reading, and History preferences written only after a successful load (a change made after a failed load retries the load first and writes the merged result). |
 | `tests/toolchain.test.ts` | The pinned transitive dependencies still serve their parents: `@expo/plist` reading an Info.plist, `query-string` parsing as expo-router resolves it, `minimatch` expanding a brace pattern, and the Xcode project writer — plus every local plugin `app.json` names existing and exporting a function. |
 
 ## Architecture
@@ -254,6 +264,38 @@ These are the rules the app implements. Each is covered by a test.
     foreground.** Granting or revoking permission in OS settings is picked
     up on the next foregrounding — the permission state refreshes and the
     scheduling effect re-runs — not only at mount.
+21. **The newest measured economy figure is captioned by the tank it
+    belongs to.** `latestMeasuredEconomyCaption` compares the newest
+    measured entry with both the newest fill-up and the newest full tank:
+    its own figure is the last fill-up's, the newest full tank's figure
+    beside a newer partial is the last full tank's, and anything older —
+    a reset-closing or too-small newest full tank has no figure of its
+    own — is only the last measured economy. The dashboard hero and the
+    widget caption from the same helper.
+22. **"Best economy" has one trusted definition.** `trustedBestEconomy`
+    in `utils/analytics.ts` is the one population every copy reads — the
+    form preview, the lifetime card and the re-export in
+    `utils/formRules.ts` — and a history-flagged tank is never the
+    personal best in any of them. `computeStats` likewise carries no
+    dead best/worst/median fields and takes no CO₂ factor: `totalCo2Kg`
+    is the only CO₂ path.
+23. **Impossible calendar dates are rejected, not rolled over.**
+    `parseIsoDate` round-trips the components it parsed, so 30 February,
+    a thirteenth month or 29 February in a non-leap year read as no date
+    rather than as some other day.
+24. **A CSV's ambiguous date order follows the units the file states.**
+    When every date could be day-first or month-first, the distance unit
+    the file's own headers state decides before the device fallback is
+    consulted — a metric-stated file is read day-first on an imperial
+    device.
+25. **The theme preference is held by the app, not only asked of the
+    OS.** Choosing Light or Dark under Settings > Appearance used to be
+    applied only through `Appearance.setColorScheme`, which
+    react-native-web does not have, so on web the choice changed nothing.
+    `theme/index.ts` holds the preference itself (`setThemePreference`,
+    read by `useTheme` through `useSyncExternalStore`) and
+    `SettingsContext` sets it; native still makes the `Appearance` call
+    for system-drawn surfaces.
 
 ### Two rules about numbers in fields
 
@@ -275,8 +317,9 @@ remediation roadmap.
 The findings that were defects have been fixed, and a second audit pass
 over the fixes found and fixed a further set of defects at their twins and
 edges (recorded in the audit's Remediation status). A third pass — a full
-audit of the app as fixed, then of the app in use — is recorded there too,
-including the two findings from it that were deliberately not acted on. The roadmap items that
+audit of the app as fixed, then of the app in use, then of the integrity of
+the whole (pass 3 of 3) — is recorded there too, including the two findings
+from its first part that were deliberately not acted on. The roadmap items that
 were new features are deliberately not all built — see the roadmap's own
 "Deferred" section for what was left out and why.
 
@@ -297,9 +340,12 @@ than gaps in the work:
 Four items that used to be on this list are now built:
 
 - **CSV import (T-18)** — `utils/csvImport.ts` is a pure reader: it
-  round-trips the app's own export, detects the delimiter and each column's
-  decimal separator from the file itself, reads calendar dates without
-  constructing a `Date` (with day/month order detection), detects and
+  round-trips the app's own export at the precision the export prints (the
+  JSON backup is the exact path), detects the delimiter and decides the
+  file's decimal separator once per file, from evidence gathered across
+  every numeric cell, reads calendar dates without
+  constructing a `Date` (with day/month order detection, following the
+  units the file states when the dates are ambiguous), detects and
   converts units, and gives rows deterministic ids so a re-import skips
   duplicates instead of doubling the history. It also reads the sectioned,
   Fuelio-style files that carry several tables in one file. The import sheet
@@ -382,6 +428,12 @@ of having fixed the defects first.
 
 ## Things that look wrong but are not
 
+- **No Linux-only platform-binary overrides in `pnpm-workspace.yaml`.**
+  A leftover from the hosting template once stripped every non-Linux build
+  of esbuild, lightningcss, rollup and similar from the install, so a Mac
+  could not run the tests; the overrides were removed and the lockfile
+  regenerated. `.env` files of every profile are ignored across the whole
+  workspace.
 - **Runtime packages in `dependencies`.** They used to sit in
   `devDependencies`, which is also correct for Expo (Metro bundles from the
   app package); they moved because `expo prebuild` no longer rewrites

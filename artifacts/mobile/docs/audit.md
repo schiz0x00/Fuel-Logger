@@ -173,8 +173,9 @@ built, and are recorded under "Built since" below.
   hardware.
 - **T-18, CSV import — built.** `utils/csvImport.ts` is a pure reader
   (`parseCsvTable`, `parseFuelCsv`) that round-trips the app's own 20-column
-  export, detects the delimiter and each column's decimal separator from the
-  file itself rather than from the device locale, reads calendar dates
+  export at the precision it prints, detects the delimiter and decides the
+  file's decimal separator once per file, from evidence gathered across
+  every numeric cell, rather than from the device locale, reads calendar dates
   without constructing a `Date` (day/month order is detected from the file),
   detects and converts stated units, gives rows deterministic ids, and skips
   rows that duplicate the existing history or repeat within the file. It
@@ -531,6 +532,111 @@ pure helper behind it to pin.
 | R2 | Changing one History preference before the saved preferences finished loading discarded the whole load, and the write that followed persisted the defaults over the saved fields the user never touched; a tap re-selecting the current value also counted as a touch. Found by the same review | `pass2-tabs`: "preferences the user touched before the load landed are kept, not overwritten" (now per-field); "loaded preferences apply in full when the user touched nothing"; "loaded preferences change nothing when the user touched every field" |
 | R3 | "New personal best" for an edited or backdated fill-up was judged against the other readings as derived before the edit, but the next full tank's interval starts at this record, so the comparison could be against a number the save was about to change. Found by the same review | `pass2-forms`: "editing a middle tank's odometer so its successor improves past it does not claim a personal best"; "a genuinely best new tank still claims a personal best against the re-derived chain" |
 | — | The independent review of this pass looked for a further change that passes every gate but breaks the app, after the onboarding gate (E4) — the one such change this pass produced and reverted — and found none: the save paths, the chain split, the reminder and storage edges, the line chart's responder wrapper, the forecast and widget consumers, and the stats/settings batch were each checked and found sound | — |
+
+### Third pass - full audit, pass 3 of 3 (integrity of the whole)
+
+The last part of the third full audit re-read the app as a whole: one
+definition of "best economy" where rules had been copied, dead statistic
+fields and a second CO₂ total beside the one path, impossible dates and
+a CSV date order that ignored the units the file itself stated, screens
+captioning a scanned-back figure as the newest tank's own, three-way
+captioning, raw numbers at the edges of stats and settings, dead styles,
+props and theme tokens, and form copy that promised what the code did
+not do. It also audited the guards themselves — structural tests that
+asserted a word appeared somewhere in a file, an iOS widget body rule no
+test pinned, an icons guard blind to ternary literals, and e2e
+assertions that passed vacuously — and the documents around the code
+(store category, legal text, mock data, README claims). IDs keep each
+sub-audit's own letters: A domain, B tab screens, C stats and settings,
+D forms; the guard and documentation items are numbered T. Pure logic
+behind the screen fixes was extracted (`plottedPriceValue`,
+`plottedPriceAverage`, `shownWithOverflow`, `dueCopy`/`costLabel`/
+`totalClause`, `isMissingRouteId`, `lifetimeDistanceCaption`,
+`latestMeasuredEconomyCaption`, `shouldWriteHistoryPrefs`) so it could
+be pinned in plain Node in the `pass3-*` files.
+
+| ID | What was wrong | Pinned by |
+| --- | --- | --- |
+| A1 | "Best economy" was defined twice — the form preview and the lifetime card each kept a local copy, so a flagged tank could be the personal best in one place and not another | `pass3-domain`: "an anomalous record tank is not the personal best, in any copy of the rule"; "the trusted best in metric is the smallest trusted L/100km, anomalies excluded" |
+| A2 | `FuelStats` carried nine fields nothing read (`lastEfficiency`, `bestEfficiency`, `worstEfficiency`, `medianEfficiency`, `measuredVolume`, `co2Kg`, `avgFillDistance`, `lastFullVolume`, `partialCount`), and CO₂ had a second total beside `totalCo2Kg` | `pass3-domain`: "computeStats reports no best/worst/median/last efficiency or second CO2 total" |
+| A3 | Dead exported helpers: `efficiencyFullLabel`, `mpgToL100km`, `formatEfficiency` (a `toFixed` formatter), `fillUpCo2Kg` (so `totalCo2Kg`'s "ONE CO2 path" comment is now literally true) and `movingAverage` | no test (dead code deleted); the CO₂ rule is pinned by A2's test |
+| A4 | Two doc comments in `utils/formRules.ts` sat above the wrong functions | no test (comment) |
+| A5 | `MaintenanceReminder.intervalMonths` was documented vaguely | no test (comment) |
+| A6 | `parseIsoDate` rolled impossible dates over (30 February became 2 March) instead of rejecting them; `addMonths` already round-trip-checked | `pass3-domain`: "parseIsoDate rejects impossible calendar dates instead of rolling them over" |
+| A7 | `utils/analytics.ts` kept a private `toMpg` copy and a second gallon literal | `pass3-domain`: "the price-per-unit conversion uses the same gallon factor as volume conversion" |
+| A8 | A CSV's ambiguous date order was decided from the device fallback before the file's stated units were read, so a metric file on an imperial device was read month-first | `pass3-domain`: "a metric-stated file with ambiguous dates is read day-first on an imperial device"; "an imperial-stated file with ambiguous dates is read month-first on a metric device" |
+| A9 | `PersistedSettingsSchema` was a dead second settings definition that disagreed with the live path on currency support | no test (dead code deleted); typecheck confirms nothing imported it |
+| A10 | An unreachable `odometer < 0` branch in the CSV reader (`parseCsvNumber` is unsigned-only) | `pass3-domain`: 'an odometer cell of "-5" is rejected as not a valid number' |
+| A11 | The lifetime card's zero-distance caption promised a second fill-up even after several, and named last-minus-first instead of `coveredDistance` | `pass3-domain`: "the zero-distance caption promises a second fill-up only before there have been two" |
+| B1 | The newest measured economy figure was captioned as the last full tank's even when the newest full tank had closed a reset or was too small to measure — a partial was not the only way the newest fill-up lacked a figure of its own. Now three-way: last fill-up / last full tank / last measured (`latestMeasuredEconomyCaption`), shared by the hero and the widget | `pass3-tabs`: "a chain ending in a reset-closing full tank captions the older figure as last measured, not last full tank" (plus too-small-span, partial-after-unmeasured-full, partial, own-figure and no-reading cases); `widget-summary`: "a chain ending in a reset-closing full tank captions the older figure as last measured, not last full tank" |
+| B2 | A failed History preferences load opened the write gate, so the defaults were persisted over the saved choices (see also pass 2 R2, whose fix this completes; the gate half of it was completed again by R2 below, which found the change-after-failure path still wrote the untouched fields' defaults) | `pass3-tabs`: "a failed load alone writes nothing, so the saved choices survive"; "a user change after a failed load alone writes nothing until a retry succeeds"; "a successful load opens the write gate"; "a change while the load is still in flight writes nothing yet" |
+| B3 | Dead read-error banners in the dashboard and trips screens: every path that records a read error also blocks the navigator, so the banners could never be seen | no test (dead code / UI-only) |
+| B4 | `trips.tsx` and `history.tsx` each declared local copies of the shared form primitives (`Decorative`, `useIconName`, `iconName`) | `form-primitives`: "app/(tabs)/trips.tsx declares no local form primitive"; "app/(tabs)/history.tsx declares no local form primitive" |
+| B5 | Three stylesheet/layout comments described behaviour the code did not have | no test (comment) |
+| B6 | The form-primitives guard missed type-annotated and `class` local declarations and scanned a fixed screen list | `form-primitives`: "a type-annotated local copy is caught: const Field: React.FC<Props> ="; "a class local copy is caught: class Glyph extends React.Component"; the scan now walks every `.tsx` under `app/` |
+| C1 | A priceless full tank plotted at price 0 on the price chart instead of as a gap | `pass3-stats`: "a full tank with no price plots as a gap, not at 0"; "a non-finite or negative price plots as a gap, never as a number" |
+| C2 | A range of priced partials had no plotted average to read out | `pass3-stats`: "a range of priced partials still has a plotted average to read out"; "the plotted average leaves priceless tanks out of both sides of the mean"; "nothing priced plotted means no plotted average" |
+| C3 | Raw numbers in chart legends, anomaly counts, ownership counts, file sizes, maintenance headings and chart tooltips bypassed the locale formatters | no test (UI-only; the formatters are pinned elsewhere) |
+| C4 | The settings Reattach button carried a 40pt `minHeight` under the shared button's 44/48 minimum touch size | no test (UI-only) |
+| C5 | Six dead dialog styles in `app/(tabs)/settings.tsx` | no test (dead code) |
+| C6 | Every unpriced station was listed on Stats with no cap | `pass3-stats`: "only the first few unpriced stations are shown, the rest counted"; "at or under the cap nothing is hidden"; "a zero cap hides everything and counts it all" |
+| C7 | Chart tooltips used a fixed dark surface in both colour schemes, illegible in one of them | no test (UI-only) |
+| C8 | `FillUpCard` kept its own `ISO_DATE`/`parseLocalDate` copy instead of the shared `parseIsoDate` | no test (UI-only) |
+| C9 | `ConfirmDialog`/`ActionDialog` content could push their actions off screen on short viewports | no test (UI-only) |
+| C10 | The `FAB` `hidden` prop had no call site | no test (dead code) |
+| C11 | `Point.x` in the charts was written once and read nowhere (spacing is by index) | no test (dead code) |
+| C12 | Dead theme exports (`sequential`, `duration`, `palette`, `colorRoles`) and a `build(scheme)` that re-resolved what its caller had already resolved | no test (dead code) |
+| D1 | `StackedField` dropped its hint for assistive technology where `Field` kept it, and rendered an empty error row for an empty-string error | no test (UI-only) |
+| D2 | The maintenance screen kept a local latest-odometer memo instead of `latestOdometer` | no test (UI-only) |
+| D3 | Maintenance due copy lived in the screen, untestable in plain Node | `pass3-forms`: overdue-by-distance/date/tie cases, thresholds at 0/1/14/15/30/31 days, and the cost-total clause (none/some/all priced) |
+| D4 | The maintenance unsaved-changes guard and service footer described the interval wrongly | no test (UI-only) |
+| D5 | The fill-up form's station hint hardcoded the plural | no test (UI-only) |
+| D6 | Dead `PREVIEW_WAITING_COPY.partial` | no test (dead code) |
+| D7 | Unknown-route-id handling was implemented four times, and `app/log.tsx` treated `?id=` as "not found" where the other screens created | `pass3-forms`: "a string id that matched a record is not missing"; "a string id that matched nothing is missing"; absent/empty/array cases, via the shared `isMissingRouteId` |
+| D8 | Trip-cost and tank-size placeholders bypassed `formatNumber` | no test (UI-only) |
+| D9 | The vehicle banner footnote said fill-ups were loading conditions it did not check | no test (UI-only) |
+| D10 | `resetUnreadable` seeded settings without the locale unit guess a fresh install gets | no test (UI-only) |
+| D11 | The tank-size footer understated what the size is used for | no test (UI-only) |
+| D12 | The vehicle Save button's hint claimed a Settings destination | no test (UI-only) |
+| D13 | Dead hooks and props: `useFuelChain`/`useFuelStats`, `useUnitSystem`, `SegmentedUnits`' unused `unitSystem` prop, `useReminders`' discarded return | no test (dead code) |
+| D14 | A preset-chip comment stated the wrong touch-target contract; the reminders hook header miscounted its imports and pinned a stale version | no test (comment) |
+| D15 | `app/vehicle.tsx` kept a local `ConfirmDialog`/`ConfirmSpec` beside the shared one, so its "Archive instead" lost the shared accessibility hint | no test (UI-only) |
+| — | Choosing Light or Dark under Settings > Appearance did nothing in a web browser: the preference was applied only by `Appearance.setColorScheme`, which react-native-web does not have. `theme/index.ts` now holds the preference itself (`setThemePreference`, read by `useTheme` through `useSyncExternalStore`) and `SettingsContext` sets it; native still makes the `Appearance` call for system-drawn surfaces. None of the three audit passes found this; it was found by reading the theme code after a dead branch was removed from it | e2e: "choosing Dark in Settings changes the colours, on web too" (failed before the change) |
+| — | `computeStats` took a CO₂ factor it ignored after this pass removed the duplicate CO₂ total; the parameter is gone and every call site updated | `pass3-domain`: "computeStats reports no best/worst/median/last efficiency or second CO2 total" |
+| T1 | The storage/export structural tests asserted that words appeared somewhere in the file, so deleting the load-bearing line (the generation bump in `removeStorageKey`, the settle decrements, the joined warnings, the deferred revoke) left them green | `pass2-domain`: the A7–A10 tests now slice the named function/handler bodies and assert inside the slice, each proved by a mutated copy of the source in the test itself |
+| T2 | Nothing pinned the iOS widget's build-time rule: the `createWidget` body is stringified and evaluated where only swift-ui exports exist | `imports`: "the iOS widget body references only swift-ui names, its parameters and its own locals", proved against a mutated module-scope constant and a mutated non-swift-ui import |
+| T3 | The vehicle-delete cascade guard counted call sites instead of naming them and checked the cascade anywhere in the file | `imports`: "every screen that deletes a vehicle deletes its fill-ups too" now asserts both known paths are among the call sites and that `deleteFillUpsForVehicle(` precedes `deleteVehicle(` inside the same handler body |
+| T4 | The icons guards only matched a glyph literal directly after `=` or `={`, so ternary branches (`icon={cond ? "check" : "x"}`) were never checked — one already existed | `icons`: "glyph literals in a ternary prop expression are extracted, both branches"; both glyph tests now extract the literals in those branches |
+| T5 | The e2e server's path-traversal check was a string-prefix test that a sibling directory (`.web-backup` beside `.web`) passes | no test (test server); containment is now root-plus-separator checked against `path.relative` |
+| T6 | The e2e "last fill-up scrolls clear of the tab bar" test passed with no rows found (`Math.max()` of nothing is `-Infinity`) | e2e: the test now asserts rows were found before comparing |
+| T7 | Two analytics tests claimed to pin distance-weighting with data where weighting coincides with the mean of ratios | `analytics`: both retitled to the total-over-total figure they pin (51 mpg; 66.8 mpg); the separating test stays |
+| T8 | `e2e/playwright.config.ts` called the export production; the script exports a development build (`--dev`), which the console guard depends on | no test (comment) |
+| T9 | The mock-data generator modelled prices in euros but emitted no currency, so an import showed them as dollars | `pass3-guards`: "the mock-data generator emits the currency its prices are modelled in"; re-validated through `parseBackup`: currency EUR, 1,257 fill-ups, 7 vehicles, 0 rejected |
+| T10 | Terms §6 presented the in-app Privacy Policy and Terms as third-party websites the app opens; the app's only outbound link opens the device's own settings | `pass3-guards`: "Terms section 6 does not present the in-app documents as third-party websites"; documents regenerated |
+| T11 | README and this document's summary said the CSV reader detects "each column's decimal separator"; the code decides once per file (README rule 12) | no test (documentation) |
+| T12 | `docs/SUBMISSION.md` said the store category is set; `app.json` sets none (the SDK 57 config has no such field) | no test (documentation) |
+| T13 | README and two test titles claimed the CSV export round-trips exactly; it writes fixed decimals, so a value stored with more precision comes back rounded — the JSON backup is the exact path | `csvImport` titles now say "round-trips at the precision it prints"; `pass3-guards`: "a volume stored with four decimals exports at the column's precision (3dp)" |
+| T14 | This section, and README's test inventory and domain rules 21–25 (three-way caption; one definition of "best economy"; impossible dates rejected; CSV date order follows the file's stated units; the theme preference held by the app) | no test (documentation) |
+| T15 | `latestMeasuredIsAtNewestFillUp` survived only in `tests/pass1-tabs.test.ts` after the three-way caption helper replaced it | `pass1-tabs` migrated to `latestMeasuredEconomyCaption` ("a chain ending in a partial does not caption the measured figure as the last fill-up's own"); the old helper deleted from `utils/displayRules.ts` |
+| T16 | The two build-engineer changes documented with this pass: the web theme preference above, and `computeStats` no longer taking a CO₂ factor | e2e Dark test (above); `pass3-domain` no-second-CO₂-total test (above) |
+| Build | Linux-only platform overrides in `pnpm-workspace.yaml` stripped every non-Linux build of esbuild, lightningcss, rollup and similar from the install, so a Mac could not run the tests | no test (workspace configuration); overrides removed, lockfile regenerated |
+| Build | `.env` files were ignored only inside `artifacts/mobile`, leaving root/scaffolding `.env` files committable | no test (ignore rules); `.env` files of every profile ignored workspace-wide |
+| Build | Generated legal documents sat outside every gate and could drift from `legal/content.ts` undetected | no test (CI step); CI now regenerates them and fails if the committed copies differ |
+| Build | `scripts/build.js` wrote its bundles relative to the caller's working directory, so it only worked from one directory | no test (build script); paths are now relative to the project root |
+| Build | The Babel config's comment claimed the repo had no test suite | no test (comment) |
+| R1 | The "Average price" tile and the price-chart readout disagreed in a range holding priced partial fill-ups but no full tank: the range average is null there, so the tile showed "—" beside a readout averaging the plotted partials — one statistic, two answers on one screen (found by the independent review of this pass). The tile now reads the same computed `priceAverageValue` the readout uses | `pass3-stats`: "the Average price tile is given the same value the price readout uses" (source-text) |
+| R2 | The first History preference change after a failed preferences load wrote the whole preferences object — that one change plus defaults for the untouched fields — over saved choices still intact in storage, because the change, not a successful load, opened the write gate (found by the same review; completes B2 above). The change now retries the load first: a successful retry merges per field (touched fields keep the user's value, untouched ones take the saved value) and only the merged result is written; a failed retry writes nothing and keeps the change in memory for the session | `pass3-tabs`: "failed load then a change with a successful retry writes the merged preferences"; "failed load then a change with a failed retry writes nothing"; the B2 gate tests above |
+| R3 | `formatTripDateRange` fell back to `new Date(d)` when the calendar parser refused a date — right for a full ISO timestamp (how trips store `createdAt`/`endedAt`), but it printed the literal text "Invalid Date" for anything else (found by the same review). A fallback that is not a real time now reads "Date unknown", the fill-up card's wording | `pass3-tabs`: "a calendar date formats as its local month-day"; "a full ISO timestamp formats as its month-day"; "garbage that is not a date at all says the date is unknown, not Invalid Date" |
+| — | The independent review of this pass confirmed the pass's deletions and merged definitions sound: every deletion (the dead `FuelStats` fields, the dead helpers and schema, the dead hooks, props and theme exports, the local copies of shared primitives and dialogs) and every merged definition (one trusted best economy, one gallon factor, the moved maintenance copy and latest-odometer helper) was checked against its former users, and no live code was removed | — (independent review of this pass) |
+
+**Dependency advisories, checked at the end of the pass.** `pnpm audit` reported 69 advisories (12 critical), 68 of them present before any of this work: the registry had moved on since the overrides were written. Each was bumped to the lowest patched release that is still inside the range every dependent asks for — `cross-spawn` 7.1.1, `node-forge` 1.4.4, `ws` 7.5.14 and 8.23.0, `terser` 5.51.3, `fast-copy` 4.1.0, `fast-uri` 3.1.9, `markdown-it` 14.3.3, `body-parser` 2.4.0, `undici` 6.29.1, `brace-expansion` 5.0.12, `vite` 7.3.7, `orval` 8.22 — and every gate was re-run. Five advisories remain, none critical, and all three packages need a major their dependents do not ask for:
+
+| Package | Advisory | Why it is left | Exposure |
+| --- | --- | --- | --- |
+| `zod` 3 | Memory exhaustion validating oversized constrained collections (fixed in 4.6.6) | The app is on zod 3; moving to 4 is a migration of the validation layer, not a pin | Validation runs only on a file the user chooses to import, capped at 25 MB, on their own device |
+| `minimatch` 10 | Two denial-of-service advisories (fixed in 11) | `@expo/fingerprint` and the TypeScript ESLint parser ask for 10 | Build and lint tooling only |
+| `decode-uri-component` 0.2 | Two denial-of-service advisories (fixed in 0.5.1) | `query-string` loads it as a CommonJS function; 0.4 and later are ESM-only and made `queryString.parse` throw (see the first pin fix) | Shipped, but the router's own path parser does not call the decoding path |
+
 
 ### Layout and safe areas (follow-up pass)
 

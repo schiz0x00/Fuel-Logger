@@ -38,8 +38,9 @@ code the dev server prints, or build a native binary with EAS.
 | `pnpm --filter @workspace/mobile run bundle:check` | Bundle the app for Android and iOS. A CI step, because the React Compiler rejects some code that typecheck, lint and the unit tests accept — only bundling finds it. |
 | `pnpm --filter @workspace/mobile run lint` | ESLint, via `expo lint`. |
 | `pnpm --filter @workspace/mobile run legal:docs` | Regenerate `PRIVACY.md` and `TERMS.md` from `legal/content.ts`. |
-| `pnpm --filter @workspace/mobile run serve` | Serve the static export, for checking the web build. |
+| `pnpm --filter @workspace/mobile run serve` | Serve the Expo Go static deployment in `static-build/` — the directory `scripts/build.js` creates, holding the platform manifests and bundles Expo Go loads (plus the landing page `server/serve.js` answers at `/`). It does **not** serve the web export: for the web build, `pnpm run e2e` exports to `e2e/.web` and serves that itself, or export with `expo export -p web` and serve the default `dist/` with any static server. |
 | `pnpm run e2e` | Export the web build and run the Playwright layout suite (`e2e/app.spec.ts`). |
+| `pnpm run test:locales` | Run every test file under three locale/time-zone pairs (German in New York, Persian in Tehran, French in Kiritimati). The plain suite runs in UTC on the host locale, where the calendar and decimal-comma tests cannot fail; this gate is where they can. |
 
 > `docs/PRIVACY.md` and `docs/TERMS.md` are **generated**. Edit
 > `artifacts/mobile/legal/content.ts` and run `legal:docs`. Never hand-edit
@@ -67,16 +68,25 @@ cd artifacts/mobile
 ../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/pass1-follow.test.ts
 ../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/pass1-stats.test.ts
 ../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/pass1-tabs.test.ts
+../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/pass2-app.test.ts
+../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/pass2-domain.test.ts
+../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/pass2-forms.test.ts
+../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/pass2-stats.test.ts
+../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/pass2-tabs.test.ts
 ../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/toolchain.test.ts
 ```
 
 They run in **plain Node** — no simulator, no device, no React Native
 runtime. That is possible because the domain layer is pure.
 
-`pnpm run verify` is the typecheck plus this suite. CI runs three further
+`pnpm run verify` is the typecheck plus this suite. `pnpm run test:locales`
+runs the same suite under three locale/time-zone pairs, because on the host
+locale in UTC the calendar-date and comma-decimal tests cannot fail — a
+regression to UTC-midnight parsing or a period-only number parser passes
+there and is caught here. CI runs four further
 gates beside it: lint, `expo-doctor` (from the locked devDependency, not
-whatever `npx` fetches that day), and
-`pnpm --filter @workspace/mobile run bundle:check`. The bundle check is not
+whatever `npx` fetches that day),
+`pnpm --filter @workspace/mobile run bundle:check`, and `test:locales`. The bundle check is not
 redundant with the others: the React Compiler is enabled and refuses some
 code that typechecks, lints and tests clean — an optional chain nested
 inside another `??`, a conditional inside a `try` — and only bundling the
@@ -102,6 +112,11 @@ app for Android and iOS finds it.
 | `tests/pass1-follow.test.ts` | The follow-ups: a station or grade whose fill-ups all lack a price is partitioned out of the price figures (`utils/pricedEntries.ts`), so it is shown with no price recorded and never ranked or crowned cheapest. |
 | `tests/pass1-stats.test.ts` | The third pass, stats and settings: deleting a vehicle names everything it deletes by kind and count, interior empty cost buckets stay drawn as gaps, stations are ranked by price before any volume limit, why a full tank has no distance, due services ordered across unit systems, and that the screens call the shared helpers these tests pin. |
 | `tests/pass1-tabs.test.ts` | The third pass, tab screens: a trip's cost is its fuel plus its typed other costs, deleting a fill-up changes only the figures it truly changes, which fill-up the newest measured reading belongs to, and History's same-day sort order. |
+| `tests/pass2-app.test.ts` | The third pass, second audit, app wiring: reminder day counts through `formatNumber`, save handlers refusing a second submission, permission and scheduling re-read on foreground, Start Fresh clearing its error and warning, the onboarding gate rendering its children except while loading, a rename rescheduling under the new name, the awaited notification channel, legal heading roles and hidden decorative glyphs. |
+| `tests/pass2-domain.test.ts` | The second audit, domain: the forecast's fuel level, localized day counts, future-dated last tank, trusted usual-fill volume and measured-interval confidence; a removed storage key not resurrected by a queued write, pending writes counted until they settle, joined read warnings, and the deferred web-export URL revoke. |
+| `tests/pass2-forms.test.ts` | The second audit, forms: an edit's predecessor pool by position, stored numbers written back untouched in the record's own unit, grade options and personal-best judgement against the whole history, and the preview's first-tank wording. |
+| `tests/pass2-stats.test.ts` | The second audit, stats: the dearest station shown at its real rank, station and grade labels pluralising and carrying the trend, and a flagged latest reading not ranked against the average. |
+| `tests/pass2-tabs.test.ts` | The second audit, tabs: counts formatted and pluralised so visible and spoken counts agree, and loaded History preferences not overwriting a choice already made. |
 | `tests/toolchain.test.ts` | The pinned transitive dependencies still serve their parents: `@expo/plist` reading an Info.plist, `query-string` parsing as expo-router resolves it, `minimatch` expanding a brace pattern, and the Xcode project writer — plus every local plugin `app.json` names existing and exporting a function. |
 
 ## Architecture
@@ -219,6 +234,26 @@ These are the rules the app implements. Each is covered by a test.
 16. **An archived vehicle cannot be the active one.** Archiving the active
     vehicle hands the slot to a vehicle that can be shown; requesting an
     archived vehicle as active resolves to one that can, or to none.
+17. **An untouched field of an edited fill-up is written back exactly as
+    stored, in the record's own unit.** Only a field the user actually
+    edited is stored from the parsed display value; a field left alone
+    keeps its stored odometer, volume and price — and a wholly untouched
+    edit keeps the record's original unit system instead of retagging it
+    to the display unit at seed precision.
+18. **The forecast says nothing where nothing can be projected.** When the
+    last full tank is dated in the future there is no next fill-up date,
+    and when the fuel-level arithmetic is impossible (a negative
+    remainder) there is no fuel level rather than a confident 0%. Its
+    confidence counts measured intervals — trustworthy full-tank readings
+    — not fill-ups of any kind.
+19. **A removed storage key cannot be written back by an older queued
+    write.** Removing a key bumps its write generation, so a write already
+    handed to the queue before the removal is dropped instead of
+    resurrecting what was just deleted.
+20. **Notification permission is re-read whenever the app returns to the
+    foreground.** Granting or revoking permission in OS settings is picked
+    up on the next foregrounding — the permission state refreshes and the
+    scheduling effect re-runs — not only at mount.
 
 ### Two rules about numbers in fields
 
@@ -239,7 +274,9 @@ remediation roadmap.
 
 The findings that were defects have been fixed, and a second audit pass
 over the fixes found and fixed a further set of defects at their twins and
-edges (recorded in the audit's Remediation status). The roadmap items that
+edges (recorded in the audit's Remediation status). A third pass — a full
+audit of the app as fixed, then of the app in use — is recorded there too,
+including the two findings from it that were deliberately not acted on. The roadmap items that
 were new features are deliberately not all built — see the roadmap's own
 "Deferred" section for what was left out and why.
 
@@ -299,9 +336,15 @@ Four items that used to be on this list are now built:
   symbols, not rendering), that `expo config --type introspect`
   evaluates both config plugins, and that the web build is unaffected.
   What was **not** verified: anything on a device — adding the widget to
-  a home screen, light/dark rendering, the tap-through, or the Android
-  Gradle build and the iOS widget extension, none of which this machine
-  can build.
+  a home screen, light/dark rendering, the tap-through — and the iOS
+  widget extension, which has never been compiled (that needs macOS or an
+  EAS build). The Android debug build **was** compiled on this machine:
+  `expo prebuild --platform android` then `./gradlew assembleDebug
+  -PreactNativeArchitectures=x86_64` with JDK 21 produces an APK
+  containing the widget receiver, its provider XML and the four Inter
+  fonts (see `docs/SUBMISSION.md`). That build predates the last
+  dependency changes — the rebuild after `expo-dev-client` was started
+  and stopped for lack of memory — and the release variant was not built.
 - **A file picker for import** — `utils/pickTextFile.ts` opens a file input
   on web and `expo-file-system`'s `File.pickFileAsync` on native; pasting
   the file's contents remains as a fallback. The content, not the name or

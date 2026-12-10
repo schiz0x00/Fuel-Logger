@@ -954,7 +954,7 @@ function SecondaryStats({
     tiles.push({
       key: "price",
       value: money.formatUnit(avgPricePerUnit),
-      label: unitSystem === "imperial" ? "Per gallon" : "Per litre",
+      label: unitSystem === "imperial" ? "Per gallon" : "Per liter",
       caption: "average unit price",
     });
   }

@@ -366,7 +366,7 @@ function TripForm({ trip }: { trip: Trip | null }) {
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
       <SheetBar
         title={isEditing ? "Edit Trip" : "New Trip"}
-        subtitle={`${subtitleVehicle?.name ?? "This vehicle"} · ${unitSystem === "imperial" ? "miles" : "kilometres"}`}
+        subtitle={`${subtitleVehicle?.name ?? "This vehicle"} · ${unitSystem === "imperial" ? "miles" : "kilometers"}`}
         onCancel={handleCancel}
         onSave={() => commit(false)}
       />

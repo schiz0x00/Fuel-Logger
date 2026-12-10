@@ -50,7 +50,7 @@ function StationsImpl({
   const theme = useTheme();
   const { formatCompact, formatUnit } = useMoney();
   const vol = volumeLabel(unitSystem);
-  const unitWord = unitSystem === "imperial" ? "gallon" : "litre";
+  const unitWord = unitSystem === "imperial" ? "gallon" : "liter";
 
   if (stations.length === 0) {
     return (

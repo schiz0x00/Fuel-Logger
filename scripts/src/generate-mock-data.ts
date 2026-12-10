@@ -1,5 +1,5 @@
 /**
- * Generates a fuckton of realistic metric mock data for Fuel Logger.
+ * Generates a large, realistic set of metric mock data for Fuel Logger.
  *
  * Run:   pnpm --filter @workspace/scripts exec tsx ./src/generate-mock-data.ts
  * Output: fuel-tracker-backup.json

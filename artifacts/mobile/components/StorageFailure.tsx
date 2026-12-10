@@ -181,12 +181,15 @@ export function StorageFailure() {
         ) : null}
 
         <View style={styles.actions}>
+          {/* Each action is disabled while the other runs: a retry issued
+              during the deletion read raced the removal, and re-reported
+              the read error after the reset had cleared it. */}
           <Button
             label="Try Again"
             icon="refresh-cw"
             onPress={handleTryAgain}
             loading={retrying}
-            disabled={retrying}
+            disabled={retrying || resetting}
           />
           <Button
             label="Start Fresh"
@@ -194,7 +197,7 @@ export function StorageFailure() {
             icon="trash-2"
             onPress={handleStartFresh}
             loading={resetting}
-            disabled={retrying}
+            disabled={retrying || resetting}
             accessibilityHint="Deletes the unreadable stored data and starts again from the defaults"
           />
         </View>

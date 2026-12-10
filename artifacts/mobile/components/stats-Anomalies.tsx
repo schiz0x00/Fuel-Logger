@@ -52,7 +52,7 @@ function AnomaliesImpl({
           <Text style={[theme.type.headline, { color: theme.colors.text }]}>
             {suspicious.length === 1
               ? "1 reading looks wrong"
-              : `${suspicious.length} readings look wrong`}
+              : `${number(suspicious.length)} readings look wrong`}
           </Text>
           <Text
             style={[theme.type.caption, { color: theme.colors.textSecondary }]}

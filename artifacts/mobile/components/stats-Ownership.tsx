@@ -194,7 +194,7 @@ function OwnershipImpl({
         style={[theme.type.caption, { color: theme.colors.textTertiary, marginTop: 12 }]}
       >
         {maintenanceCount > 0
-          ? `${format(ownership.total)} in total over ${number(distance)} ${dist}, including ${maintenanceCount} service record${
+          ? `${format(ownership.total)} in total over ${number(distance)} ${dist}, including ${number(maintenanceCount)} service record${
               maintenanceCount === 1 ? "" : "s"
             }.`
           : `No servicing recorded in this range, so this is fuel only. Add what the car costs to keep and it will appear here.`}

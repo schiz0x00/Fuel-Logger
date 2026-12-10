@@ -3,6 +3,7 @@ import { Modal, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { Button, Card, Touchable } from "@/components/ui";
 import { useTheme } from "@/theme";
+import { fillUpCountLabel } from "@/utils/displayRules";
 import type { Vehicle } from "@/types";
 
 /**
@@ -49,7 +50,7 @@ export function ReattachDialog({
           <Card padded={false} style={styles.dialog}>
             <View style={styles.body}>
               <Text style={[theme.type.headline, { color: theme.colors.text }]}>
-                Reattach {count} fill-up{count === 1 ? "" : "s"}
+                Reattach {fillUpCountLabel(count)}
               </Text>
               <Text
                 style={[
@@ -153,10 +154,13 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     padding: 24,
   },
-  wrap: { width: "100%", maxWidth: 420 },
-  dialog: { width: "100%", overflow: "hidden" },
+  // The wrap and dialog take the scrim's height as a ceiling and the list
+  // absorbs the squeeze: without a bound, a short web window centred the
+  // whole column past both edges and Cancel fell below the fold, unreachable.
+  wrap: { width: "100%", maxWidth: 420, maxHeight: "100%", flexShrink: 1 },
+  dialog: { width: "100%", overflow: "hidden", maxHeight: "100%", flexShrink: 1 },
   body: { padding: 20, gap: 8 },
-  list: { maxHeight: 280 },
+  list: { maxHeight: 280, flexShrink: 1 },
   option: { paddingHorizontal: 20, paddingVertical: 14, gap: 2 },
   actions: { flexDirection: "row", justifyContent: "flex-end", padding: 12 },
   action: { marginLeft: 8 },

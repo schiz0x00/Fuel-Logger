@@ -604,6 +604,14 @@ export interface RowProps {
   onPress?: () => void;
   onLongPress?: () => void;
   destructive?: boolean;
+  /**
+   * Whether this row is the current choice among peers (a sort, a filter).
+   * Exposed as accessibility state, not just drawn as a checkmark: a glyph
+   * is invisible to a screen reader, so without this every option announces
+   * as an identical plain button. Omit for rows that are actions, not
+   * choices — they must not announce a selected state they do not have.
+   */
+  selected?: boolean;
   /** Keeps the top hairline off the first row, as iOS lists do. */
   first?: boolean;
   last?: boolean;
@@ -619,6 +627,7 @@ export function Row({
   onPress,
   onLongPress,
   destructive,
+  selected,
   first,
   last,
   accessibilityHint,
@@ -659,6 +668,10 @@ export function Row({
 
   if (!onPress && !onLongPress) return body;
 
+  // Resolved plainly, ahead of the JSX: only a choice-row carries the state.
+  const selectedState =
+    selected === undefined ? undefined : { selected: selected === true };
+
   return (
     <Touchable
       onPress={onPress}
@@ -668,6 +681,7 @@ export function Row({
       accessibilityRole="button"
       accessibilityLabel={title}
       accessibilityHint={accessibilityHint ?? subtitle}
+      accessibilityState={selectedState}
       style={{
         borderTopWidth: first ? 0 : theme.platform.hairlineWidth,
         borderTopColor: theme.colors.separator,

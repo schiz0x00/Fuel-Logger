@@ -3,7 +3,11 @@ import { StyleSheet, Text, View } from "react-native";
 
 import { Card, EmptyState } from "@/components/ui";
 import { DecoIcon, iconName } from "@/components/stats-Deco";
-import { number } from "@/components/stats-utils";
+import {
+  number,
+  pricedEntryAccessibilityLabel,
+  rankedRowsWithLast,
+} from "@/components/stats-utils";
 import { useMoney } from "@/hooks/useMoney";
 import type { StationPriceTrend, StationSummary } from "@/utils/analytics";
 import { hasPrice, partitionPricedEntries } from "@/utils/pricedEntries";
@@ -78,10 +82,15 @@ function StationsImpl({
   const gap =
     cheapest === dearest ? 0 : dearest.avgPricePerUnit - cheapest.avgPricePerUnit;
   const potential = Math.max(0, gap * totalVolume);
+  // The dearest station is appended after the top five, at its real rank:
+  // the verdict below names it, so a list that cut it would announce a
+  // comparison against a station nowhere on the card.
   const displayRows = [
-    ...ranked
-      .slice(0, 5)
-      .map((station, rank) => ({ station, rank, priced: true })),
+    ...rankedRowsWithLast(ranked, 5).map(({ item: station, rank }) => ({
+      station,
+      rank,
+      priced: true,
+    })),
     ...unpriced.map((station) => ({ station, rank: -1, priced: false })),
   ];
 
@@ -96,7 +105,7 @@ function StationsImpl({
             {ranked.length === 0
               ? "No price recorded at these stations yet"
               : ranked.length > 5
-                ? `${ranked.length} stations compared, cheapest first`
+                ? `${number(ranked.length)} stations compared, cheapest first`
                 : "Average unit price by station, cheapest first"}
           </Text>
         </View>
@@ -122,6 +131,14 @@ function StationsImpl({
                 : trend.change > 0
                   ? `${formatUnit(trend.change)} pricier than before`
                   : `${formatUnit(Math.abs(trend.change))} cheaper than before`;
+          const volumeText =
+            isCheapest || isDearest
+              ? null
+              : `${number(station.totalVolume, 1)} ${vol} bought`;
+          const priceRangeText =
+            stationPriced && station.count > 1
+              ? `Price range ${formatUnit(station.lowestPrice)} to ${formatUnit(station.highestPrice)}`
+              : null;
           return (
             <View
               key={station.station}
@@ -150,23 +167,18 @@ function StationsImpl({
                 style={styles.stationValue}
                 accessible
                 accessibilityRole="text"
-                accessibilityLabel={
-                  stationPriced
-                    ? `${station.station}: ${formatUnit(
-                        station.avgPricePerUnit,
-                      )} per ${unitWord} across ${station.count} fill-ups. ${
-                        isCheapest ? "Cheapest." : isDearest ? "Most expensive." : ""
-                      }${
-                        station.count > 1
-                          ? ` Price range ${formatUnit(
-                              station.lowestPrice,
-                            )} to ${formatUnit(station.highestPrice)}.`
-                          : ""
-                      }`
-                    : `${station.station}: no price recorded across ${number(
-                        station.count,
-                      )} fill-up${station.count === 1 ? "" : "s"}.`
-                }
+                accessibilityLabel={pricedEntryAccessibilityLabel({
+                  name: station.station,
+                  priceText: stationPriced
+                    ? formatUnit(station.avgPricePerUnit)
+                    : null,
+                  unitWord,
+                  count: station.count,
+                  kind: isCheapest ? "cheapest" : isDearest ? "dearest" : null,
+                  priceRangeText,
+                  volumeText,
+                  trendText,
+                })}
               >
                 <Text
                   style={[theme.type.callout, { color: theme.colors.text }]}

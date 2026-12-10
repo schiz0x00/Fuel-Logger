@@ -1,5 +1,5 @@
 import React, { useCallback, useId, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import Svg, {
   Circle,
   Defs,
@@ -15,6 +15,7 @@ import Svg, {
 import { EmptyState, Touchable } from "@/components/ui";
 import { iconName } from "@/components/stats-Deco";
 import { chartDomain } from "@/utils/displayRules";
+import { formatNumber } from "@/utils/localeNumber";
 import { useTheme } from "@/theme";
 
 /**
@@ -297,16 +298,24 @@ export function LineChart({
   return (
     <View
       onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
-      onStartShouldSetResponder={() => true}
-      onMoveShouldSetResponder={() => true}
-      onResponderGrant={(e) => handleTouch(e.nativeEvent.locationX)}
-      onResponderMove={(e) => handleTouch(e.nativeEvent.locationX)}
-      onResponderRelease={clearScrub}
-      onResponderTerminate={clearScrub}
       accessible
       accessibilityRole="image"
-      accessibilityLabel={`Line chart. ${points.length} points, ranging ${withUnit(format, pointMin, unit)} to ${withUnit(format, pointMax, unit)}.`}
+      accessibilityLabel={`Line chart. ${formatNumber(points.length)} points, ranging ${withUnit(format, pointMin, unit)} to ${withUnit(format, pointMax, unit)}.`}
     >
+      {/* The responder handlers live on this plain View wrapper, never on
+          the accessible outer element or the Svg inside it: responder props
+          are understood by a React Native View on every platform, whereas
+          an element that reaches the DOM on web warns about them as unknown
+          event handlers. The wrapper starts where the Svg starts (no
+          padding on either), so locationX means the same thing it did. */}
+      <View
+        onStartShouldSetResponder={() => true}
+        onMoveShouldSetResponder={() => true}
+        onResponderGrant={(e) => handleTouch(e.nativeEvent.locationX)}
+        onResponderMove={(e) => handleTouch(e.nativeEvent.locationX)}
+        onResponderRelease={clearScrub}
+        onResponderTerminate={clearScrub}
+      >
       {activePoint && active !== null ? (
         <View style={styles.tooltip} pointerEvents="none">
           <Text style={[theme.type.micro, { color: theme.colors.text }]}>
@@ -441,6 +450,7 @@ export function LineChart({
           />
         </Svg>
       ) : null}
+      </View>
     </View>
   );
 }
@@ -556,7 +566,7 @@ export function BarChart({
       onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
       accessible
       accessibilityRole="image"
-      accessibilityLabel={`Bar chart, ${data.length} bars, largest ${format(max)}.`}
+      accessibilityLabel={`Bar chart, ${formatNumber(data.length)} bars, largest ${format(max)}.`}
     >
       {activeDatum ? (
         <View style={styles.tooltip} pointerEvents="none">
@@ -569,6 +579,7 @@ export function BarChart({
         </View>
       ) : null}
       {width > 0 ? (
+        <View style={{ width, height }}>
         <Svg width={width} height={height}>
           {ticks.map((t) => {
             const y = plotH - (t / scaleMax) * (plotH - PAD_TOP);
@@ -599,23 +610,7 @@ export function BarChart({
             const x = i * slot + (slot - barW) / 2;
             const isLast = i === data.length - 1;
             return (
-              <G
-                key={`b${i}`}
-                onPress={() =>
-                  setTapped(
-                    activeIndex === i ? null : { data, index: i },
-                  )
-                }
-              >
-                {/* A full-height transparent hit target: bars are often
-                    only a few pixels wide and unfriendly to touch. */}
-                <Rect
-                  x={i * slot}
-                  y={0}
-                  width={slot}
-                  height={plotH}
-                  fill="transparent"
-                />
+              <G key={`b${i}`}>
                 <Rect
                   x={x}
                   y={plotH - h}
@@ -648,6 +643,27 @@ export function BarChart({
             );
           })}
         </Svg>
+        {/* The touch targets are React Native views laid over the plot, one
+            full-height column per bar (a bar is often only a few pixels
+            wide), and NOT an onPress on the SVG group: on web
+            react-native-svg turns a pressable SVG element into six
+            responder props on a DOM <g>, which React rejects as unknown
+            event handlers every time a populated chart renders. The chart
+            is one accessible image, so the columns are not separate
+            accessibility elements. */}
+        <View style={[styles.barHits, { width, height: plotH }]}>
+          {data.map((d, i) => (
+            <Pressable
+              key={`h${i}`}
+              accessible={false}
+              style={{ width: slot, height: plotH }}
+              onPress={() =>
+                setTapped(activeIndex === i ? null : { data, index: i })
+              }
+            />
+          ))}
+        </View>
+        </View>
       ) : null}
     </View>
   );
@@ -735,6 +751,7 @@ function SegmentButton({
 }
 
 const styles = StyleSheet.create({
+  barHits: { position: "absolute", left: 0, top: 0, flexDirection: "row" },
   frame: { gap: 12 },
   header: {
     flexDirection: "row",

@@ -553,7 +553,7 @@ const VehicleRow = memo(function VehicleRow({
   const subtitle = [
     descriptor,
     fuel.label,
-    `${fillUpCount} ${fillUpCount === 1 ? "fill-up" : "fill-ups"}`,
+    countLabel(fillUpCount, "fill-up", "fill-ups"),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -634,15 +634,15 @@ function formatBytes(bytes: number): string {
 function formatAgo(timestamp: number, now: number): string {
   const seconds = Math.max(0, Math.round((now - timestamp) / 1000));
   if (seconds < 10) return "just now";
-  if (seconds < 60) return `${seconds} seconds ago`;
+  if (seconds < 60) return `${formatNumber(seconds)} seconds ago`;
   const minutes = Math.round(seconds / 60);
   if (minutes < 60) {
-    return minutes === 1 ? "a minute ago" : `${minutes} minutes ago`;
+    return minutes === 1 ? "a minute ago" : `${formatNumber(minutes)} minutes ago`;
   }
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return hours === 1 ? "an hour ago" : `${hours} hours ago`;
+  if (hours < 24) return hours === 1 ? "an hour ago" : `${formatNumber(hours)} hours ago`;
   const days = Math.round(hours / 24);
-  return days === 1 ? "yesterday" : `${days} days ago`;
+  return days === 1 ? "yesterday" : `${formatNumber(days)} days ago`;
 }
 
 function useStorageHealth() {
@@ -651,12 +651,32 @@ function useStorageHealth() {
     null,
   );
 
-  useEffect(() => subscribeToStorageStatus(setStatus), []);
+  // The reference instant for "last written … ago". Reading the clock during
+  // render is impure, so it lives in state — but state captured once at mount
+  // goes stale for a screen that stays mounted all session: a save an hour
+  // after opening still read "just now". It moves when a save lands (the
+  // subscription callback below is where a landed save is first known) and
+  // when the screen regains focus, not on a timer.
+  const [now, setNow] = useState(() => Date.now());
+  const prevSavedAtRef = useRef<StorageStatus["lastSavedAt"]>(null);
+  useEffect(
+    () =>
+      subscribeToStorageStatus((next) => {
+        setStatus(next);
+        const prevSavedAt = prevSavedAtRef.current;
+        prevSavedAtRef.current = next.lastSavedAt;
+        if (next.lastSavedAt !== null && next.lastSavedAt !== prevSavedAt) {
+          setNow(Date.now());
+        }
+      }),
+    [],
+  );
 
   // Re-measured when Settings regains focus, not on every write: pulling every
   // key back out of AsyncStorage on each save would be absurd.
   useFocusEffect(
     useCallback(() => {
+      setNow(Date.now());
       let cancelled = false;
       measureUsage().then(
         (next) => {
@@ -670,7 +690,7 @@ function useStorageHealth() {
     }, []),
   );
 
-  return { status, usage };
+  return { status, usage, now };
 }
 
 // ─── import sheet ───────────────────────────────────────────────────────────
@@ -738,7 +758,7 @@ interface ImportSheetProps {
   existingFillUps: readonly FillUp[];
   activeVehicleId: string | null;
   activeVehicleName: string | null;
-  vehicles: readonly { id: string; name: string }[];
+  vehicles: readonly { id: string; name: string; archived?: boolean }[];
   unitSystem: UnitSystem;
   importError: string | null;
   onError: (message: string) => void;
@@ -956,8 +976,14 @@ function ImportSheet({
     if (counts.size === 0) return "no vehicle (nothing to add)";
     return [...counts.entries()]
       .map(([vehicleId, count]) => {
-        const name = vehicles.find((v) => v.id === vehicleId)?.name ?? vehicleId;
-        return `${name} (${countLabel(count, "fill-up", "fill-ups")})`;
+        const vehicle = vehicles.find((v) => v.id === vehicleId);
+        const name = vehicle?.name ?? vehicleId;
+        // An archived destination keeps the rows but shows them on no screen:
+        // saying so here is the difference between an import the user can
+        // account for and fill-ups that appear to have vanished.
+        const archivedNote =
+          vehicle?.archived === true ? ", archived - hidden until restored" : "";
+        return `${name} (${countLabel(count, "fill-up", "fill-ups")}${archivedNote})`;
       })
       .join(", ");
   }, [csvResult, vehicles, activeVehicleName]);
@@ -1661,7 +1687,13 @@ export default function SettingsScreen() {
   } = useFuel();
   const { state: permissionState, request: requestPermission } =
     useNotificationPermission();
-  const { status: storageStatus, usage } = useStorageHealth();
+  const { status: storageStatus, usage, now } = useStorageHealth();
+
+  // The synchronous twin of `exporting`: state does not update between two
+  // taps, so the ref is what stops a second export racing the first onto the
+  // same fixed file path.
+  const [exporting, setExporting] = useState(false);
+  const exportingRef = useRef(false);
 
   const [confirm, setConfirm] = useState<ConfirmSpec | null>(null);
   // The orphaned vehicle id whose fill-ups the user is reattaching.
@@ -1908,10 +1940,22 @@ export default function SettingsScreen() {
   }, []);
 
   const runExportCsv = useCallback(() => {
+    if (exportingRef.current) return;
+    exportingRef.current = true;
+    setExporting(true);
     // `chain` is already converted to the display unit, so the export is
     // labelled in the display unit too. The currency rides along in its own
     // column, or the spreadsheet cannot tell a euro total from a dollar one.
-    shareCsv(chain, unitSystem, currency).then(undefined, reportFailure("The export failed."));
+    shareCsv(chain, unitSystem, currency).then(undefined, reportFailure("The export failed.")).then(
+      () => {
+        exportingRef.current = false;
+        setExporting(false);
+      },
+      () => {
+        exportingRef.current = false;
+        setExporting(false);
+      },
+    );
   }, [chain, unitSystem, currency, reportFailure]);
 
   const runExportBackup = useCallback(() => {
@@ -1919,9 +1963,22 @@ export default function SettingsScreen() {
       setActionError("There is nothing to back up yet.");
       return;
     }
-    shareBackup(makeBackup(backupRows, backupSettings)).then(
+    if (exportingRef.current) return;
+    const backup = makeBackup(backupRows, backupSettings);
+    exportingRef.current = true;
+    setExporting(true);
+    shareBackup(backup).then(
       undefined,
       reportFailure("The backup export failed."),
+    ).then(
+      () => {
+        exportingRef.current = false;
+        setExporting(false);
+      },
+      () => {
+        exportingRef.current = false;
+        setExporting(false);
+      },
     );
   }, [backupRows, backupSettings, reportFailure]);
 
@@ -2022,6 +2079,15 @@ export default function SettingsScreen() {
 
   const remindersArmed = remindersEnabled && permissionState === "granted";
 
+  // "Unknown" is its own state, not a denial: it is what the permission reads
+  // while the first OS read is still in flight (and whenever the OS has not
+  // been asked yet). Rendering the switch off for it flashed the toggle off
+  // on every mount for a user whose reminders were on, so until the permission
+  // is known the switch shows the stored choice; only a known denial (or a
+  // known grant) decides it.
+  const remindersSwitchValue =
+    permissionState === "unknown" ? remindersEnabled : remindersArmed;
+
   const handleRemindersToggle = useCallback(
     (next: boolean) => {
       if (!next) {
@@ -2091,14 +2157,6 @@ export default function SettingsScreen() {
         : storageStatus.lastSavedAt !== null
           ? "All changes saved"
           : "No changes saved yet";
-
-  // The "written N minutes ago" line is relative to a clock, and reading the
-  // clock during render is an impure operation — it produces a different
-  // answer on every re-render, which the React Compiler rejects outright and
-  // which would make the label flicker as the screen re-renders for any
-  // other reason. The reference time is captured once per mount instead, so
-  // the line is stable for as long as the screen is open.
-  const [now] = useState(() => Date.now());
 
   const storageSubtitle =
     storageStatus.lastError !== null
@@ -2193,7 +2251,7 @@ export default function SettingsScreen() {
             ]}
             accessible
             accessibilityRole="alert"
-            accessibilityLabel={`${orphaned.total} fill-ups are stored on this device but are not linked to any vehicle, so no screen can show them. Reattach them to a vehicle to make them visible again.`}
+            accessibilityLabel={`${countLabel(orphaned.total, "fill-up is", "fill-ups are")} stored on this device but not linked to any vehicle, so no screen can show them. Reattach them to a vehicle to make them visible again.`}
           >
             <Glyph
               name={sym("exclamationmark.triangle.fill", "alert-triangle")}
@@ -2202,7 +2260,7 @@ export default function SettingsScreen() {
             />
             <View style={styles.flex}>
               <Txt variant="subhead">
-                {orphaned.total} fill-ups are not linked to a vehicle
+                {countLabel(orphaned.total, "fill-up is", "fill-ups are")} not linked to a vehicle
               </Txt>
               <Txt variant="footnote" color="textSecondary">
                 They are still on this device, but nothing can display them.
@@ -2217,9 +2275,11 @@ export default function SettingsScreen() {
             {[...orphaned.counts.keys()].map((orphanId) => (
               <Button
                 key={orphanId}
-                label={`Reattach ${orphaned.counts.get(orphanId) ?? 0} fill-up${
-                  (orphaned.counts.get(orphanId) ?? 0) === 1 ? "" : "s"
-                }`}
+                label={`Reattach ${countLabel(
+                  orphaned.counts.get(orphanId) ?? 0,
+                  "fill-up",
+                  "fill-ups",
+                )}`}
                 variant="secondary"
                 onPress={() => setReattach(orphanId)}
                 fullWidth={false}
@@ -2241,14 +2301,15 @@ export default function SettingsScreen() {
             ]}
             accessible
             accessibilityRole="alert"
-            accessibilityLabel={`No vehicle is selected, so every screen reads as empty. Your ${allFillUps.length} fill-ups are safe — tap a vehicle below to make it active and bring them all back.`}
+            accessibilityLabel={`No vehicle is selected, so every screen reads as empty. Your ${countLabel(allFillUps.length, "fill-up is", "fill-ups are")} safe — tap a vehicle below to make it active and bring them all back.`}
           >
             <Glyph name={sym("car", "truck")} size={18} color={theme.colors.info} />
             <View style={styles.flex}>
               <Txt variant="subhead">No vehicle is selected</Txt>
               <Txt variant="footnote" color="textSecondary">
-                Your {allFillUps.length} fill-ups are safe. Tap a vehicle below
-                to make it active and everything comes back.
+                Your{" "}
+                {countLabel(allFillUps.length, "fill-up is", "fill-ups are")} safe.
+                Tap a vehicle below to make it active and everything comes back.
               </Txt>
             </View>
           </View>
@@ -2302,11 +2363,9 @@ export default function SettingsScreen() {
           />
           <SettingRow
             title="Maintenance & Service History"
-            subtitle={`${maintenanceReminders.length} ${
-              maintenanceReminders.length === 1 ? "reminder" : "reminders"
-            } · ${maintenanceRecords.length} logged ${
-              maintenanceRecords.length === 1 ? "service" : "services"
-            }`}
+            subtitle={`${countLabel(maintenanceReminders.length, "reminder", "reminders")} · ${formatNumber(
+              maintenanceRecords.length,
+            )} logged ${maintenanceRecords.length === 1 ? "service" : "services"}`}
             icon={sym("wrench.and.screwdriver", "tool")}
             onPress={() => router.push("/maintenance")}
             accessibilityHint="Reminders and the full service log"
@@ -2378,16 +2437,16 @@ export default function SettingsScreen() {
                 first
                 title="Fill-Up Reminders"
                 subtitle={
-                  remindersArmed
+                  remindersSwitchValue
                     ? reminderDaysBefore === 0
                       ? "Notifies you on the day the next fill-up is due."
-                      : `Notifies you ${reminderDaysBefore} ${
+                      : `Notifies you ${formatNumber(reminderDaysBefore)} ${
                           reminderDaysBefore === 1 ? "day" : "days"
                         } before the next fill-up is due.`
                     : "Predicts your next fill-up from your own history."
                 }
                 icon={sym("bell", "bell")}
-                value={remindersArmed}
+                value={remindersSwitchValue}
                 onValueChange={handleRemindersToggle}
               />
               {permissionState === "denied" ? (
@@ -2398,7 +2457,7 @@ export default function SettingsScreen() {
                   onPress={openSystemSettings}
                 />
               ) : null}
-              {remindersArmed ? (
+              {remindersSwitchValue ? (
                 <ControlRow>
                   <Segmented
                     options={REMINDER_DAY_OPTIONS.map((o) => ({ ...o }))}
@@ -2447,13 +2506,13 @@ export default function SettingsScreen() {
             subtitle={
               chain.length === 0
                 ? "Nothing to export yet"
-                : `${chain.length} ${chain.length === 1 ? "entry" : "entries"} for ${
+                : `${countLabel(chain.length, "entry", "entries")} for ${
                     activeVehicleName ?? "the active vehicle"
                   } as a spreadsheet (.csv)`
             }
             icon={sym("tablecells", "grid")}
             onPress={runExportCsv}
-            disabled={chain.length === 0}
+            disabled={chain.length === 0 || exporting}
             accessibilityHint={`Exports ${
               activeVehicleName ?? "the active vehicle"
             }'s fill-up history as a CSV file`}
@@ -2463,13 +2522,11 @@ export default function SettingsScreen() {
             subtitle={
               backupRows.length === 0
                 ? "Nothing to export yet"
-                : `${backupRows.length} ${
-                    backupRows.length === 1 ? "entry" : "entries"
-                  } from every vehicle, plus every setting, as .json`
+                : `${countLabel(backupRows.length, "entry", "entries")} from every vehicle, plus every setting, as .json`
             }
             icon={sym("doc.badge.gearshape", "file-text")}
             onPress={runExportBackup}
-            disabled={backupRows.length === 0}
+            disabled={backupRows.length === 0 || exporting}
           />
         </SettingsGroup>
 
@@ -2502,12 +2559,10 @@ export default function SettingsScreen() {
             title="Records on this device"
             subtitle={
               usage !== null
-                ? `${usage.keys} storage ${usage.keys === 1 ? "key" : "keys"} · ${formatBytes(usage.bytes)}`
+                ? `${countLabel(usage.keys, "storage key", "storage keys")} · ${formatBytes(usage.bytes)}`
                 : "Measuring…"
             }
-            value={`${allFillUps.length} ${
-              allFillUps.length === 1 ? "fill-up" : "fill-ups"
-            }`}
+            value={countLabel(allFillUps.length, "fill-up", "fill-ups")}
             icon={sym("internaldrive", "hard-drive")}
           />
         </SettingsGroup>

@@ -12,6 +12,7 @@
     "lint": "expo lint",
     "bundle:check": "CI=1 expo export -p android -p ios --output-dir .expo/bundle-check && rm -rf .expo/bundle-check",
     "e2e": "CI=1 expo export -p web --dev --output-dir e2e/.web && playwright test -c e2e/playwright.config.ts",
+    "screenshots": "CI=1 expo export -p web --output-dir .expo/screenshots-web && node scripts/screenshots.mjs",
     "start": "expo start --go --port ${PORT:-8082}",
     "start:usb": "adb reverse tcp:${PORT:-8082} tcp:${PORT:-8082} && expo start --go --localhost --port ${PORT:-8082}",
     "start:tailscale": "REACT_NATIVE_PACKAGER_HOSTNAME=$(tailscale ip -4) expo start --go --port ${PORT:-8082}"

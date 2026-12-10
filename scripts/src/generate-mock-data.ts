@@ -8,7 +8,7 @@
  * fallback).
  *
  * Schema:
- *   { version: 1, exportedAt: string, fillUps: FillUp[],
+ *   { version: 2, exportedAt: string, fillUps: FillUp[],
  *     settings: PersistedSettings } — settings carries vehicles,
  *     maintenanceReminders, maintenanceRecords and trips alongside the
  *     unit/currency/reminder preferences.
@@ -538,7 +538,7 @@ function main() {
   const maintenanceReminders = generateMaintenance(vehicleEntries);
 
   const backup = {
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
     fillUps: allFillUps,
     settings: {

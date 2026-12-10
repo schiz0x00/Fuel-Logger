@@ -43,13 +43,13 @@ code the dev server prints, or build a native binary with EAS.
 | `pnpm run test:locales` | Run every test file under three locale/time-zone pairs (German in New York, Persian in Tehran, French in Kiritimati). The plain suite runs in UTC on the host locale, where the calendar and decimal-comma tests cannot fail; this gate is where they can. |
 
 > `docs/PRIVACY.md` and `docs/TERMS.md` are **generated**. Edit
-> `artifacts/mobile/legal/content.ts` and run `legal:docs`. Never hand-edit
+> `apps/mobile/legal/content.ts` and run `legal:docs`. Never hand-edit
 > them — the next regeneration will silently discard the change.
 
 ## Tests
 
 ```bash
-cd artifacts/mobile
+cd apps/mobile
 ../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/analytics.test.ts
 ../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/csvImport.test.ts
 ../../scripts/node_modules/.bin/tsx --tsconfig tsconfig.json tests/data-fixes.test.ts
@@ -132,7 +132,7 @@ app for Android and iOS finds it.
 ## Architecture
 
 ```
-artifacts/mobile/
+apps/mobile/
   app/          Screens, one directory per tab, expo-router file routing
   components/   Shared UI: the design system, cards, charts, dialogs, and
                 form.tsx — the form primitives (Field, FieldGroup, Checkbox,
@@ -309,7 +309,7 @@ These are the rules the app implements. Each is covered by a test.
 
 ## The audit
 
-`artifacts/mobile/docs/audit.md` is a full audit of the codebase: 29
+`apps/mobile/docs/audit.md` is a full audit of the codebase: 29
 findings with evidence, a competitive analysis against Fuelio, Drivvo, aCar,
 Mileage Tracker, Samsung Digital Vehicle and CarDash, and a prioritised
 remediation roadmap.

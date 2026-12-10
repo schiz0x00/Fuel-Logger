@@ -1,63 +1,39 @@
-# See https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files for more about ignoring files.
+# Dependencies
+node_modules
 
-# compiled output
+# Build output
 dist
 tmp
-out-tsc
 *.tsbuildinfo
 .expo
 .expo-shared
+/coverage
 
-# dependencies
-node_modules
-
-# IDEs and editors
+# Editors
 /.idea
-.project
-.classpath
-.c9/
-*.launch
-.settings/
-*.sublime-workspace
-
-# IDE - VSCode
 .vscode/*
 !.vscode/settings.json
 !.vscode/tasks.json
 !.vscode/launch.json
 !.vscode/extensions.json
+*.sublime-workspace
 
-# misc
-/.sass-cache
-/connect.lock
-/coverage
-/libpeerconnection.log
+# Logs
 npm-debug.log
 yarn-error.log
-testem.log
-/typings
 
-# System Files
+# System files
 .DS_Store
 Thumbs.db
 
-.cursor/rules/nx-rules.mdc
-.github/instructions/nx.instructions.md
-/.claude-workflows/
-
-# Generated mock data. The generator is scripts/src/generate-mock-data.ts;
-# the output is a fixture for a manual test, not source.
-/fuel-tracker-backup.json
-
-# Scraped web pages saved by tooling, not source.
-/artifacts/mobile/https:__*
-
-# Local agent working state
-/.ori/
-
-# Environment files anywhere in the workspace. The scaffolding under lib/
-# and artifacts/ reads DATABASE_URL and the like from process.env, and only
-# artifacts/mobile ignored a .env of its own.
+# Environment files, every profile, anywhere in the workspace.
 .env
 .env.*
 !.env.example
+
+# The output of `pnpm mock-data`: a fixture for trying the app, not source.
+/fuel-tracker-backup.json
+
+# Local agent and tooling state
+/.ori/
+/.claude-workflows/

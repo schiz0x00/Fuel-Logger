@@ -54,3 +54,10 @@ Thumbs.db
 
 # Local agent working state
 /.ori/
+
+# Environment files anywhere in the workspace. The scaffolding under lib/
+# and artifacts/ reads DATABASE_URL and the like from process.env, and only
+# artifacts/mobile ignored a .env of its own.
+.env
+.env.*
+!.env.example

@@ -65,6 +65,15 @@ jobs:
         working-directory: artifacts/mobile
         run: pnpm run lint
 
+      # docs/PRIVACY.md and docs/TERMS.md are generated from
+      # legal/content.ts so that the app and the published text cannot
+      # disagree. Nothing checked that they had been regenerated: an edit
+      # to the source with stale documents passed every gate.
+      - name: Generated legal documents are up to date
+        run: |
+          pnpm --filter @workspace/mobile run legal:docs
+          git diff --exit-code -- artifacts/mobile/docs/PRIVACY.md artifacts/mobile/docs/TERMS.md
+
       # The React Compiler and Hermes reject some shapes that TypeScript,
       # ESLint and the Node tests all accept (an optional chain nested in a
       # `??` inside another `??` did exactly that). Only bundling finds

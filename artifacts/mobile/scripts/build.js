@@ -218,7 +218,12 @@ async function downloadBundle(platform, timestamp) {
   url.searchParams.set("lazy", "false");
   url.searchParams.set("minify", "true");
 
+  // Rooted at the project like every other path in this file: joined bare,
+  // it followed the caller's working directory, so running the script from
+  // the repo root wrote bundles into a folder the rest of the build never
+  // reads.
   const output = path.join(
+    projectRoot,
     "static-build",
     timestamp,
     "_expo",

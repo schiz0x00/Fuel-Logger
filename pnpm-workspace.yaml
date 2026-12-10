@@ -54,7 +54,7 @@ catalog:
   tailwind-merge: ^3.3.1
   tailwindcss: ^4.1.14
   tsx: ^4.21.0
-  vite: ^7.3.5
+  vite: ^7.3.7
   wouter: ^3.3.5
   zod: ^3.25.76
 
@@ -67,86 +67,6 @@ allowBuilds:
   unrs-resolver: true
 
 overrides:
-  # replit uses linux-x64 only, we can exclude all other platforms
-  "esbuild>@esbuild/darwin-arm64": "-"
-  "esbuild>@esbuild/darwin-x64": "-"
-  "esbuild>@esbuild/freebsd-arm64": "-"
-  "esbuild>@esbuild/freebsd-x64": "-"
-  "esbuild>@esbuild/linux-arm": "-"
-  "esbuild>@esbuild/linux-arm64": "-"
-  "esbuild>@esbuild/linux-ia32": "-"
-  "esbuild>@esbuild/linux-loong64": "-"
-  "esbuild>@esbuild/linux-mips64el": "-"
-  "esbuild>@esbuild/linux-ppc64": "-"
-  "esbuild>@esbuild/linux-riscv64": "-"
-  "esbuild>@esbuild/linux-s390x": "-"
-  "esbuild>@esbuild/netbsd-arm64": "-"
-  "esbuild>@esbuild/netbsd-x64": "-"
-  "esbuild>@esbuild/openbsd-arm64": "-"
-  "esbuild>@esbuild/openbsd-x64": "-"
-  "esbuild>@esbuild/sunos-x64": "-"
-  "esbuild>@esbuild/win32-arm64": "-"
-  "esbuild>@esbuild/win32-ia32": "-"
-  "esbuild>@esbuild/win32-x64": "-"
-  "esbuild>@esbuild/aix-ppc64": '-'
-  "esbuild>@esbuild/android-arm": '-'
-  "esbuild>@esbuild/android-arm64": '-'
-  "esbuild>@esbuild/android-x64": '-'
-  "esbuild>@esbuild/openharmony-arm64": '-'
-  "lightningcss>lightningcss-android-arm64": "-"
-  "lightningcss>lightningcss-darwin-arm64": "-"
-  "lightningcss>lightningcss-darwin-x64": "-"
-  "lightningcss>lightningcss-freebsd-x64": "-"
-  "lightningcss>lightningcss-linux-arm-gnueabihf": "-"
-  "lightningcss>lightningcss-linux-arm64-gnu": "-"
-  "lightningcss>lightningcss-linux-arm64-musl": "-"
-  "lightningcss>lightningcss-linux-x64-musl": "-"
-  "lightningcss>lightningcss-win32-arm64-msvc": "-"
-  "lightningcss>lightningcss-win32-x64-msvc": "-"
-  "@tailwindcss/oxide>@tailwindcss/oxide-android-arm64": "-"
-  "@tailwindcss/oxide>@tailwindcss/oxide-darwin-arm64": "-"
-  "@tailwindcss/oxide>@tailwindcss/oxide-darwin-x64": "-"
-  "@tailwindcss/oxide>@tailwindcss/oxide-freebsd-x64": "-"
-  "@tailwindcss/oxide>@tailwindcss/oxide-linux-arm-gnueabihf": "-"
-  "@tailwindcss/oxide>@tailwindcss/oxide-linux-arm64-gnu": "-"
-  "@tailwindcss/oxide>@tailwindcss/oxide-linux-arm64-musl": "-"
-  "@tailwindcss/oxide>@tailwindcss/oxide-win32-arm64-msvc": "-"
-  "@tailwindcss/oxide>@tailwindcss/oxide-win32-x64-msvc": "-"
-  "@tailwindcss/oxide>@tailwindcss/oxide-linux-x64-musl": "-"
-  "rollup>@rollup/rollup-android-arm-eabi": "-"
-  "rollup>@rollup/rollup-android-arm64": "-"
-  "rollup>@rollup/rollup-darwin-arm64": "-"
-  "rollup>@rollup/rollup-darwin-x64": "-"
-  "rollup>@rollup/rollup-freebsd-arm64": "-"
-  "rollup>@rollup/rollup-freebsd-x64": "-"
-  "rollup>@rollup/rollup-linux-arm-gnueabihf": "-"
-  "rollup>@rollup/rollup-linux-arm-musleabihf": "-"
-  "rollup>@rollup/rollup-linux-arm64-gnu": "-"
-  "rollup>@rollup/rollup-linux-arm64-musl": "-"
-  "rollup>@rollup/rollup-linux-loong64-gnu": "-"
-  "rollup>@rollup/rollup-linux-loong64-musl": "-"
-  "rollup>@rollup/rollup-linux-ppc64-gnu": "-"
-  "rollup>@rollup/rollup-linux-ppc64-musl": "-"
-  "rollup>@rollup/rollup-linux-riscv64-gnu": "-"
-  "rollup>@rollup/rollup-linux-riscv64-musl": "-"
-  "rollup>@rollup/rollup-linux-s390x-gnu": "-"
-  "rollup>@rollup/rollup-linux-x64-musl": "-"
-  "rollup>@rollup/rollup-openbsd-x64": "-"
-  "rollup>@rollup/rollup-openharmony-arm64": "-"
-  "rollup>@rollup/rollup-win32-arm64-msvc": "-"
-  "rollup>@rollup/rollup-win32-ia32-msvc": "-"
-  "rollup>@rollup/rollup-win32-x64-gnu": "-"
-  "rollup>@rollup/rollup-win32-x64-msvc": "-"
-  "@expo/ngrok-bin>@expo/ngrok-bin-darwin-arm64": "-"
-  "@expo/ngrok-bin>@expo/ngrok-bin-darwin-x64": "-"
-  "@expo/ngrok-bin>@expo/ngrok-bin-freebsd-ia32": "-"
-  "@expo/ngrok-bin>@expo/ngrok-bin-freebsd-x64": "-"
-  "@expo/ngrok-bin>@expo/ngrok-bin-linux-arm64": "-"
-  "@expo/ngrok-bin>@expo/ngrok-bin-linux-arm": "-"
-  "@expo/ngrok-bin>@expo/ngrok-bin-linux-ia32": "-"
-  "@expo/ngrok-bin>@expo/ngrok-bin-sunos-x64": "-"
-  "@expo/ngrok-bin>@expo/ngrok-bin-win32-ia32": "-"
-  "@expo/ngrok-bin>@expo/ngrok-bin-win32-x64": "-"
   # drizzle-kit uses esbuild internally on an older version that's vulnerable, this overrides it
   "@esbuild-kit/esm-loader": "npm:tsx@^4.21.0"
   # esbuild 0.28.1 sits OUTSIDE every parent's declared range here: tsx
@@ -172,18 +92,18 @@ overrides:
   # A published package's devDependencies are not installed for consumers,
   # so those ranges never governed this workspace; each runtime parent
   # (typedoc, express, @react-native/dev-middleware) asks in-range.
-  markdown-it: "14.2.0"
+  markdown-it: "14.3.3"
   postcss: "8.5.26"
   # js-yaml 4.3.2 sits outside orval's exact "4.1.1" dependency. It works
   # today only because orval's sole use is `yaml.load(file)` on the default
   # import (verified in its dist), and the 4.x load/dump API is stable.
   js-yaml: "4.3.2"
-  body-parser: "2.3.0"
+  body-parser: "2.4.0"
   tar: "7.5.22"
   shell-quote: "1.12.0"
   linkify-it: "5.0.2"
-  fast-uri: "3.1.5"
-  undici: "6.28.0"
+  fast-uri: "3.1.9"
+  undici: "6.29.1"
   # nanoid 3.3.18 sits outside vite's ^5.1.6 range (3.x is the CJS
   # default-export line, 5.x ESM named exports — not interchangeable). It
   # works today only because vite never imports the package: its dist
@@ -205,12 +125,12 @@ overrides:
   # 2.x does not have: with 2.1.7 here every brace pattern
   # (`*.{ts,tsx}`) threw "expand is not a function" inside
   # @expo/fingerprint and glob@13.
-  "minimatch@10>brace-expansion": "5.0.9"
+  "minimatch@10>brace-expansion": "5.0.12"
   # minimatch@11 asks for ^5.0.12, so 5.0.9 is below its range. It works
   # today only because the one API minimatch@11 needs — the named `expand`
   # export (`import { expand } from 'brace-expansion'`) — exists in 5.0.9;
   # 5.0.12 is a later patch on the same API, not a new one.
-  "minimatch@11>brace-expansion": "5.0.9"
+  "minimatch@11>brace-expansion": "5.0.12"
   proxy-addr: "2.0.8"
   source-map-js: "1.2.2"
   browserslist: "4.28.7"
@@ -238,5 +158,25 @@ overrides:
   #    is the release that fixed the advisory on the 0.2 line.
   "@xmldom/xmldom": "0.8.15"
   decode-uri-component: "0.2.2"
-  "minimatch@12>brace-expansion": "5.0.9"
-  "minimatch@13>brace-expansion": "5.0.9"
+  "minimatch@12>brace-expansion": "5.0.12"
+  "minimatch@13>brace-expansion": "5.0.12"
+  # Advisories published after the pins above were written. Each is the
+  # lowest patched release, and each is INSIDE the range every dependent
+  # asks for (checked against the installed package.json of each): none of
+  # these crosses a major.
+  #   cross-spawn  ^7.0.6  (execa, @expo/spawn-async, RN debugger shell)
+  #   node-forge   ^1.3.3  (@expo/cli, @expo/code-signing-certificates)
+  #   ws           ^7.5.10 (metro, react-native, dev-middleware, devtools)
+  #                ^8.12.1 (@expo/cli, @expo/ws-tunnel)
+  #   terser       ^5.15.0 (metro-minify-terser, vite)
+  #   fast-copy    ^4.0.0  (pino-pretty)
+  # Left alone, because the fix is a major the dependent does not ask for:
+  # zod (the app is on 3; the advisory is fixed only in 4.6.6),
+  # minimatch 10 (fixed in 11) and decode-uri-component 0.2 (fixed in 0.5,
+  # which query-string cannot load - see above).
+  cross-spawn: "7.1.1"
+  node-forge: "1.4.4"
+  "ws@7": "7.5.14"
+  "ws@8": "8.23.0"
+  terser: "5.51.3"
+  fast-copy: "4.1.0"

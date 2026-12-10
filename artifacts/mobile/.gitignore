@@ -35,14 +35,15 @@ yarn-error.*
 .DS_Store
 *.pem
 
-# local env files
-.env*.local
+# Environment files, every profile: `.env.production` is the natural
+# place for a build's settings and was not covered by `.env*.local`.
+.env
+.env.*
+!.env.example
 
 # typescript
 *.tsbuildinfo
 .vercel
-
-.env
 
 # End-to-end test build and results.
 e2e/.web/

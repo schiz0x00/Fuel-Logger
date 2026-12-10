@@ -50,6 +50,14 @@ export interface WidgetSummaryInput {
    */
   currency: string;
   activeVehicle: { name: string } | null;
+  /**
+   * Whether any vehicle exists at all, including archived ones. Without it
+   * "no active vehicle" cannot be told apart from a fresh install, and the
+   * widget would tell someone with vehicles to add one. Optional so
+   * existing callers keep compiling; absent means no vehicles, the
+   * fresh-install reading.
+   */
+  hasAnyVehicle?: boolean;
   now: number;
 }
 
@@ -74,6 +82,20 @@ export interface WidgetSummary {
   accessibilityLabel: string;
 }
 
+/**
+ * Joins fragments into one spoken label, one sentence each. A fragment may
+ * already end with sentence punctuation — a German month-day does ("12.
+ * Feb."), so appending the label's own period would speak "Feb.." A join
+ * that adds a period only where the fragment has no sentence punctuation
+ * yet keeps every locale to one period per sentence.
+ */
+function joinSentences(parts: string[]): string {
+  return parts
+    .filter((part) => part !== "")
+    .map((part) => (/[.!?…]$/.test(part) ? part : `${part}.`))
+    .join(" ");
+}
+
 /** Newest entry carrying an economy reading, plus whether it looks wrong. */
 function latestMeasured(chain: DerivedFillUp[]) {
   for (let i = chain.length - 1; i >= 0; i -= 1) {
@@ -91,9 +113,15 @@ function latestMeasured(chain: DerivedFillUp[]) {
 export function buildWidgetSummary(input: WidgetSummaryInput): WidgetSummary {
   const { chain, unitSystem, activeVehicle, now } = input;
   const unit = efficiencyLabel(unitSystem);
+  const hasAnyVehicle = input.hasAnyVehicle ?? false;
 
   if (activeVehicle === null) {
-    const message = "Add a vehicle to see your fuel economy here";
+    // Vehicles that exist but are not active (all archived, or the
+    // selection cleared) need choosing or un-archiving in the app — telling
+    // that user to add a vehicle invites a duplicate.
+    const message = hasAnyVehicle
+      ? "Choose a vehicle in Fuel Logger"
+      : "Add a vehicle to see your fuel economy here";
     return {
       vehicleName: "",
       headlineValue: "—",
@@ -103,8 +131,8 @@ export function buildWidgetSummary(input: WidgetSummaryInput): WidgetSummary {
       lastFillUpText: "",
       nextFillUpText: "",
       isEmpty: true,
-      hasVehicle: false,
-      accessibilityLabel: `Fuel Logger. ${message}.`,
+      hasVehicle: hasAnyVehicle,
+      accessibilityLabel: joinSentences(["Fuel Logger", message]),
     };
   }
 
@@ -173,7 +201,7 @@ export function buildWidgetSummary(input: WidgetSummaryInput): WidgetSummary {
       nextFillUpText,
       isEmpty: true,
       hasVehicle: true,
-      accessibilityLabel: `${displayName}. ${lastFillUpText}. ${message}.`,
+      accessibilityLabel: joinSentences([displayName, lastFillUpText, message]),
     };
   }
 
@@ -196,7 +224,13 @@ export function buildWidgetSummary(input: WidgetSummaryInput): WidgetSummary {
         nextFillUpText,
         isEmpty: false,
         hasVehicle: true,
-        accessibilityLabel: `${displayName}. Your usual economy ${oneDp.format(usual)} ${unit}. Latest reading flagged as a possible typo. ${lastFillUpText}.${nextFillUpText === "" ? "" : ` ${nextFillUpText}.`}`,
+        accessibilityLabel: joinSentences([
+          displayName,
+          `Your usual economy ${oneDp.format(usual)} ${unit}`,
+          "Latest reading flagged as a possible typo",
+          lastFillUpText,
+          nextFillUpText,
+        ]),
       };
     }
     const message = "Check this reading";
@@ -210,7 +244,13 @@ export function buildWidgetSummary(input: WidgetSummaryInput): WidgetSummary {
       nextFillUpText,
       isEmpty: true,
       hasVehicle: true,
-      accessibilityLabel: `${displayName}. No fuel economy reading yet. Check this reading.${lastFillUpText === "" ? "" : ` ${lastFillUpText}.`}${nextFillUpText === "" ? "" : ` ${nextFillUpText}.`}`,
+      accessibilityLabel: joinSentences([
+        displayName,
+        "No fuel economy reading yet",
+        "Check this reading",
+        lastFillUpText,
+        nextFillUpText,
+      ]),
     };
   }
 
@@ -224,6 +264,11 @@ export function buildWidgetSummary(input: WidgetSummaryInput): WidgetSummary {
     nextFillUpText,
     isEmpty: false,
     hasVehicle: true,
-    accessibilityLabel: `${displayName}. ${measuredCaption} ${oneDp.format(latest.efficiency)} ${unit}.${lastFillUpText === "" ? "" : ` ${lastFillUpText}.`}${nextFillUpText === "" ? "" : ` ${nextFillUpText}.`}`,
+    accessibilityLabel: joinSentences([
+      displayName,
+      `${measuredCaption} ${oneDp.format(latest.efficiency)} ${unit}`,
+      lastFillUpText,
+      nextFillUpText,
+    ]),
   };
 }

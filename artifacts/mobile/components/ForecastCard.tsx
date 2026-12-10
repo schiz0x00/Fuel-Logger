@@ -10,6 +10,14 @@ import { formatDaysUntil, formatShortDate, type ForecastResult } from "@/utils/f
 import { forecastTone } from "@/utils/displayRules";
 import { useTheme } from "@/theme";
 
+// The tank level is a fraction; the percent formatter rounds it whole and
+// gives the sign and digits the user's locale speaks, where a raw
+// interpolated count would print Latin digits in every locale.
+const PERCENT_0 = new Intl.NumberFormat(undefined, {
+  style: "percent",
+  maximumFractionDigits: 0,
+});
+
 /**
  * "When am I due next, and what will it cost?"
  *
@@ -62,6 +70,20 @@ function ForecastCardImpl({
   // copy below says what is needed rather than implying all is well.
   const tone = forecastTone(forecast.daysUntilNextFillUp);
   const dateUnknown = forecast.daysUntilNextFillUp === null;
+  // A null countdown alongside a measured tank interval can only mean the
+  // last full tank is dated in the future — the interval itself proves two
+  // full tanks exist. Naming the partials case there would blame the wrong
+  // records, and the hero already shows no date rather than one before it.
+  let headerCaption = "Based on how often you fill up";
+  if (dateUnknown && forecast.avgFillUpIntervalDays !== null) {
+    headerCaption =
+      "The last full tank is dated in the future — no next date can be projected yet";
+  } else if (dateUnknown) {
+    headerCaption =
+      "Full tanks are needed for this estimate — a partial fill-up does not end a tank";
+  } else if (forecast.nextFillUpDate) {
+    headerCaption = `Around ${formatShortDate(forecast.nextFillUpDate)}`;
+  }
 
   return (
     <Card>
@@ -72,11 +94,7 @@ function ForecastCardImpl({
             When is the next fill-up?
           </Text>
           <Text style={[theme.type.caption, { color: theme.colors.textSecondary }]}>
-            {dateUnknown
-              ? "Full tanks are needed for this estimate — a partial fill-up does not end a tank"
-              : forecast.nextFillUpDate
-                ? `Around ${formatShortDate(forecast.nextFillUpDate)}`
-                : "Based on how often you fill up"}
+            {headerCaption}
           </Text>
         </View>
       </View>
@@ -152,7 +170,7 @@ function ForecastCardImpl({
         >
           <View style={styles.tankText}>
             <Text style={[theme.type.subhead, { color: theme.colors.text }]}>
-              {`About ${Math.round(forecast.fuelLevel * 100)}% of the tank left`}
+              {`About ${PERCENT_0.format(forecast.fuelLevel)} of the tank left`}
             </Text>
             <Text
               style={[
@@ -178,7 +196,7 @@ function ForecastCardImpl({
         ]}
       >
         {forecast.confidence === 2
-          ? "Projected from your full history of full tanks."
+          ? "Projected from your measured full-tank history."
           : "An early estimate — it will firm up as you log more full tanks."}
       </Text>
     </Card>

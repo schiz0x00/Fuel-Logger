@@ -74,6 +74,7 @@ export function useWidgetSync(): void {
   const { chain, loading: fuelLoading, loadFailed: fuelLoadFailed } = useFuel();
   const {
     activeVehicle,
+    vehicles,
     unitSystem,
     currency,
     loading: settingsLoading,
@@ -92,6 +93,7 @@ export function useWidgetSync(): void {
         unitSystem,
         currency,
         activeVehicle,
+        hasAnyVehicle: vehicles.length > 0,
         now: Date.now(),
       });
       if (Platform.OS === "android") {
@@ -116,6 +118,7 @@ export function useWidgetSync(): void {
   }, [
     chain,
     activeVehicle,
+    vehicles,
     unitSystem,
     currency,
     fuelLoading,

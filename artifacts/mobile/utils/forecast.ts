@@ -1,9 +1,11 @@
 import {
   averageFillIntervalDays,
+  MIN_INTERVALS_FOR_AN_AVERAGE,
   trackedDistance,
   type DerivedFillUp,
 } from "@/utils/analytics";
 import { formatMonthDay } from "@/utils/intl";
+import { formatNumber } from "@/utils/localeNumber";
 
 /**
  * "When am I due next, and what will it cost?"
@@ -39,7 +41,11 @@ export interface ForecastResult {
   /** The range the remaining fuel represents, in display units. */
   rangeRemaining: number | null;
   hasEnoughData: boolean;
-  /** 0 = nothing logged, 1 = a handful of fill-ups, 2 = a real history. */
+  /**
+   * 0 = nothing logged, 1 = fewer measured intervals than a history,
+   * 2 = at least as many measured intervals as `trustedAverageEfficiency`
+   * demands before it will name a usual.
+   */
   confidence: 0 | 1 | 2;
 }
 
@@ -93,7 +99,12 @@ export function computeForecast(
   const avgFillUpIntervalDays = averageFillIntervalDays(chain);
 
   const fullTanks = chain.filter((d) => d.isFullTank);
-  const volumes = fullTanks.map((d) => d.volume);
+  // A history-flagged tank's volume is the suspect reading itself — a typo
+  // there would name a "usual fill" nobody buys. A priceless tank stays in:
+  // its volume was genuinely bought, only its price is missing.
+  const volumes = fullTanks
+    .filter((d) => d.anomalyReason !== "history")
+    .map((d) => d.volume);
   const avgFillUpVolume =
     volumes.length > 0
       ? volumes.reduce((a, b) => a + b, 0) / volumes.length
@@ -131,11 +142,18 @@ export function computeForecast(
   // days again, on the day they had just topped up. The "between tanks"
   // figure and the "days until" countdown then described different windows.
   const lastFullTank = fullTanks.length > 0 ? fullTanks[fullTanks.length - 1] : null;
+  // A last full tank dated after today has not happened yet on the
+  // calendar the countdown runs on. Clamping its negative elapsed time to
+  // zero would promise the next fill-up a full interval from today —
+  // before that last tank itself — so, like `daysSinceLastFillUp`, the
+  // countdown is unknown rather than clamped.
+  const lastFullTankIsFuture =
+    lastFullTank !== null && lastFullTank.timestamp > now;
   const daysSinceLast = lastFullTank
     ? Math.max(0, (now - lastFullTank.timestamp) / MS_PER_DAY)
     : 0;
   const daysUntilNextFillUp =
-    avgFillUpIntervalDays === null || lastFullTank === null
+    avgFillUpIntervalDays === null || lastFullTank === null || lastFullTankIsFuture
       ? null
       : Math.max(0, avgFillUpIntervalDays - daysSinceLast);
 
@@ -173,6 +191,18 @@ export function computeForecast(
     }
   }
 
+  // Confidence counts measured economy intervals — the same trustworthy
+  // subset `trustedAverageEfficiency` counts, anomalies excluded — not
+  // records. Eight partials around two full tanks are still one interval,
+  // and claiming a full history for them would dress a single measurement
+  // up as a pattern.
+  let measuredIntervals = 0;
+  for (const d of chain) {
+    if (d.efficiency === null || d.isAnomaly) continue;
+    if (d.distance === null || d.consumed === null) continue;
+    measuredIntervals += 1;
+  }
+
   return {
     avgDailyDistance,
     avgFillUpIntervalDays,
@@ -195,7 +225,7 @@ export function computeForecast(
     fuelLevel,
     rangeRemaining,
     hasEnoughData: true,
-    confidence: chain.length >= 8 ? 2 : 1,
+    confidence: measuredIntervals >= MIN_INTERVALS_FOR_AN_AVERAGE ? 2 : 1,
   };
 }
 
@@ -203,10 +233,10 @@ export function formatDaysUntil(days: number | null): string {
   if (days === null) return "—";
   if (days < 0.5) return "Due now";
   if (days < 1.5) return "Tomorrow";
-  if (days < 14) return `In ${Math.round(days)} days`;
+  if (days < 14) return `In ${formatNumber(Math.round(days), 0)} days`;
   const weeks = Math.round(days / 7);
-  if (weeks < 9) return `In ${weeks} week${weeks === 1 ? "" : "s"}`;
-  return `In ${Math.round(days / 30)} months`;
+  if (weeks < 9) return `In ${formatNumber(weeks, 0)} week${weeks === 1 ? "" : "s"}`;
+  return `In ${formatNumber(Math.round(days / 30), 0)} months`;
 }
 
 /**
@@ -270,9 +300,13 @@ function computeFuelLevel(
   const burned = distanceSince / distancePerUnit;
   const remaining = tankCapacity - burned + addedSinceFull;
 
-  // Clamped: a tank cannot be more than full or less than empty, and a
-  // fraction outside that range is an arithmetic artefact, not a reading.
-  return Math.min(1, Math.max(0, remaining / tankCapacity));
+  // A negative remainder is not an empty tank: it means the inputs
+  // contradict each other (a mistyped odometer, capacity or burn rate), so
+  // the level is unknown — the same call this function makes for every
+  // other impossible input. Clamped above only: a tank topped up past its
+  // burn since the last full tank cannot be more than full.
+  if (remaining < 0) return null;
+  return Math.min(1, remaining / tankCapacity);
 }
 
 export function formatShortDate(date: Date | null): string {

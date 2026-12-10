@@ -14,6 +14,7 @@ import assert from "node:assert/strict";
 import { deriveChain, parseIsoDate } from "@/utils/analytics";
 import type { FillUp } from "@/types";
 import { formatDayMonthYear, formatMonthDay } from "@/utils/intl";
+import { formatNumber } from "@/utils/localeNumber";
 import { buildWidgetSummary } from "@/utils/widgetSummary";
 
 let passed = 0;
@@ -94,14 +95,17 @@ test("one fill-up has a last fill-up but no economy yet", () => {
   assert.equal(summary.isEmpty, true);
   assert.equal(summary.headlineValue, "—");
   assert.equal(summary.message, "Economy needs two full tanks to measure");
-  assert.ok(summary.lastFillUpText.includes("10 gal"), summary.lastFillUpText);
+  assert.ok(
+    summary.lastFillUpText.includes(`${formatNumber(10, 1)} gal`),
+    summary.lastFillUpText,
+  );
   // Exact text, with the date part built by the same Intl formatter the
   // module uses so the expectation does not depend on the machine's locale.
   const parsed = parseIsoDate("2026-01-01");
   assert.ok(parsed !== null);
   assert.equal(
     summary.lastFillUpText,
-    `Last fill-up ${formatMonthDay(parsed)} · 10 gal`,
+    `Last fill-up ${formatMonthDay(parsed)} · ${formatNumber(10, 1)} gal`,
   );
   assert.equal(summary.nextFillUpText, "");
 });
@@ -148,11 +152,17 @@ test("a normal imperial history shows the last tank, the last fill and a calenda
   assert.equal(summary.headlineUnit, "mpg");
   assert.equal(summary.headlineCaption, "Last fill-up economy");
   assert.equal(summary.message, "");
-  assert.ok(summary.lastFillUpText.includes("10 gal"), summary.lastFillUpText);
+  assert.ok(
+    summary.lastFillUpText.includes(`${formatNumber(10, 1)} gal`),
+    summary.lastFillUpText,
+  );
   // A date, never a countdown: a widget redrawn days later would still be
   // telling the truth about "around 26 Feb" and lying about "in 6 days".
   assert.ok(summary.nextFillUpText.startsWith("Next fill-up around "), summary.nextFillUpText);
-  assert.ok(summary.nextFillUpText.includes("26"), summary.nextFillUpText);
+  assert.ok(
+    summary.nextFillUpText.includes(formatMonthDay(new Date(2026, 1, 26))),
+    summary.nextFillUpText,
+  );
   assert.ok(!/in \d+ days/i.test(summary.nextFillUpText), summary.nextFillUpText);
   assert.ok(summary.accessibilityLabel.includes(`${oneDp.format(30)} mpg`), summary.accessibilityLabel);
   assert.ok(summary.accessibilityLabel.includes("Roadster"), summary.accessibilityLabel);
@@ -177,7 +187,10 @@ test("a metric history shows L/100km through the same summary", () => {
   assert.equal(summary.isEmpty, false);
   assert.equal(summary.headlineValue, oneDp.format((10 / 300) * 100));
   assert.equal(summary.headlineUnit, "L/100km");
-  assert.ok(summary.lastFillUpText.includes("10 L"), summary.lastFillUpText);
+  assert.ok(
+    summary.lastFillUpText.includes(`${formatNumber(10, 1)} L`),
+    summary.lastFillUpText,
+  );
 });
 
 console.log("\nWidget summary — readings the pipeline distrusts");
@@ -286,7 +299,10 @@ test("a future projected fill-up date is still printed as a date", () => {
     summary.nextFillUpText.startsWith("Next fill-up around "),
     summary.nextFillUpText,
   );
-  assert.ok(summary.nextFillUpText.includes("26"), summary.nextFillUpText);
+  assert.ok(
+    summary.nextFillUpText.includes(formatMonthDay(new Date(2026, 1, 26))),
+    summary.nextFillUpText,
+  );
 });
 
 test("a future-dated last fill-up is named as in the future, with the year", () => {
@@ -346,7 +362,7 @@ test("a history of partial fill-ups only has a last fill-up but no economy", () 
   assert.ok(parsed !== null);
   assert.equal(
     summary.lastFillUpText,
-    `Last fill-up ${formatMonthDay(parsed)} · 5 gal`,
+    `Last fill-up ${formatMonthDay(parsed)} · ${formatNumber(5, 1)} gal`,
   );
   assert.equal(summary.nextFillUpText, "");
 });
@@ -559,6 +575,63 @@ test("a forecast due later today is due about now, not a date that is already to
     now: new Date(2026, 1, 23, 1).getTime(),
   });
   assert.equal(summary.nextFillUpText, "Fill-up due about now");
+});
+
+test("a future-dated last full tank shows no next fill-up line", () => {
+  // The forecast once clamped the negative elapsed time and promised the
+  // next fill-up before this future-dated last one — both lines printed
+  // inches apart on the widget. With no projection, the line is omitted.
+  const chain = deriveChain(
+    [
+      f({ odometer: 1000, date: "2026-01-01" }),
+      f({ odometer: 1300, date: "2026-01-15" }),
+      f({ odometer: 1600, date: "2026-03-12" }),
+    ],
+    "imperial",
+  );
+  const summary = buildWidgetSummary({
+    chain,
+    unitSystem: "imperial",
+    currency: "USD",
+    activeVehicle: { name: "Roadster" },
+    now: NOW,
+  });
+  assert.equal(summary.nextFillUpText, "");
+  assert.ok(!summary.accessibilityLabel.includes("Next fill-up around"), summary.accessibilityLabel);
+  assert.ok(!summary.accessibilityLabel.includes("due about now"), summary.accessibilityLabel);
+});
+
+test("vehicles exist but none is active says to choose one, not to add one", () => {
+  // Every vehicle archived (or the selection cleared) is a state where
+  // activeVehicle resolves to null while vehicles exist. Telling the user
+  // to add a vehicle sends them to create a duplicate.
+  const summary = buildWidgetSummary({
+    chain: deriveChain([], "imperial"),
+    unitSystem: "imperial",
+    currency: "USD",
+    activeVehicle: null,
+    hasAnyVehicle: true,
+    now: NOW,
+  });
+  assert.equal(summary.message, "Choose a vehicle in Fuel Logger");
+  assert.ok(
+    summary.accessibilityLabel.includes("Choose a vehicle in Fuel Logger"),
+    summary.accessibilityLabel,
+  );
+  assert.ok(!summary.message.includes("Add a vehicle"), summary.message);
+});
+
+test("no vehicles at all still says to add a vehicle", () => {
+  // The default when the caller does not say: existing shapes keep the
+  // fresh-install wording.
+  const summary = buildWidgetSummary({
+    chain: deriveChain([], "imperial"),
+    unitSystem: "imperial",
+    currency: "USD",
+    activeVehicle: null,
+    now: NOW,
+  });
+  assert.equal(summary.message, "Add a vehicle to see your fuel economy here");
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

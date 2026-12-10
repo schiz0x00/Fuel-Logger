@@ -122,7 +122,17 @@ const readWarnings = new Map<string, string>();
 export function reportReadWarning(key: string, message: string | null): void {
   if (message === null) readWarnings.delete(key);
   else readWarnings.set(key, message);
-  const next = readWarnings.size === 0 ? null : [...readWarnings.values()][0];
+  // Every key's warning is published, joined in key order so the result is
+  // stable however the two loads raced. Each warning is its own sentence,
+  // so the banner's trailing "What is shown may be incomplete." still
+  // follows the last one without a seam.
+  const keys = [...readWarnings.keys()].sort();
+  const parts: string[] = [];
+  for (const k of keys) {
+    const warning = readWarnings.get(k);
+    if (warning !== undefined) parts.push(warning);
+  }
+  const next = parts.length === 0 ? null : parts.join(" ");
   if (status.lastReadWarning === next) return;
   status.lastReadWarning = next;
   emit();
@@ -176,6 +186,8 @@ export async function loadJSON<T>(
 
 interface QueueEntry {
   key: string;
+  /** The key's write generation when this write was queued. */
+  generation: number;
   run: () => Promise<void>;
 }
 
@@ -185,14 +197,46 @@ let flushTimer: ReturnType<typeof setTimeout> | null = null;
 const DEBOUNCE_MS = 400;
 
 /**
+ * Per-key write generations, bumped by `removeStorageKey`. A write captures
+ * the generation at queue time and checks it when its turn on the serial
+ * queue comes: a removal in between makes the captured value stale, and
+ * the write does nothing instead of resurrecting the removed key. Writes
+ * queued after the removal capture the new generation and proceed.
+ */
+const writeGenerations = new Map<string, number>();
+
+function generationFor(key: string): number {
+  return writeGenerations.get(key) ?? 0;
+}
+
+/**
+ * Writes handed to the serial queue whose runs have not settled yet.
+ * Counted separately from `pending` (debounced, not yet flushed) so
+ * `pendingWrites` is the two together: it reaches zero only when the last
+ * write has actually completed or failed, never when flush() merely hands
+ * the writes over.
+ */
+let inFlightWrites = 0;
+
+function refreshPendingWrites(): void {
+  status.pendingWrites = pending.size + inFlightWrites;
+}
+
+/**
  * Queues a write. Repeated writes to the same key within the debounce window
  * collapse into one, and writes never overlap, so the last edit is always the
  * one that survives.
  */
 export function queueWrite(key: string, data: unknown): void {
+  const generation = generationFor(key);
   pending.set(key, {
     key,
+    generation,
     run: async () => {
+      // A removal since this write was queued bumped the generation: the
+      // key was deleted on purpose, so writing this snapshot back would
+      // undo the deletion.
+      if (generationFor(key) !== generation) return;
       const envelope: Envelope<unknown> = {
         v: VERSION,
         savedAt: Date.now(),
@@ -202,7 +246,7 @@ export function queueWrite(key: string, data: unknown): void {
     },
   });
 
-  status.pendingWrites = pending.size;
+  refreshPendingWrites();
   emit();
 
   if (flushTimer) clearTimeout(flushTimer);
@@ -229,19 +273,39 @@ function flush(): void {
   flushTimer = null;
   const entries = [...pending.values()];
   pending.clear();
-  status.pendingWrites = 0;
+  // Handing writes to the queue is not saving them: they stay counted
+  // until each one settles, so "All changes saved" cannot precede the
+  // writes it describes.
+  inFlightWrites += entries.length;
+  refreshPendingWrites();
   emit();
 
   entries.forEach((entry) => {
     queue = queue
       .then(entry.run)
       .then(() => {
+        inFlightWrites -= 1;
+        refreshPendingWrites();
+        // A write a removal invalidated neither saved nor failed — its
+        // run wrote nothing. Recording a save (or clearing the key's
+        // error) for it would attribute the removal's outcome to a write
+        // that never landed.
+        if (generationFor(entry.key) !== entry.generation) {
+          emit();
+          return;
+        }
         status.lastSavedAt = Date.now();
         writeErrors.delete(entry.key);
         refreshWriteError();
         emit();
       })
       .catch((e: unknown) => {
+        inFlightWrites -= 1;
+        refreshPendingWrites();
+        if (generationFor(entry.key) !== entry.generation) {
+          emit();
+          return;
+        }
         // Delete-then-set moves this key to the most-recent position, so
         // `lastError` is always the newest failure's message.
         writeErrors.delete(entry.key);
@@ -255,10 +319,18 @@ function flush(): void {
 /**
  * Removes one key outright, and drops any write still queued for it so a
  * debounced flush cannot resurrect what was just removed.
+ *
+ * The guarantee covers writes flush() has already handed to the serial
+ * queue, not only debounced ones: bumping the key's generation makes every
+ * earlier write — captured in `pending` or waiting for its turn on the
+ * queue — a no-op when it runs, because it checks the generation before
+ * writing. Writes queued after this removal capture the new generation
+ * and are unaffected.
  */
 export async function removeStorageKey(key: string): Promise<void> {
+  writeGenerations.set(key, generationFor(key) + 1);
   pending.delete(key);
-  status.pendingWrites = pending.size;
+  refreshPendingWrites();
   emit();
   await AsyncStorage.removeItem(key);
   // The key is gone on purpose, so a failure recorded against its last

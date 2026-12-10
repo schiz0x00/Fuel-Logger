@@ -32,7 +32,11 @@ async function writeAndShare(
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    // Revoking in the same task as the click can cancel the download in
+    // some browsers — no file, and no error, because the export has
+    // already resolved by then. Deferring past the click task lets the
+    // download start first; the anchor can still go synchronously.
+    setTimeout(() => URL.revokeObjectURL(url), 0);
     return;
   }
 

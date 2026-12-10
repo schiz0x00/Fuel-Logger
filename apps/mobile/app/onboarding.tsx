@@ -298,7 +298,7 @@ function UnitOption({
   onPress: () => void;
 }) {
   const theme = useTheme();
-  const label = unit === "imperial" ? "Miles & gallons" : "Kilometres & litres";
+  const label = unit === "imperial" ? "Miles & gallons" : "Kilometers & liters";
   const sub = unit === "imperial" ? "MPG" : "L/100 km";
 
   return (

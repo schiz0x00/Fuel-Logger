@@ -232,10 +232,11 @@ What has and has not been verified, stated plainly:
 
 - **Verified:** the unit suite, the locale runs, lint, the Android and iOS
   JavaScript bundles, and the end-to-end suite against the web build. The
-  build workflow produces a release `.apk`.
-- **Not yet verified:** the app has not been run on a physical phone, and
-  the iOS project has never been compiled (that needs macOS). The widgets
-  in particular are untested on a device.
+  build workflow produces a release `.apk` and an unsigned `.ipa` that
+  contains the app and its widget extension.
+- **Not yet verified:** the app has not been run on a physical phone or a
+  simulator, on either platform. Compiling is not running: the widgets,
+  notifications and native sheets in particular are untested on a device.
 
 Two things are deliberately not built: **cloud sync**, because a server
 would undo the one promise the app is built around, and **translations**.

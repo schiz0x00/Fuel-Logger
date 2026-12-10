@@ -162,9 +162,15 @@ built, and are recorded under "Built since" below.
   record: `expo config --type introspect` evaluates both config plugins
   (iOS: the `ExpoWidgetsTarget` extension and the
   `group.app.fuellogger.mobile` App Group; Android: the
-  `.widget.FuelEconomyWidget` receiver), but nothing has been verified on
-  a device — placement, light/dark rendering, tap-through, the Android
-  Gradle build and the iOS extension build all still need hardware.
+  `.widget.FuelEconomyWidget` receiver). The Android debug build was
+  compiled locally — `expo prebuild --platform android` then
+  `./gradlew assembleDebug -PreactNativeArchitectures=x86_64` with JDK 21
+  produces an APK containing the widget receiver, its provider XML and the
+  four Inter fonts (see `docs/SUBMISSION.md` §4) — but that build predates
+  the last dependency changes, the release variant was not built, the iOS
+  extension has never been compiled, and nothing has been verified on a
+  device: placement, light/dark rendering and tap-through still need
+  hardware.
 - **T-18, CSV import — built.** `utils/csvImport.ts` is a pure reader
   (`parseCsvTable`, `parseFuelCsv`) that round-trips the app's own 20-column
   export, detects the delimiter and each column's decimal separator from the
@@ -441,6 +447,90 @@ its own vehicle's trips.
   rejects."* Left as is. The schema also guards the load path, and
   tightening it would silently drop a record already stored on someone's
   device — which is worse than keeping a fill-up that bought nothing.
+
+### Third pass - full audit, pass 2 of 3 (behaviour in use)
+
+The second half of the third pass re-read the app as fixed, in use: the
+forecast and storage edges the first half had not reached, counts spoken
+differently from how they were shown, forms judging an edit against the
+wrong history, and screens whose buttons re-ran a settled action. The
+pure logic behind the screen fixes was pinned in plain Node in the
+`pass2-*` test files. IDs keep the pass's own letters: A domain and
+storage, B tab screens and components, C stats and settings, D forms,
+E app wiring. Rows marked UI-only changed a screen or component with no
+pure helper behind it to pin.
+
+| ID | What was wrong | Pinned by |
+| --- | --- | --- |
+| A1 | An impossible fuel-level remainder clamped to a confident 0% | `pass2-domain`: "a negative remainder reports no fuel level instead of a confident 0%" |
+| A2 | `formatDaysUntil` interpolated raw day counts | `pass2-domain`: "formatDaysUntil uses localized digits in days, weeks and months" |
+| A3 | A last full tank dated in the future still got a next-fill-up date before it | `pass2-domain`: "a last full tank dated after today yields no days-until and no date"; `widget-summary`: "a future-dated last full tank shows no next fill-up line" |
+| A4 | The usual-fill volume average trusted a history-flagged tank | `pass2-domain`: "a history-flagged tank's volume stays out of the usual-fill average" |
+| A5 | Forecast confidence counted fill-ups, partials included, instead of measured intervals | `pass2-domain`: "eight partials around two full tanks do not claim full confidence"; "three measured intervals are a history; two are still early" |
+| A6 | The widget told a user with vehicles but none active to add one | `widget-summary`: "vehicles exist but none is active says to choose one, not to add one" |
+| A7 | `removeStorageKey` did not cancel a write already flushed to the queue, so a deleted key could be resurrected | `pass2-domain`: "removeStorageKey invalidates writes already handed to the queue" (structural) |
+| A8 | Settings said "All changes saved" while flushed writes were still in flight | `pass2-domain`: "pendingWrites counts down as each flushed write settles, not at hand-off" (structural) |
+| A9 | Only the first key's read warning was published when both stores had one | `pass2-domain`: "both stores' read warnings are published together, in key order" (structural) |
+| A10 | Web export revoked its blob URL in the same task as the click, cancelling the download in some browsers | `pass2-domain`: "the web export defers revoking the blob URL past the click" (structural) |
+| B1 | The History sort/filter checkmarks were not announced as selected, and the Filter button did not say a filter was active | UI-only |
+| B2 | The first-run dashboard and the vehicle picker sheet overflowed a short viewport with no way to scroll | UI-only |
+| B3 | Counts in visible and spoken text were interpolated raw in History, the dashboard, Trips and the chart labels — Latin digits, no grouping, fixed plurals — and the forecast's tank percentage likewise | `pass2-tabs`: "a single fill-up keeps the singular"; "a large count is grouped by the locale formatter"; "the History shown-count agrees with the visible toolbar count". The percentage was finished in `components/ForecastCard.tsx` with an Intl percent formatter (UI-only) |
+| B4 | The History search clear control and Cancel were below the minimum touch size | UI-only |
+| B5 | Saved History preferences landing after an early tap silently overwrote the tap | `pass2-tabs`: "preferences the user touched before the load landed are kept, not overwritten" |
+| B6 | A priceless fill-up's card announced a $0.000 price | UI-only |
+| B7 | The budget month was read fresh in render, so it could go stale across a month boundary | UI-only |
+| B8 | The storage-failure screen's buttons stayed enabled while a retry/reset was running | UI-only |
+| B9 | The reattach dialog's list could clip Cancel on a short viewport | UI-only |
+| B10 | The read-warning banner, which appears after load, was not a live region | UI-only |
+| B11 | The dashboard's no-vehicle state did not surface the read warning | UI-only |
+| B12 | The **bar** chart's bars carried an `onPress` on an SVG group, which on web react-native-svg turns into six responder props on a DOM element that React rejects as unknown event handlers, raising "Unknown event handler property" on web and a LogBox banner over the tab bar. This row first blamed the line chart's responder props; that diagnosis was wrong | UI-only — the bars' touch targets are now React Native `Pressable` columns laid over the plot (`components/charts.tsx`); the e2e console guard fails every test on that warning with no exception, the test's dev-overlay workaround was deleted, and the populated-layout e2e test now also taps a bar and checks its value appears (see below) |
+| C1 | The reminders switch showed the armed state while permission was still unknown | UI-only |
+| C2 | Settings' CSV and backup exports had no in-flight guard and shared one filename, so a double-tap raced itself | UI-only |
+| C3 | The storage-health "saved at" instant froze at mount | UI-only |
+| C4 | A CSV destination archived vehicle was not named as archived in the import review | UI-only |
+| C5 | The price caption described a lifetime average line that was not drawn when no tank was priced | UI-only |
+| C6 | The average-economy caption keyed off the fill-up count, contradicting a real one-tank figure | UI-only |
+| C7 | With more than five priced stations the dearest — named by the verdict — was sliced out of the rows shown | `pass2-stats`: "more than five stations: the dearest is appended with its real rank" |
+| C8 | Station and grade accessibility labels hardcoded the plural, printed counts raw, and dropped the visible trend line | `pass2-stats`: "a single fill-up is announced in the singular"; "the visible price trend is part of the label"; "cheapest and price range survive in the label, in order" |
+| C9 | Raw counts across Settings, Stats and the station/anomaly cards | UI-only (station/grade counts pinned by C8) |
+| C10 | Future-dated rows on Stats were keyed by date, colliding on the same day | UI-only |
+| C11 | The `summariseStations` wiring guard could be bypassed by a named-constant limit or a nested call | `pass1-stats`: "stats.tsx calls summariseStations without a finite numeric limit" (balanced-parentheses argument parse) |
+| C12 | The Stats trend caption ranked a flagged latest reading against the user's average | `pass2-stats`: "a suspicious latest measured reading yields no figure for the trend" (plus scan-back, older-suspicious, reset and empty cases) |
+| C13 | Stats' empty and empty-range states did not surface the read warning | UI-only |
+| D1 | Editing an earlier same-day fill-up pooled its successor as a predecessor, blocking or misjudging the edit | `pass2-forms`: "editing the earlier of two same-day fill-ups is not blocked by its successor"; "a backdated entry before every record has no predecessor" |
+| D2 | The maintenance form seeded its odometers against an unloaded chain on a cold open | UI-only |
+| D3 | The maintenance forms had no dirty guard, so typed edits could be discarded silently | UI-only |
+| D4 | Save handlers could run twice on a double-tap | UI-only |
+| D5 | A linked trip that had ended or been deleted vanished from the fill-up form without a word | UI-only |
+| D6 | A recorded grade outside the vehicle's choices had no tab to select, so the form disagreed with itself | `pass2-forms`: "a premium grade on a diesel vehicle appears as an option" |
+| D7 | "New personal best" was judged against predecessors only, so an edited earlier tank could claim a later tank's record | `pass2-forms`: "a later, better tank stops an edited earlier tank claiming the record" |
+| D8 | The fill-up preview called a first tank what was only an unestablished usual | `pass2-forms`: "no average but a predecessor full tank is not the first tank" |
+| D9 | `Field` dropped its hint for assistive technology where `StackedField` kept it | UI-only |
+| D10 | Form placeholders and raw counts bypassed `formatNumber` | UI-only |
+| D11 | The maintenance service form's focus chain pointed at the wrong fields | UI-only |
+| D12 | A station chip did not apply the tapped station's known grade on blur | UI-only |
+| D13 | Switching the maintenance form to log a service left the scroll position down the reminder form | UI-only |
+| D14 | The station hint quoted an average price for a station with no priced fill-up | UI-only |
+| D15 | Editing a fill-up rewrote its untouched odometer, volume and price at seed-rounded precision and retagged the record to the display unit | `pass2-forms`: "an untouched decimal odometer survives a save in the same unit system"; "one touched field stores the typed value and converts the untouched ones exactly once" |
+| E1 | The vehicle, trip and onboarding save handlers could complete twice | `pass2-app`: "the vehicle save checks the settled ref before it can save twice" (and its archive/delete, trip and onboarding twins) |
+| E2 | Notification permission and the armed reminder were read only at mount, so a grant made in OS settings while the app was backgrounded never took effect inside it | `pass2-app`: "the permission hook refreshes when the app becomes active"; "the scheduling effect re-runs on foreground through a token in its deps" |
+| E3 | Start Fresh left the error and warning it had just obsoleted on screen | `pass2-app`: "settings resetUnreadable clears error and warning after the removal" (and its fuel twin) |
+| E4 | **Not done.** Rendering nothing while an onboarding redirect was pending was tried and reverted: the children are the navigator the redirect goes through, so returning null unmounted it, `router.replace` had nowhere to land, and the app sat blank — every e2e test failed that way. The gate returns null only while loading; one frame of the wrong screen remains, as the lesser fault. `pass2-app` pins the opposite of the original fix: "the gate returns null only while loading, and renders its children in every other state" |
+| E5 | Renaming the active vehicle did not reschedule its reminder under the new name | `pass2-app`: "the scheduling effect depends on the vehicle name the body reads" |
+| E6 | The vehicle banner count and the reminder body interpolated raw day counts | `pass2-app`: "the banner formats the fill-up count instead of interpolating it raw"; "the reminder body groups a large lead time instead of stamping it raw" |
+| E7 | Legal `h3` headings lacked the header accessibility role their `h2`s carried | `pass2-app`: "legal h3 sub-headings carry the header accessibility role like h2" |
+| E8 | Onboarding's decorative glyphs were exposed to assistive technology | `pass2-app`: "onboarding decorative glyphs are hidden from assistive technology" |
+| E9 | The notification channel was not awaited before scheduling, and a rejected schedule could be recorded as armed | `pass2-app`: "the scheduling run awaits the cached channel before scheduling"; "a rejected schedule is caught and never recorded as armed" |
+| — | The maintenance list rows were memoised but the memo could never hit — inline per-row callbacks recreated every row's props on every keystroke. **Not acted on:** speculative performance (no measured jank; the lists are the user's own service history), recorded here so it is not re-derived | — |
+| — | The suite only passed on an English-locale machine: expectations hard-coded Latin digits, grouped counts and English month-days the code correctly localizes, and one widget label doubled a German date's own period | Locale expectations rebuilt with `formatNumber`/`number()`/the same Intl formatters; typed-text tests pin `en-US` with `setNumberLocale`; `utils/widgetSummary.ts` joins label sentences without doubling terminal punctuation. `pnpm run test:locales` (new) runs every file under de-DE/New York, fa-IR/Tehran and fr-FR/Kiritimati, and is a CI step beside `verify` |
+| — | The iOS tab-bar glyphs were plain strings behind an `as never` cast, so a typo rendered nothing on iOS and nothing failed; the form-primitives guard caught only exact-name declarations in two shapes; two "distance-weighted average" tests pinned cases where weighting coincides with the mean of ratios; the 5,000-record test asserted a 400 ms wall-clock budget | Tab specs typed `SFSymbol` (cast dropped) and asserted against the installed declaration in `icons.test.ts`; `form-primitives` broadened to every declaration shape and asserts each screen imports what it uses; the two analytics tests retitled to the total-over-total figure they pin; the timing bound raised to a blow-up-only 5 s |
+| — | Several e2e tests asserted layout only — a swapped legal document, a wrong screen behind a URL, a form whose end was unreachable all passed; the e2e server crashed on a malformed URI and answered missing assets with `index.html`; the console guard's comment claimed a chart warning it never matched | E2E now asserts each screen's identity and way out (legal titles differ, unknown doc and route states, the trip form's first field, each form's last field and Save after scrolling); `e2e/serve.mjs` answers 400/404; the guard matches "Unknown event handler property" and fails every test on it with no exception — the one exception the populated charts test used to carry, and its dev-overlay workaround with it, were deleted once the warning's real source (the bar chart's pressable SVG bars, B12) was replaced with React Native touch targets |
+| — | README and this document said the Android Gradle build could not be built here and was unverified, contradicting SUBMISSION; the mock-data generator named a menu path that no longer exists, omitted the settings arrays it emits, tagged fill-ups with trips outside their dates and stored a derived efficiency; the documented `serve` flow served `static-build/` while claiming the web export, and the landing page's QR script ran before the mobile redirect | Docs aligned with SUBMISSION (§4) and with `scripts/build.js`; the generator fixed on all four points and re-validated through `parseBackup` (1,226 fill-ups accepted, 4 trip-tagged, none outside its trip's window, none carrying a stored efficiency); the landing redirect now runs before, and independently of, the QR code, which is guarded and hidden when the link is empty |
+| — | Several global pnpm overrides sit outside their parents' declared ranges and worked for reasons nobody had written down (uuid 11, esbuild 0.28, xmldom 0.8 under plist, nanoid 3 under vite, js-yaml 4.3 under orval's exact 4.1.1, minimatch@11's brace-expansion, dormant minimatch@9/@12/@13 pins) | Each pin now carries a comment naming the parents it is outside and the call shape that makes it work today, verified against the installed parents' sources; `tests/toolchain.test.ts` gained `@expo/ngrok`'s uuid.v4 call and esbuild-as-tsx-resolves-it. Versions unchanged |
+| R1 | On the maintenance service form, tapping a reminder chip and then "A one-off job" left the reminder's name in the name field, so the new unsaved-changes guard reported edits the user never typed. Found by the independent review of this pass | UI-only — returning to "A one-off job" restores the name the user typed, or the mount seed when they typed none |
+| R2 | Changing one History preference before the saved preferences finished loading discarded the whole load, and the write that followed persisted the defaults over the saved fields the user never touched; a tap re-selecting the current value also counted as a touch. Found by the same review | `pass2-tabs`: "preferences the user touched before the load landed are kept, not overwritten" (now per-field); "loaded preferences apply in full when the user touched nothing"; "loaded preferences change nothing when the user touched every field" |
+| R3 | "New personal best" for an edited or backdated fill-up was judged against the other readings as derived before the edit, but the next full tank's interval starts at this record, so the comparison could be against a number the save was about to change. Found by the same review | `pass2-forms`: "editing a middle tank's odometer so its successor improves past it does not claim a personal best"; "a genuinely best new tank still claims a personal best against the re-derived chain" |
+| — | The independent review of this pass looked for a further change that passes every gate but breaks the app, after the onboarding gate (E4) — the one such change this pass produced and reverted — and found none: the save paths, the chain split, the reminder and storage edges, the line chart's responder wrapper, the forecast and widget consumers, and the stats/settings batch were each checked and found sound | — |
 
 ### Layout and safe areas (follow-up pass)
 

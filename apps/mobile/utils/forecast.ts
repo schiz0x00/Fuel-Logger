@@ -158,7 +158,7 @@ export function computeForecast(
       : Math.max(0, avgFillUpIntervalDays - daysSinceLast);
 
   /**
-   * How much fuel is in the tank right now.
+   * How much fuel is in the tank today.
    *
    * Tank-to-tank accounting knows how much was bought since the last full
    * tank, and how much of it has been burned since. What is left is the
@@ -169,7 +169,16 @@ export function computeForecast(
    * of the distance covered since it — before that the tank's contents are
  * unknown, and saying "full" would be a guess dressed as a fact.
    */
-  const fuelLevel = computeFuelLevel(chain, tankCapacity);
+  //
+  // The last reading is not today. Between then and now the car has been
+  // driven, at the pace this history measures, so the level is projected
+  // forward by that distance. Without it a tank filled four days ago read
+  // "about 100% left" beside a countdown saying the next fill-up was a
+  // week away — the two halves of one card describing different days.
+  const lastRecord = chain[chain.length - 1];
+  const drivenSinceLastReading =
+    avgDailyDistance * wholeDaysSince(lastRecord.timestamp, now);
+  const fuelLevel = computeFuelLevel(chain, tankCapacity, drivenSinceLastReading);
 
   // The range the remaining fuel represents, from the vehicle's own economy.
   // `fuelLevel` is a fraction of the tank, so the fuel left is that
@@ -229,6 +238,20 @@ export function computeForecast(
   };
 }
 
+/**
+ * Whole calendar days from a record's date to today, in local time, and
+ * zero for a record dated in the future. Calendar days, not elapsed
+ * milliseconds: a fill-up this morning has not yet had a day's driving
+ * taken out of it, and a 23-hour spring-forward day is still a day.
+ */
+function wholeDaysSince(timestamp: number, now: number): number {
+  const then = new Date(timestamp);
+  const today = new Date(now);
+  const thenMidnight = new Date(then.getFullYear(), then.getMonth(), then.getDate()).getTime();
+  const todayMidnight = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+  return Math.max(0, Math.round((todayMidnight - thenMidnight) / MS_PER_DAY));
+}
+
 export function formatDaysUntil(days: number | null): string {
   if (days === null) return "—";
   if (days < 0.5) return "Due now";
@@ -244,9 +267,10 @@ export function formatDaysUntil(days: number | null): string {
  * known.
  *
  * The chain knows the odometer reading of every record, so it knows how far
- * the car has driven since the last full tank. With the vehicle's own burn
- * rate, that distance says how much fuel has been used, and the partial
- * fills since then say how much was put back.
+ * the car had driven since the last full tank when it was last read, and
+ * `drivenSinceLastReading` is the estimate of how far it has gone since.
+ * With the vehicle's own burn rate, that distance says how much fuel has
+ * been used, and the partial fills since then say how much was put back.
  *
  * It needs three things to be knowable, and returns null without any of
  * them: a tank size on the vehicle, a full tank to measure from, and a
@@ -261,6 +285,7 @@ export function formatDaysUntil(days: number | null): string {
 function computeFuelLevel(
   chain: DerivedFillUp[],
   tankCapacity: number | null,
+  drivenSinceLastReading: number,
 ): number | null {
   if (tankCapacity === null || tankCapacity <= 0) return null;
 
@@ -289,8 +314,11 @@ function computeFuelLevel(
   // in. Every record carries an odometer reading, including a partial, so
   // the distance is known even when the last fill was only a top-up.
   const lastOdometer = chain[chain.length - 1].odometer;
-  const distanceSince = lastOdometer - chain[lastFullIndex].odometer;
-  if (distanceSince < 0) return null;
+  const recordedSince = lastOdometer - chain[lastFullIndex].odometer;
+  if (recordedSince < 0) return null;
+  // Plus the distance driven since that last reading, which no record
+  // carries yet: the caller's estimate from the history's daily pace.
+  const distanceSince = recordedSince + Math.max(0, drivenSinceLastReading);
 
   let addedSinceFull = 0;
   for (let i = lastFullIndex + 1; i < chain.length; i += 1) {
@@ -300,11 +328,14 @@ function computeFuelLevel(
   const burned = distanceSince / distancePerUnit;
   const remaining = tankCapacity - burned + addedSinceFull;
 
-  // A negative remainder is not an empty tank: it means the inputs
-  // contradict each other (a mistyped odometer, capacity or burn rate), so
-  // the level is unknown — the same call this function makes for every
-  // other impossible input. Clamped above only: a tank topped up past its
-  // burn since the last full tank cannot be more than full.
+  // A negative remainder is not an empty tank. Either the inputs
+  // contradict each other (a mistyped odometer, capacity or burn rate), or
+  // the projection has run past empty because nothing has been logged for
+  // weeks — the car has been refuelled without a record, or driven less
+  // than usual. Both ways the level is unknown, the same call this
+  // function makes for every other impossible input. Clamped above only:
+  // a tank topped up past its burn since the last full tank cannot be
+  // more than full.
   if (remaining < 0) return null;
   return Math.min(1, remaining / tankCapacity);
 }

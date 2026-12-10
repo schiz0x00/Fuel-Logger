@@ -77,7 +77,9 @@ jobs:
     needs: version
     if: github.event_name == 'push' || inputs.platform != 'ios'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # 37 minutes for two architectures on a private repository's two-core
+    # runner; a third architecture would not fit in an hour.
+    timeout-minutes: 90
     env:
       VERSION: ${{ needs.version.outputs.version }}
       ABIS: ${{ inputs.android-abis || 'arm64-v8a,armeabi-v7a' }}

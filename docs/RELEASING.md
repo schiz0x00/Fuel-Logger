@@ -75,14 +75,16 @@ certificate and profiles, and there is no general way to provide them.
 
 ### What has and has not been run
 
-Stated plainly, because a workflow that has never run is a draft:
-
-- The Android steps mirror a build that has been done by hand on Linux
-  (`expo prebuild`, then Gradle), in the debug variant. The release variant
-  and the signing step have not been run.
-- **The iOS project has never been compiled anywhere.** The first run of
-  the iOS job is the first time Xcode sees this app. If it fails, the
-  build log is uploaded as an artifact named `xcodebuild-log`.
+- **Android: run.** The workflow has built a release `.apk` on GitHub's
+  runner: 54 MB, `arm64-v8a` and `armeabi-v7a`, with a signature that
+  verifies. It took 37 minutes on a private repository's two-core runner.
+  The step that re-signs with your own key has not run, because no signing
+  secrets are set, and the file has not been installed on a phone.
+- **iOS: never run.** The iOS project has not been compiled anywhere, so
+  the first run of the iOS job is the first time Xcode sees this app. If
+  it fails, the build log is uploaded as an artifact named
+  `xcodebuild-log`. macOS runners are billed at ten times the rate of
+  Linux ones on a private repository and are free on a public one.
 
 ## EAS Build
 

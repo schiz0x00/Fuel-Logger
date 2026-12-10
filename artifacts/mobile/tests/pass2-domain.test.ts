@@ -212,16 +212,101 @@ function source(relativePath: string): string {
   return readFileSync(join(APP_ROOT, relativePath), "utf8");
 }
 
+/**
+ * The body of the function or branch starting at `marker`: from the first
+ * `{` after the marker to its matching `}`, string contents skipped so a
+ * brace inside a literal cannot close it early. Asserting inside the slice
+ * is what makes these checks fail when the load-bearing line itself is
+ * deleted — a word search over the whole file stays green on the other
+ * occurrences of the same word.
+ */
+function bodySlice(text: string, marker: string): string {
+  const at = text.indexOf(marker);
+  assert.ok(at !== -1, `source must contain ${marker}`);
+  const open = text.indexOf("{", at);
+  assert.ok(open !== -1, `${marker} has no body`);
+  let depth = 0;
+  let state: "code" | "single" | "double" | "template" | "line" | "block" = "code";
+  for (let i = open; i < text.length; i++) {
+    const ch = text[i];
+    const next = text[i + 1] ?? "";
+    if (state === "code") {
+      if (ch === "/" && next === "/") state = "line";
+      else if (ch === "/" && next === "*") state = "block";
+      else if (ch === "'") state = "single";
+      else if (ch === '"') state = "double";
+      else if (ch === "`") state = "template";
+      else if (ch === "{") depth++;
+      else if (ch === "}") {
+        depth--;
+        if (depth === 0) return text.slice(open, i + 1);
+      }
+    } else if (state === "line") {
+      if (ch === "\n") state = "code";
+    } else if (state === "block") {
+      if (ch === "*" && next === "/") state = "code";
+    } else if (ch === "\\") {
+      i++;
+    } else if (
+      (state === "single" && ch === "'") ||
+      (state === "double" && ch === '"') ||
+      (state === "template" && ch === "`")
+    ) {
+      state = "code";
+    }
+  }
+  assert.fail(`${marker} body never closes`);
+  throw new Error(`${marker} body never closes`);
+}
+
+function removeInvalidatesQueuedWrites(storageSource: string): boolean {
+  const body = bodySlice(
+    storageSource,
+    "export async function removeStorageKey",
+  );
+  return body.includes("writeGenerations.set(key, generationFor(key) + 1)");
+}
+
+function settleHandlersCountDown(storageSource: string): boolean {
+  const body = bodySlice(storageSource, "function flush()");
+  const settles = body.split("inFlightWrites -= 1").length - 1;
+  return (
+    settles >= 2 &&
+    !body.includes("inFlightWrites = 0") &&
+    !body.includes("status.pendingWrites = 0")
+  );
+}
+
+function warningsPublishTogether(storageSource: string): boolean {
+  const body = bodySlice(storageSource, "reportReadWarning");
+  return (
+    body.includes("[...readWarnings.keys()].sort()") &&
+    body.includes('parts.join(" ")') &&
+    !body.includes("readWarnings.values()][0]")
+  );
+}
+
+function webRevokeIsDeferred(exportSource: string): boolean {
+  const branch = bodySlice(exportSource, 'if (Platform.OS === "web")');
+  return /setTimeout\(\(\) => URL\.revokeObjectURL\(url\), 0\)/.test(branch);
+}
+
 test("removeStorageKey invalidates writes already handed to the queue", () => {
   // flush() snapshots pending writes into the serial queue; a removal must
   // bump a per-key generation that the queued run checks, or the captured
   // write resurrects the deleted key.
   const body = source("utils/storage.ts");
-  assert.ok(body.includes("writeGenerations"), "a per-key generation exists");
   assert.ok(
-    body.includes("generationFor(key) !== generation") ||
-      body.includes("!== entry.generation"),
-    "a queued write checks its generation when it runs",
+    removeInvalidatesQueuedWrites(body),
+    "removeStorageKey bumps the key's write generation inside its own body",
+  );
+  const mutated = body.replace(
+    "  writeGenerations.set(key, generationFor(key) + 1);\n",
+    "",
+  );
+  assert.ok(
+    !removeInvalidatesQueuedWrites(mutated),
+    "deleting the generation bump must fail this check",
   );
 });
 
@@ -229,8 +314,18 @@ test("pendingWrites counts down as each flushed write settles, not at hand-off",
   // Zeroing the count when flush() hands writes to the queue told Settings
   // "All changes saved" while the writes were still in flight.
   const body = source("utils/storage.ts");
-  assert.ok(!body.includes("status.pendingWrites = 0"), "flush must not zero the count");
-  assert.ok(body.includes("inFlightWrites"), "in-flight writes are counted");
+  assert.ok(
+    settleHandlersCountDown(body),
+    "both settle handlers decrement the in-flight count inside flush()",
+  );
+  const mutated = body.slice();
+  const zeroed = mutated
+    .split("inFlightWrites -= 1")
+    .join("inFlightWrites = 0");
+  assert.ok(
+    !settleHandlersCountDown(zeroed),
+    "zeroing the count at hand-off must fail this check",
+  );
 });
 
 test("both stores' read warnings are published together, in key order", () => {
@@ -238,10 +333,17 @@ test("both stores' read warnings are published together, in key order", () => {
   // whichever load happened to report first.
   const body = source("utils/storage.ts");
   assert.ok(
-    !body.includes("readWarnings.values()][0]"),
-    "the warning publisher must not take only the first warning",
+    warningsPublishTogether(body),
+    "reportReadWarning joins every key's warning, sorted by key",
   );
-  assert.ok(body.includes("readWarnings.keys()"), "warnings are gathered per key");
+  const mutated = body.replace(
+    'const next = parts.length === 0 ? null : parts.join(" ");',
+    "const next = readWarnings.get(keys[0]) ?? null;",
+  );
+  assert.ok(
+    !warningsPublishTogether(mutated),
+    "publishing only the first warning must fail this check",
+  );
 });
 
 test("the web export defers revoking the blob URL past the click", () => {
@@ -249,8 +351,16 @@ test("the web export defers revoking the blob URL past the click", () => {
   // browsers, with no error shown.
   const body = source("utils/exportCsv.ts");
   assert.ok(
-    body.includes("setTimeout"),
-    "the revoke is deferred past the click task",
+    webRevokeIsDeferred(body),
+    "the revoke runs inside a setTimeout in the web branch of writeAndShare",
+  );
+  const mutated = body.replace(
+    "setTimeout(() => URL.revokeObjectURL(url), 0);",
+    "URL.revokeObjectURL(url);",
+  );
+  assert.ok(
+    !webRevokeIsDeferred(mutated),
+    "an immediate revoke must fail this check",
   );
 });
 

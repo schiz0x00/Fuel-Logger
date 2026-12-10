@@ -63,6 +63,139 @@ function sourceFiles(dir: string): string[] {
  * `name="..."` and are skipped as routes — the tab bar layout is the one
  * exception, read separately below for its `android:` glyph names only.
  */
+/**
+ * Every string literal in a ternary BRANCH of an `icon=` / `name=` /
+ * `glyph=` prop expression (`icon={cond ? "check" : "share-2"}`), with its
+ * offset in the source. A pattern that requires the quote to follow `=` or
+ * `={` sees neither branch of a ternary, so a bogus glyph there rendered
+ * "?" on Android/web and passed every guard. Resolved pairs are not
+ * branches: the SF half of `sym(sf, feather)`, a `Platform.select` call and
+ * an `ios:` value are removed first (the patterns below already check the
+ * halves that reach Feather), as is the condition, whose literals compare
+ * rather than draw.
+ */
+function propExpressionLiterals(source: string): { value: string; index: number }[] {
+  const found: { value: string; index: number }[] = [];
+  const propRe = /\b(?:icon|name|glyph)\s*=\s*\{/g;
+  let match: RegExpExecArray | null;
+  while ((match = propRe.exec(source)) !== null) {
+    const open = match.index + match[0].length - 1;
+    let depth = 0;
+    let state: "code" | "single" | "double" | "template" = "code";
+    let end = -1;
+    for (let i = open; i < source.length; i++) {
+      const ch = source[i];
+      if (state === "code") {
+        if (ch === "'") state = "single";
+        else if (ch === '"') state = "double";
+        else if (ch === "`") state = "template";
+        else if (ch === "{") depth++;
+        else if (ch === "}") {
+          depth--;
+          if (depth === 0) {
+            end = i;
+            break;
+          }
+        }
+      } else if (ch === "\\") {
+        i++;
+      } else if (
+        (state === "single" && ch === "'") ||
+        (state === "double" && ch === '"') ||
+        (state === "template" && ch === "`")
+      ) {
+        state = "code";
+      }
+    }
+    if (end === -1) continue;
+    // Strip resolved pairs and Platform.select calls (same length, so
+    // offsets still index the source), then take the text after the first
+    // top-level `?` — both branches, nested ternaries included.
+    let expr = source.slice(open, end + 1);
+    const blank = (from: number, to: number) => {
+      expr =
+        expr.slice(0, from) +
+        expr.slice(from, to).replace(/[^\n]/g, " ") +
+        expr.slice(to);
+    };
+    for (const pair of expr.matchAll(/\b(?:sym|icon|iconName)\(\s*"[^"]+",\s*"[^"]+"\s*\)/g)) {
+      blank(pair.index, pair.index + pair[0].length);
+    }
+    for (const sel of expr.matchAll(/Platform\.select\s*\(/g)) {
+      let d = 0;
+      let s: "code" | "single" | "double" | "template" = "code";
+      const parenOpen = sel.index + sel[0].length - 1;
+      for (let i = parenOpen; i < expr.length; i++) {
+        const ch = expr[i];
+        if (s === "code") {
+          if (ch === "'") s = "single";
+          else if (ch === '"') s = "double";
+          else if (ch === "`") s = "template";
+          else if (ch === "(") d++;
+          else if (ch === ")") {
+            d--;
+            if (d === 0) {
+              blank(sel.index, i + 1);
+              break;
+            }
+          }
+        } else if (ch === "\\") {
+          i++;
+        } else if (
+          (s === "single" && ch === "'") ||
+          (s === "double" && ch === '"') ||
+          (s === "template" && ch === "`")
+        ) {
+          s = "code";
+        }
+      }
+    }
+    for (const iosPair of expr.matchAll(/\bios(?:Selected)?:\s*"[^"]+"/g)) {
+      blank(iosPair.index, iosPair.index + iosPair[0].length);
+    }
+    // The first top-level `?` (outside any nested bracket, string already
+    // blanked only for pairs — scan skipping literals here).
+    let nest = 0;
+    let branchAt = -1;
+    for (let i = 0; i < expr.length; i++) {
+      const ch = expr[i];
+      if (ch === '"' || ch === "'" || ch === "`") {
+        const close = ch;
+        i++;
+        while (i < expr.length && expr[i] !== close) {
+          if (expr[i] === "\\") i++;
+          i++;
+        }
+        continue;
+      }
+      if (ch === "{" || ch === "(" || ch === "[") nest++;
+      else if (ch === "}" || ch === ")" || ch === "]") nest--;
+      else if (ch === "?" && nest === 1 && expr[i + 1] !== "?") {
+        branchAt = i + 1;
+        break;
+      }
+    }
+    if (branchAt === -1) continue;
+    const branches = expr.slice(branchAt);
+    for (const lit of branches.matchAll(/"([^"]+)"/g)) {
+      found.push({ value: lit[1], index: open + branchAt + lit.index });
+    }
+    for (const lit of branches.matchAll(/'([^']+)'/g)) {
+      found.push({ value: lit[1], index: open + branchAt + lit.index });
+    }
+  }
+  return found;
+}
+
+test("glyph literals in a ternary prop expression are extracted, both branches", () => {
+  const snippet = `icon={saved ? "check" : "share-2"}`;
+  assert.deepEqual(
+    propExpressionLiterals(snippet).map((l) => l.value),
+    ["check", "share-2"],
+    "neither ternary branch may escape the glyph checks",
+  );
+});
+
 const PATTERNS = [
   /default:\s*"([a-z0-9.-]+)"/g,
   /android:\s*"([a-z0-9.-]+)"/g,
@@ -91,6 +224,12 @@ test("every glyph drawn on Android and web exists in Feather", () => {
           const line = source.slice(0, match.index).split("\n").length;
           unknown.push(`${relative(APP_ROOT, file)}:${line} "${match[1]}"`);
         }
+      }
+    }
+    for (const lit of propExpressionLiterals(source)) {
+      if (/^[a-z0-9.-]+$/.test(lit.value) && !feather.has(lit.value)) {
+        const line = source.slice(0, lit.index).split("\n").length;
+        unknown.push(`${relative(APP_ROOT, file)}:${line} "${lit.value}"`);
       }
     }
   }
@@ -146,14 +285,24 @@ test("every bare icon name is mapped to an SF Symbol or is an SF name itself", (
   ].filter((f) => !f.endsWith("_layout.tsx"));
   for (const file of files) {
     const source = readFileSync(file, "utf8");
+    const seen = new Set<string>();
+    const consider = (name: string, index: number) => {
+      if (!/^[a-z0-9.-]+$/.test(name)) return;
+      if (sfKeys.has(name) || name.includes(".")) return;
+      const line = source.slice(0, index).split("\n").length;
+      const entry = `${relative(APP_ROOT, file)}:${line} "${name}"`;
+      if (!seen.has(entry)) {
+        seen.add(entry);
+        missing.push(entry);
+      }
+    };
     for (const pattern of BARE_PATTERNS) {
       for (const match of source.matchAll(pattern)) {
-        const name = match[1];
-        if (!sfKeys.has(name) && !name.includes(".")) {
-          const line = source.slice(0, match.index).split("\n").length;
-          missing.push(`${relative(APP_ROOT, file)}:${line} "${name}"`);
-        }
+        consider(match[1], match.index);
       }
+    }
+    for (const lit of propExpressionLiterals(source)) {
+      consider(lit.value, lit.index);
     }
   }
   assert.deepEqual(

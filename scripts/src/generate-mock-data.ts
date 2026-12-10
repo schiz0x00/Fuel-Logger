@@ -543,6 +543,9 @@ function main() {
     fillUps: allFillUps,
     settings: {
       unitSystem: "metric",
+      // The price model above is €/L; without a currency the import reads
+      // these prices as the default dollars.
+      currency: "EUR",
       vehicles: vehicleEntries,
       activeVehicleId: "v1_golf",
       remindersEnabled: true,

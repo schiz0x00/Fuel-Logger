@@ -256,8 +256,12 @@ test.describe("logging", () => {
       const rows = [...document.querySelectorAll("div")].filter(
         (e) => e.childElementCount === 0 && /Shell Station/.test(e.innerText),
       );
+      // No rows found is a failure, not -Infinity under the tab bar:
+      // Math.max() of an empty list would pass the assertion below vacuously.
+      if (rows.length === 0) return null;
       return Math.max(...rows.map((r) => r.getBoundingClientRect().bottom));
     });
+    expect(lastRowBottom).not.toBeNull();
     expect(lastRowBottom).toBeLessThanOrEqual(await bottomChromeTop(page, ["Log a fill-up", "Log Fill-Up"]));
   });
 });
@@ -271,6 +275,26 @@ test.describe("other screens", () => {
     await expect(footer).toBeVisible();
     const box = (await footer.boundingBox())!;
     expect(box.y + box.height).toBeLessThanOrEqual(await bottomChromeTop(page, ["Add Vehicle"]));
+  });
+
+  test("choosing Dark in Settings changes the colours, on web too", async ({ page }) => {
+    // The browser reports a light system scheme here. The preference used
+    // to be applied only by asking the OS to follow the app, which the web
+    // has no API for: the control changed its own selection and nothing
+    // else. The page's text colour is read before and after.
+    await onboard(page);
+    await openTab(page, "Settings");
+    // An unselected tab-bar label: its colour is a plain text role, so it
+    // differs between the two schemes and does not move with selection.
+    const label = page.getByRole("tab", { name: "Dashboard" }).getByText("Dashboard");
+    const colourOf = () => label.evaluate((el) => getComputedStyle(el).color);
+    const light = await colourOf();
+    const dark = page.getByRole("tab", { name: "Dark" });
+    await dark.scrollIntoViewIfNeeded();
+    await dark.click();
+    await expect.poll(colourOf).not.toBe(light);
+    await page.getByRole("tab", { name: "Light" }).click();
+    await expect.poll(colourOf).toBe(light);
   });
 
   test("a new trip opens from the trips tab", async ({ page }) => {

@@ -48,7 +48,8 @@ The first complete version.
 
 ### Known limits
 
-- Not yet run on a physical device; the iOS project has not been compiled.
+- Built for Android and iOS by the build workflow, but not yet run on a
+  physical device or a simulator on either.
 - The fuel level on the forecast card is an estimate for today, projected
   from the last reading at the history's daily pace.
 - The CSV reader has not been verified against real exports from other

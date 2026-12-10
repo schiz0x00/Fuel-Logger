@@ -80,11 +80,15 @@ certificate and profiles, and there is no general way to provide them.
   verifies. It took 37 minutes on a private repository's two-core runner.
   The step that re-signs with your own key has not run, because no signing
   secrets are set, and the file has not been installed on a phone.
-- **iOS: never run.** The iOS project has not been compiled anywhere, so
-  the first run of the iOS job is the first time Xcode sees this app. If
-  it fails, the build log is uploaded as an artifact named
-  `xcodebuild-log`. macOS runners are billed at ten times the rate of
-  Linux ones on a private repository and are free on a public one.
+- **iOS: run.** The workflow has archived the app with Xcode 26 on a
+  `macos-26` runner in 20 minutes, the first time this project was ever
+  compiled for iOS. The 16 MB `.ipa` contains the app
+  (`app.fuellogger.mobile`, iOS 16.4 and later) and its WidgetKit
+  extension, and is unsigned by design. It has not been signed, installed
+  or opened on an iPhone or a simulator. If a later run fails, the build
+  log is uploaded as an artifact named `xcodebuild-log`.
+- **The release job** that attaches both files to a draft GitHub Release
+  runs only on a version tag, and no tag has been pushed yet.
 
 ## EAS Build
 

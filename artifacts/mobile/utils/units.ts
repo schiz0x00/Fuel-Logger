@@ -1,7 +1,8 @@
 export type UnitSystem = "imperial" | "metric";
 
 const KM_PER_MILE = 1.60934;
-const L_PER_GAL = 3.78541;
+/** Litres in a US gallon — the one definition every file converts with. */
+export const L_PER_GAL = 3.78541;
 
 export function distanceLabel(u: UnitSystem) {
   return u === "imperial" ? "mi" : "km";
@@ -20,13 +21,6 @@ export function distanceFullLabel(u: UnitSystem) {
 }
 export function volumeFullLabel(u: UnitSystem) {
   return u === "imperial" ? "gallons" : "liters";
-}
-export function efficiencyFullLabel(u: UnitSystem) {
-  return u === "imperial" ? "MPG" : "L/100km";
-}
-
-export function mpgToL100km(mpg: number) {
-  return 235.215 / mpg;
 }
 export function l100kmToMpg(l100km: number) {
   return 235.215 / l100km;
@@ -73,11 +67,6 @@ export function computeEfficiency(
 
 export function isHigherBetter(u: UnitSystem) {
   return u === "imperial";
-}
-
-export function formatEfficiency(val: number | null, u: UnitSystem) {
-  if (val === null) return "—";
-  return `${val.toFixed(1)} ${efficiencyLabel(u)}`;
 }
 
 /** The countries that measure road distance in miles. */

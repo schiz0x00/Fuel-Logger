@@ -19,7 +19,7 @@ import {
   byNewestFirst,
   byOldestFirst,
   byWorstEconomy,
-  latestMeasuredIsAtNewestFillUp,
+  latestMeasuredEconomyCaption,
   otherEconomyChangesOnDelete,
 } from "@/utils/displayRules";
 import { tripCostBreakdown } from "@/utils/tripStats";
@@ -167,27 +167,38 @@ test("a middle full tank changes only the next tank, which absorbs its distance 
 
 console.log("\nC4 — the newest measured reading may belong to an older fill-up");
 
-test("a chain ending in its measured full tank reports the reading is at the newest fill-up", () => {
+test("a chain ending in its measured full tank captions the figure as the last fill-up's", () => {
   const chain = chainOf([
     f({ odometer: 1000, date: "2026-01-01" }),
     f({ odometer: 1300, date: "2026-01-15" }),
   ]);
-  assert.equal(latestMeasuredIsAtNewestFillUp(chain), true);
+  assert.equal(latestMeasuredEconomyCaption(chain), "Last fill-up economy");
 });
 
-test("a chain ending in a partial reports the newest measured reading is older", () => {
+test("a chain ending in a partial does not caption the measured figure as the last fill-up's own", () => {
+  // The newest measured reading belongs to the full tank before the
+  // partial, so the caption names that tank — captioning it as the last
+  // fill-up's own figure attributes it beside the partial's date to a
+  // fill-up it does not belong to.
   const chain = chainOf([
     f({ odometer: 1000, date: "2026-01-01" }),
     f({ odometer: 1300, date: "2026-01-15" }),
     f({ odometer: 1400, date: "2026-01-20", volume: 5, isPartial: true }),
   ]);
-  assert.equal(latestMeasuredIsAtNewestFillUp(chain), false);
+  assert.equal(latestMeasuredEconomyCaption(chain), "Last full tank economy");
+  assert.notEqual(
+    latestMeasuredEconomyCaption(chain),
+    "Last fill-up economy",
+    "the scanned-back figure must not be captioned as the partial's own",
+  );
 });
 
-test("an empty chain, and a chain with no measured reading, report false", () => {
-  assert.equal(latestMeasuredIsAtNewestFillUp([]), false);
+test("an empty chain, and a chain with no measured reading, keep the last fill-up caption", () => {
+  // With no measured reading there is no figure to attribute, and the
+  // caption stays the last fill-up's (the hero shows no value beside it).
+  assert.equal(latestMeasuredEconomyCaption([]), "Last fill-up economy");
   const chain = chainOf([f({ odometer: 1000, date: "2026-01-01" })]);
-  assert.equal(latestMeasuredIsAtNewestFillUp(chain), false);
+  assert.equal(latestMeasuredEconomyCaption(chain), "Last fill-up economy");
 });
 
 console.log("\nC5 — newest first puts the later same-day fill-up above the earlier one");

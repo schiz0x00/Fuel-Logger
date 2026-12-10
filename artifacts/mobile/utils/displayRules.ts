@@ -157,6 +157,51 @@ export function loadedPreferencesToApply<T extends object>(
 }
 
 /**
+ * Whether History's sort/filter preferences may be written back.
+ *
+ * The gate opens on a successful load — the initial one, or a retry after a
+ * failed one — and on nothing else. A failed read must not open it, and
+ * neither must a change the user makes after the failure: that change
+ * carries defaults for every field the user did not touch, so writing it
+ * as-is would persist those defaults over saved choices still intact in
+ * storage. A change while the load is still in flight opens nothing
+ * either, for the same reason. What a post-failure change may write once
+ * its retry has landed is `historyPrefsToWriteAfterRetry` below; only the
+ * merged result of a successful retry makes the load count as succeeded.
+ */
+export function shouldWriteHistoryPrefs(input: {
+  loadSucceeded: boolean;
+}): boolean {
+  return input.loadSucceeded;
+}
+
+/**
+ * What a change made after a failed History-preferences load may write,
+ * once the load has been tried again.
+ *
+ * The retry is the whole point: until it succeeds, the saved choices for
+ * the fields the user did not touch are unread, and the preferences in
+ * hand carry defaults in their place. Writing those defaults over the
+ * saved choices is the failure this prevents. So a failed retry answers
+ * null — write nothing, and keep the user's change in memory for the
+ * session — while a successful retry answers the per-field merge
+ * (`loadedPreferencesToApply`): touched fields keep the user's value,
+ * untouched ones take the saved value that was just read.
+ */
+export function historyPrefsToWriteAfterRetry<T extends object>(input: {
+  retryLoaded: T | null;
+  current: T;
+  touchedFields: ReadonlySet<keyof T>;
+}): T | null {
+  if (input.retryLoaded === null) return null;
+  return loadedPreferencesToApply(
+    input.retryLoaded,
+    input.current,
+    input.touchedFields,
+  );
+}
+
+/**
  * The caption beside the best-economy value.
  *
  * The "needed" wording belongs to there being no value at all: with exactly
@@ -242,20 +287,33 @@ export function budgetSeedDigits(value: number, currencyDigits: number): number 
 }
 
 /**
- * Whether the newest measured economy reading belongs to the newest fill-up.
+ * The caption for the newest measured economy reading, decided by which tank
+ * that reading actually belongs to.
  *
- * When the newest fill-up is a partial it has no figure of its own, and the
- * hero and the widget scan back to the newest measured tank. Captioning that
- * older tank's figure as the LAST fill-up's economy, beside the partial's
- * date, attributes it to a fill-up it does not belong to — so the caption
- * names the last full tank instead. False for an empty chain and for a chain
- * with no measured reading at all.
+ * The newest measured entry is compared with the newest entry AND the newest
+ * full tank, because a partial is not the only way the newest fill-up can
+ * lack a figure of its own: a full tank that closed an odometer reset, or
+ * whose span was too small to measure, has none either. Captioning the
+ * scanned-back figure as that tank's economy attributes it to a fill-up it
+ * does not belong to — so the caption follows the measured entry: the newest
+ * fill-up's own figure is the last fill-up's, the newest full tank's figure
+ * (beside a newer partial) is the last full tank's, and anything older is
+ * only the last measured economy. With no measured reading there is no
+ * figure to attribute, and the caption stays the last fill-up's.
  */
-export function latestMeasuredIsAtNewestFillUp(
-  chain: readonly Pick<DerivedFillUp, "efficiency">[],
-): boolean {
-  if (chain.length === 0) return false;
-  return chain[chain.length - 1].efficiency !== null;
+export function latestMeasuredEconomyCaption(
+  chain: readonly Pick<DerivedFillUp, "efficiency" | "isFullTank">[],
+): string {
+  let measuredIndex = -1;
+  let fullIndex = -1;
+  for (let i = 0; i < chain.length; i++) {
+    if (chain[i].efficiency !== null) measuredIndex = i;
+    if (chain[i].isFullTank) fullIndex = i;
+  }
+  if (measuredIndex === -1) return "Last fill-up economy";
+  if (measuredIndex === chain.length - 1) return "Last fill-up economy";
+  if (measuredIndex === fullIndex) return "Last full tank economy";
+  return "Last measured economy";
 }
 
 const ONE_DP = new Intl.NumberFormat(undefined, {

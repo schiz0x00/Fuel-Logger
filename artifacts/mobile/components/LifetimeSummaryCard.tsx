@@ -4,7 +4,12 @@ import { Platform, StyleSheet, View } from "react-native";
 import { Icon, InsetGroup, SectionHeader, Touchable, Txt } from "@/components/ui";
 import { useMoney } from "@/hooks/useMoney";
 import { useTheme } from "@/theme";
-import type { DerivedFillUp, FuelStats } from "@/utils/analytics";
+import {
+  lifetimeDistanceCaption,
+  trustedBestEconomy,
+  type DerivedFillUp,
+  type FuelStats,
+} from "@/utils/analytics";
 import { bestEconomyCaption, fillUpCountLabel } from "@/utils/displayRules";
 import {
   distanceLabel,
@@ -105,30 +110,12 @@ function LifetimeSummaryCardComponent({
   const hasAnything =
     chain.length > 0 || stats.totalSpent > 0 || stats.totalDistance > 0;
 
-  // The "best" economy is the best *for this vehicle*, which is the highest
-  // MPG and the lowest L/100km. It is worked out here rather than taken from
-  // `stats`, because `computeStats` takes a plain Math.max and would report
-  // the worst tank in the history as the best one for every metric user.
-  //
-  // Flagged anomalies are excluded for the same reason the dashboard's
-  // `trustedAverageEfficiency` excludes them, and for the same reason
-  // FillUpCard refuses to compare one: a dropped odometer digit yields an
-  // economy figure that is computable and entirely wrong, and a "best" taken
-  // over all readings is exactly the record a typo would set.
+  // The one trusted-best definition (utils/analytics.ts): flagged anomalies
+  // are excluded there, so a dropped digit cannot set the record the card
+  // then displays as the vehicle's best.
   const best = useMemo(() => {
-    let bestValue: number | null = null;
-    let measured = 0;
-    for (const d of chain) {
-      if (d.efficiency === null || d.isAnomaly) continue;
-      measured += 1;
-      if (bestValue === null) {
-        bestValue = d.efficiency;
-        continue;
-      }
-      const better = higherIsBetter ? d.efficiency > bestValue : d.efficiency < bestValue;
-      if (better) bestValue = d.efficiency;
-    }
-    return { value: bestValue, measured };
+    const trusted = trustedBestEconomy(chain, higherIsBetter);
+    return { value: trusted.best, measured: trusted.measured };
   }, [chain, higherIsBetter]);
 
   // Hooks must all run before the early return below: on a fresh install the
@@ -153,11 +140,13 @@ function LifetimeSummaryCardComponent({
     caption: `spent over ${fillUpCountLabel(stats.fillUpCount)}`,
   };
 
-  // Distance is the gap between the first odometer reading and the last, so it
-  // is zero after a single fill-up and rounds to zero for two that are closer
-  // together than a display unit. "0 mi driven" is a bare zero that reads as
-  // a fact about the car, so until there is a journey to report, the row shows
-  // the fuel that genuinely has been logged and says why distance is absent.
+  // Distance is `coveredDistance` — the segment sum that skips history
+  // anomalies and closes segments at resets — not last-minus-first, which
+  // after a reset would subtract the whole pre-reset history. It is zero
+  // after a single fill-up and rounds to zero for readings closer together
+  // than a display unit. "0 mi driven" is a bare zero that reads as a fact
+  // about the car, so until there is a journey to report, the row shows the
+  // fuel that genuinely has been logged and says why distance is absent.
   const distanceMeasure: Measure =
     stats.totalDistance > 0
       ? {
@@ -166,7 +155,7 @@ function LifetimeSummaryCardComponent({
         }
       : {
           value: volumeText,
-          caption: "of fuel so far — distance appears at your second fill-up",
+          caption: lifetimeDistanceCaption(stats.fillUpCount),
         };
 
   const bestMeasure: Measure = {

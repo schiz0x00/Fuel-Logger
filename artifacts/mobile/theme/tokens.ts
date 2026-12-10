@@ -4,9 +4,14 @@ import { Platform } from "react-native";
  * Design tokens.
  *
  * The app previously carried 48 raw hex literals across 10 files with four
- * different "good" greens and a single global radius. Everything visual now
- * resolves through here, which is what makes light/dark, platform, and
- * accessibility changes a one-file edit.
+ * different "good" greens and a single global radius. Colour roles, type,
+ * spacing, radii and platform shape resolve through here by convention, so
+ * a scheme change is normally a one-file edit. The convention has known
+ * exceptions, mostly in static StyleSheets where the theme is not in scope
+ * at definition time: dialog padding, a 6pt pill radius, "#000" shadow
+ * colours in components/ui.tsx, and chart padding constants. New values
+ * belong here when a token step fits; a literal outside this file should
+ * be a deliberate exception, not a second spelling of a token.
  */
 
 export const palette = {
@@ -158,9 +163,12 @@ const dark: ColorRoles = {
 export const colorRoles = { light, dark };
 
 /**
- * A 4pt spacing scale. Every gap, pad and inset in the app is one of these;
- * the previous code used bare 10/13/14/16/20 values, which is why the same
- * list was spaced 20px on one screen and 10px on another.
+ * A 4pt spacing scale. Gaps, pads and insets should be one of these; the
+ * previous code used bare 10/13/14/16/20 values, which is why the same list
+ * was spaced 20px on one screen and 10px on another. Bare literals remain
+ * in a few static StyleSheets (dialog scrims, chart padding) where the
+ * theme cannot be read at definition time — those are the exceptions, and
+ * they should not grow by imitation.
  */
 export const space = {
   xs: 4,
@@ -209,12 +217,6 @@ export const overline: { fontSize: 11, lineHeight: 14, letterSpacing: 0.8 } = {
   letterSpacing: 0.8,
 };
 
-export const duration = {
-  fast: 150,
-  normal: 220,
-  slow: 320,
-} as const;
-
 /**
  * Categorical chart palette.
  *
@@ -233,12 +235,6 @@ export const duration = {
 export const seriesColors = {
   light: ["#ea6a08", "#2563eb", "#0d9488", "#7c3aed"],
   dark: ["#ea6a08", "#3b82f6", "#0d9488", "#8b5cf6"],
-} as const;
-
-/** Single-hue ramp for magnitude. Never a rainbow. */
-export const sequential = {
-  light: ["#ffedd0", "#fed7a3", "#fb9f3c", "#ea6a08", "#9a420c"],
-  dark: ["#7c390f", "#c25309", "#ea6a08", "#f97e13", "#fdba74"],
 } as const;
 
 /**

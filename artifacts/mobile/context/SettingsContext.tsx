@@ -24,6 +24,7 @@ import {
   normalizeSettingsWithReport,
 } from "@/utils/dataValidation";
 import { getEmissionFactor } from "@/utils/co2";
+import { setThemePreference } from "@/theme";
 import { createId } from "@/utils/id";
 import { formatNumber } from "@/utils/localeNumber";
 import {
@@ -120,6 +121,9 @@ interface SettingsContextValue extends PersistedSettings {
 const SettingsContext = createContext<SettingsContextValue | null>(null);
 
 function applyColorScheme(scheme: ColorSchemePreference) {
+  // The app's own colours follow the preference directly (see theme/index.ts);
+  // the call below is for what the system draws, and does not exist on web.
+  setThemePreference(scheme);
   // RN 0.86 replaced the old `null` "follow the system" sentinel with the
   // explicit "unspecified" value. The ternary is hoisted out of the try
   // because Hermes V1 cannot lower conditionals inside a try body.
@@ -169,8 +173,11 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     }
     loadSucceededRef.current = true;
     setLoadFailed(false);
-    setState(DEFAULT_SETTINGS);
-    applyColorScheme(DEFAULT_SETTINGS.colorScheme);
+    // Seeded as a first launch is (load effect below): the locale guess, not
+    // the defaults' imperial onboarding would preselect wrongly.
+    const fresh = { ...DEFAULT_SETTINGS, unitSystem: guessUnitSystem() };
+    setState(fresh);
+    applyColorScheme(fresh.colorScheme);
     // The removal succeeded, so the reported error and warning now
     // describe data that no longer exists: clear both, as replaceAll does.
     reportReadError(StorageKeys.settings, null);
@@ -621,10 +628,4 @@ export function useSettings(): SettingsContextValue {
   const ctx = useContext(SettingsContext);
   if (!ctx) throw new Error("useSettings must be used within SettingsProvider");
   return ctx;
-}
-
-/** Narrow selectors, so a component that only needs the unit system does not
- *  re-render when an unrelated setting changes. */
-export function useUnitSystem(): UnitSystem {
-  return useSettings().unitSystem;
 }

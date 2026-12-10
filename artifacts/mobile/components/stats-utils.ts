@@ -101,6 +101,48 @@ export interface PriceSeriesSelection {
  * Indices, not records, so a plotted point maps straight back to its chain
  * entry for anomaly marking and tap-through alike.
  */
+/**
+ * The price one plotted point stands for, or null when it has none.
+ *
+ * A priceless tank (an imported row with empty money cells) carries an
+ * effective price of 0 — the same population `computeStats` excludes from
+ * the average with its `> 0` guard. Plotting that 0 drew the line on the
+ * axis beside an average computed without the tank, and the tap readout
+ * called it a free fill-up. Null instead: the chart already splits its
+ * line at nulls, and the readout already has words for the gap.
+ */
+export function plottedPriceValue(
+  entry: Pick<DerivedFillUp, "effectivePricePerUnit">,
+): number | null {
+  const price = entry.effectivePricePerUnit;
+  return Number.isFinite(price) && price > 0 ? price : null;
+}
+
+/**
+ * The volume-weighted mean of the prices actually plotted, or null when
+ * nothing plotted carries a price.
+ *
+ * The fallback for the price readout only: when a range holds no full tank
+ * the range average is null, yet the fallback selection is plotting priced
+ * partials under a drawn lifetime average — "Not enough data yet" over
+ * visible prices would contradict the chart. Priceless tanks stay out of
+ * both the weighting and the weight, the same rule `computeStats` applies.
+ */
+export function plottedPriceAverage(
+  entries: readonly Pick<DerivedFillUp, "effectivePricePerUnit" | "volume">[],
+): number | null {
+  let weighted = 0;
+  let weight = 0;
+  for (const entry of entries) {
+    const price = plottedPriceValue(entry);
+    if (price === null) continue;
+    if (!Number.isFinite(entry.volume)) continue;
+    weighted += price * entry.volume;
+    weight += entry.volume;
+  }
+  return weight > 0 ? weighted / weight : null;
+}
+
 export function priceSeriesSelection(chain: DerivedFillUp[]): PriceSeriesSelection {
   const fullIndices: number[] = [];
   chain.forEach((d, i) => {
@@ -410,6 +452,30 @@ export function rankedRowsWithLast<T>(
     rows.push({ item: ranked[ranked.length - 1], rank: ranked.length - 1 });
   }
   return rows;
+}
+
+export interface ShownWithOverflow<T> {
+  shown: T[];
+  /** Entries past the cap, owed one "and N more" line rather than rows. */
+  hiddenCount: number;
+}
+
+/**
+ * The first `limit` entries, with the rest counted instead of rendered.
+ *
+ * A priceless import can name dozens of stations that only ever sold fuel
+ * with no price recorded; appending every one rendered the whole import
+ * inside the card. The cap keeps the card a handful of rows and the count
+ * keeps the hidden remainder visible as a number, the way the anomalies
+ * card already handles its overflow.
+ */
+export function shownWithOverflow<T>(
+  items: readonly T[],
+  limit: number,
+): ShownWithOverflow<T> {
+  const take = Math.max(0, limit);
+  const shown = items.slice(0, take);
+  return { shown, hiddenCount: items.length - shown.length };
 }
 
 export interface PricedEntryLabelInput {

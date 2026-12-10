@@ -99,7 +99,7 @@ interface FuelContextValue {
 const FuelContext = createContext<FuelContextValue | null>(null);
 
 export function FuelProvider({ children }: { children: React.ReactNode }) {
-  const { unitSystem, activeVehicleId, kgPerLitre } = useSettings();
+  const { unitSystem, activeVehicleId } = useSettings();
   const [allFillUps, setAllFillUps] = useState<FillUp[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -203,8 +203,8 @@ export function FuelProvider({ children }: { children: React.ReactNode }) {
   // ref could not do — the memo would not re-run — and the React Compiler
   // rejects a ref written during render outright.
   const stats = useMemo(
-    () => computeStats(chain, unitSystem, kgPerLitre),
-    [chain, unitSystem, kgPerLitre],
+    () => computeStats(chain, unitSystem),
+    [chain, unitSystem],
   );
 
   // The one guarded writer. Until a load has succeeded, an ordinary
@@ -391,13 +391,4 @@ export function useFuel(): FuelContextValue {
   const ctx = useContext(FuelContext);
   if (!ctx) throw new Error("useFuel must be used within FuelProvider");
   return ctx;
-}
-
-/** Derived fill-up chain only — for screens that never mutate history. */
-export function useFuelChain(): DerivedFillUp[] {
-  return useFuel().chain;
-}
-
-export function useFuelStats(): FuelStats {
-  return useFuel().stats;
 }

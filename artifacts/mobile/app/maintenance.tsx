@@ -31,7 +31,16 @@ import { useTheme, type Theme } from "@/theme";
 import { todayIso } from "@/utils/analytics";
 import { moneyLabel } from "@/utils/currency";
 import { formatNumber, parseLocalizedNumber } from "@/utils/localeNumber";
-import { getMaintenanceStatus } from "@/utils/maintenance";
+import {
+  costLabel,
+  dueCopy,
+  formatMaintenanceDate,
+  totalClause,
+  type DueCopy,
+  type Tone,
+} from "@/utils/maintenance";
+import { latestOdometer } from "@/utils/displayRules";
+import { isMissingRouteId } from "@/utils/routeParams";
 import {
   convertDistance,
   distanceLabel,
@@ -57,176 +66,6 @@ import { formatPlain } from "@/utils/intl";
  * years and an oil change every 5,000 miles are different kinds of promise,
  * and only a distance interval could be expressed before.
  */
-
-// ─── due-date maths ─────────────────────────────────────────────────────────
-
-type Tone = "bad" | "warning" | "good" | "neutral";
-
-interface DueCopy {
-  label: string;
-  tone: Tone;
-  /** Ties a colour to words, so nothing is signalled by colour alone. */
-  word: string;
-}
-
-/**
- * `Date#toLocaleDateString(locales, options)` builds a fresh
- * `Intl.DateTimeFormat` on every call and discards it: 0.027 ms per date,
- * against 0.0005 ms through an instance that was built once. At one date per
- * history row that made formatting 96% of the row's render cost, and this
- * function is called twice per row once the swipe action exists.
- *
- * The formatter is hoisted to module scope, the way `utils/currency.ts`
- * already does it. `undefined` resolves to the device locale, which is
- * resolved once here rather than per call — the same locale for the life of
- * the app, since nothing here can change it at runtime. Output is identical
- * for every valid date.
- */
-const HISTORY_DATE = new Intl.DateTimeFormat(undefined, {
-  year: "numeric",
-  month: "short",
-  day: "numeric",
-});
-
-function formatDate(iso: string): string {
-  const d = new Date(`${iso}T00:00:00`);
-  if (Number.isNaN(d.getTime())) return iso;
-  return HISTORY_DATE.format(d);
-}
-
-/**
- * A recorded cost, or nothing at all when the service was logged without one.
- * The distinction matters: the shared formatter answers "—" for a missing
- * value, which in a history row would claim we do not know the cost when what
- * actually happened is that none was entered. The formatter is passed in
- * rather than imported so the row stays bound to the user's currency.
- */
-function costLabel(
-  value: number | undefined,
-  format: (n: number | null | undefined) => string,
-): string | null {
-  if (value === undefined || !Number.isFinite(value)) return null;
-  return format(value);
-}
-
-/**
- * The trailing "· <amount> total" clause for the history summary, or "" when
- * there is no honest total to print.
- *
- * Summing `r.cost ?? 0` treats a service logged without a cost as a service
- * that cost nothing, so a car whose services were all logged without a price
- * would claim "$0.00 total" — a factual claim about money that is false. When
- * only some records carry a cost the sum is real but partial, so it says which
- * records it covers rather than under-reporting silently.
- */
-function totalClause(
-  records: MaintenanceRecord[],
-  formatCompact: (n: number | null | undefined) => string,
-): string {
-  const priced = records.filter(
-    (r) => r.cost !== undefined && Number.isFinite(r.cost),
-  );
-  if (priced.length === 0) return "";
-  const sum = priced.reduce((acc, r) => acc + (r.cost ?? 0), 0);
-  if (priced.length === records.length) {
-    return ` · ${formatCompact(sum)} total`;
-  }
-  return ` · ${formatCompact(sum)} total for the ${formatNumber(priced.length)} of ${formatNumber(
-    records.length,
-  )} with a cost`;
-}
-
-/**
- * One line describing when a service is next due. Whichever of distance and
- * calendar comes first wins, because that is the one that will actually catch
- * the user out.
- *
- * Both triggers are read off the one shared result, `evaluateReminders`:
- * the distance fields and the calendar fields (`nextDueDate`,
- * `daysUntilDue`, already counted in whole local calendar days there).
- * This screen only words them — it no longer computes a second calendar
- * due date of its own that the dashboard could disagree with.
- */
-function dueCopy(
-  reminder: MaintenanceReminder,
-  currentOdometer: number | null,
-  unitSystem: UnitSystem,
-  now: number,
-): DueCopy {
-  const distLabel = distanceLabel(reminder.unitSystem);
-
-  const service = getMaintenanceStatus(reminder, currentOdometer, unitSystem, now);
-  const distanceLine: DueCopy | null =
-    service.remaining === null
-      ? null
-      : service.remaining <= 0
-        ? {
-            label: `${formatPlain(Math.round(Math.abs(service.remaining)))} ${distLabel} overdue`,
-            tone: "bad",
-            word: "Overdue",
-          }
-        : service.status === "due_soon" && service.dueBy === "distance"
-          ? {
-              label: `${formatPlain(Math.round(service.remaining))} ${distLabel} remaining`,
-              tone: "warning",
-              word: "Due soon",
-            }
-          : {
-              label: `${formatPlain(Math.round(service.remaining))} ${distLabel} remaining`,
-              tone: "good",
-              word: "OK",
-            };
-
-  let calendarLine: DueCopy | null = null;
-  if (service.nextDueDate !== null && service.daysUntilDue !== null) {
-    const days = service.daysUntilDue;
-    calendarLine =
-      days < 0
-        ? {
-            label: `${formatPlain(Math.abs(days))} ${Math.abs(days) === 1 ? "day" : "days"} past due by date`,
-            tone: "bad",
-            word: "Overdue",
-          }
-        : days <= 14
-          ? {
-              // "Due now", not "Overdue": the label says the service is
-              // still in the future, and the word has to agree with it.
-              label:
-                days === 0
-                  ? "Due today"
-                  : `Due in ${formatPlain(days)} ${days === 1 ? "day" : "days"}`,
-              tone: "warning",
-              word: "Due now",
-            }
-          : days <= 30
-            ? {
-                label: `Due in ${formatPlain(days)} days`,
-                tone: "warning",
-                word: "Due soon",
-              }
-            : {
-                label: `Due ${formatDate(service.nextDueDate)}`,
-                tone: "good",
-                word: "OK",
-              };
-  }
-
-  // Whichever is more urgent wins. An unknown distance reading is not a reason
-  // to hide a calendar deadline that is already in the past.
-  if (calendarLine === null) {
-    return distanceLine ?? { label: "Not enough data yet", tone: "neutral", word: "No data" };
-  }
-  if (distanceLine === null) return calendarLine;
-  const severity: Record<Tone, number> = {
-    bad: 0,
-    warning: 1,
-    good: 2,
-    neutral: 3,
-  };
-  return severity[calendarLine.tone] <= severity[distanceLine.tone]
-    ? calendarLine
-    : distanceLine;
-}
 
 function toneColor(theme: Theme, tone: Tone): string {
   if (tone === "bad") return theme.colors.bad;
@@ -399,7 +238,7 @@ const HistoryRow = memo(function HistoryRow({
             scaleOnPress={false}
             haptic="medium"
             accessibilityRole="button"
-            accessibilityLabel={`Delete the ${record.name} record from ${formatDate(record.date)}`}
+            accessibilityLabel={`Delete the ${record.name} record from ${formatMaintenanceDate(record.date)}`}
             style={[
               styles.swipeAction,
               {
@@ -426,7 +265,7 @@ const HistoryRow = memo(function HistoryRow({
         ]}
         accessible
         accessibilityRole="text"
-        accessibilityLabel={`${record.name}, ${formatDate(record.date)}, ${details.join(", ")}`}
+        accessibilityLabel={`${record.name}, ${formatMaintenanceDate(record.date)}, ${details.join(", ")}`}
       >
         <View style={styles.flex}>
           <Txt variant="body" numberOfLines={1}>
@@ -460,7 +299,7 @@ const HistoryRow = memo(function HistoryRow({
             scaleOnPress={false}
             haptic="medium"
             accessibilityRole="button"
-            accessibilityLabel={`Delete the ${record.name} record from ${formatDate(record.date)}`}
+            accessibilityLabel={`Delete the ${record.name} record from ${formatMaintenanceDate(record.date)}`}
             style={{ minHeight: theme.isAndroid ? 40 : 32 }}
           >
             <Txt variant="caption" color="bad">
@@ -654,11 +493,7 @@ function MaintenanceForm() {
   );
 
   /** The most recent odometer reading we have for the active vehicle. */
-  const latestOdometer = useMemo(() => {
-    if (chain.length === 0) return null;
-    const last = chain[chain.length - 1];
-    return last.odometer;
-  }, [chain]);
+  const currentOdometer = useMemo(() => latestOdometer(chain), [chain]);
 
   const paramReminder = useMemo(() => {
     const id = params.reminderId;
@@ -692,10 +527,10 @@ function MaintenanceForm() {
   const dueById = useMemo(() => {
     const map = new Map<string, DueCopy>();
     for (const r of vehicleReminders) {
-      map.set(r.id, dueCopy(r, latestOdometer, unitSystem, now));
+      map.set(r.id, dueCopy(r, currentOdometer, unitSystem, now));
     }
     return map;
-  }, [vehicleReminders, latestOdometer, unitSystem, now]);
+  }, [vehicleReminders, currentOdometer, unitSystem, now]);
 
   // What both forms were seeded with, captured once so the
   // unsaved-changes guard compares the fields against the very values they
@@ -703,12 +538,12 @@ function MaintenanceForm() {
   const [mountSeeds] = useState(() => ({
     reminderIntervalDistance: formatNumber(DEFAULT_INTERVAL[unitSystem]),
     reminderLastOdometer:
-      latestOdometer !== null ? formatNumber(Math.round(latestOdometer)) : "",
+      currentOdometer !== null ? formatNumber(Math.round(currentOdometer)) : "",
     reminderDate: todayIso(),
     serviceName: paramReminder?.name ?? "",
     serviceDate: todayIso(),
     serviceOdometer:
-      latestOdometer !== null ? formatNumber(Math.round(latestOdometer)) : "",
+      currentOdometer !== null ? formatNumber(Math.round(currentOdometer)) : "",
   }));
 
   // ── reminder form state ──────────────────────────────────────────────────
@@ -837,12 +672,12 @@ function MaintenanceForm() {
       enteredOdometer: convertDistance(entered, unitSystem, targetReminder.unitSystem),
       previousServiceOdometer: targetReminder.lastServiceOdometer,
       latestOdometer:
-        latestOdometer === null
+        currentOdometer === null
           ? null
-          : convertDistance(latestOdometer, unitSystem, targetReminder.unitSystem),
+          : convertDistance(currentOdometer, unitSystem, targetReminder.unitSystem),
       intervalDistance: targetReminder.intervalDistance,
     });
-  }, [targetReminder, serviceOdometer, unitSystem, latestOdometer]);
+  }, [targetReminder, serviceOdometer, unitSystem, currentOdometer]);
 
   const serviceOdometerHint = useMemo(() => {
     if (serviceOdometerWarn !== null && targetReminder !== null) {
@@ -907,7 +742,7 @@ function MaintenanceForm() {
     }
     confirmDestructive(
       "Discard changes?",
-      "This service entry has edits that have not been saved.",
+      "This form has edits that have not been saved.",
       "Discard",
       () => {
         settledRef.current = true;
@@ -942,7 +777,7 @@ function MaintenanceForm() {
     const trimmedMonths = intervalMonths.trim();
     const trimmedOdo = lastOdometer.trim();
     const fallbackOdo =
-      latestOdometer !== null ? Math.round(latestOdometer) : 0;
+      currentOdometer !== null ? Math.round(currentOdometer) : 0;
 
     addMaintenanceReminder({
       vehicleId: activeVehicleId,
@@ -1044,11 +879,7 @@ function MaintenanceForm() {
   // reminder that disappears simply stops being the pre-selected one
   // (`targetReminder` falls back to null, the one-off-job state).
   if (reminderMissing === null && !settingsLoading && !fuelLoading) {
-    setReminderMissing(
-      typeof params.reminderId === "string" &&
-        params.reminderId !== "" &&
-        paramReminder === null,
-    );
+    setReminderMissing(isMissingRouteId(params.reminderId, paramReminder));
   }
 
   // Storage has not been read yet, so `activeVehicleId` is still its `null`
@@ -1260,8 +1091,8 @@ function MaintenanceForm() {
                 value={lastOdometer}
                 onChange={setLastOdometer}
                 placeholder={
-                  latestOdometer !== null
-                    ? formatNumber(Math.round(latestOdometer))
+                  currentOdometer !== null
+                    ? formatNumber(Math.round(currentOdometer))
                     : "0"
                 }
                 keyboardType="numeric"
@@ -1315,7 +1146,7 @@ function MaintenanceForm() {
           <>
             <FormGroup
               title="Satisfies a reminder"
-              footer="Pick the reminder this work resets. The interval restarts from today's odometer and the service is written to the history below."
+              footer="Pick the reminder this work resets. The interval restarts from the date and odometer entered below, and the service is written to the history below."
             >
               <ActionRow
                 first
@@ -1433,7 +1264,7 @@ function MaintenanceForm() {
               >
                 <Txt variant="caption" color="textTertiary" style={styles.flex}>
                   {maintenanceDateError(serviceDate) === null
-                    ? `Reads as ${formatDate(serviceDate)}`
+                    ? `Reads as ${formatMaintenanceDate(serviceDate)}`
                     : "Enter a date as YYYY-MM-DD"}
                 </Txt>
                 <Touchable
@@ -1454,8 +1285,8 @@ function MaintenanceForm() {
                 value={serviceOdometer}
                 onChange={setServiceOdometer}
                 placeholder={
-                  latestOdometer !== null
-                    ? formatNumber(Math.round(latestOdometer))
+                  currentOdometer !== null
+                    ? formatNumber(Math.round(currentOdometer))
                     : "0"
                 }
                 keyboardType="numeric"
@@ -1581,7 +1412,7 @@ function MaintenanceForm() {
                 onDelete={() => {
                   confirmDestructive(
                     "Delete this service record?",
-                    `This deletes the ${record.name} record from ${formatDate(record.date)}. Deleting a record does not change any reminder.`,
+                    `This deletes the ${record.name} record from ${formatMaintenanceDate(record.date)}. Deleting a record does not change any reminder.`,
                     "Delete",
                     () => {
                       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);

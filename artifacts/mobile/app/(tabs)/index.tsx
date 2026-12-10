@@ -1,6 +1,5 @@
-import * as Haptics from "expo-haptics";
 import { Stack, useRouter } from "expo-router";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Modal,
@@ -37,18 +36,13 @@ import {
   type IconName,
 } from "@/components/ui";
 import { useFuel } from "@/context/FuelContext";
-import {
-  getStorageStatus,
-  subscribeToStorageStatus,
-  type StorageStatus,
-} from "@/utils/storage";
 import { parseIsoDate, todayIso, trustedAverageEfficiency } from "@/utils/analytics";
 import ReadWarningBanner from "@/components/ReadWarningBanner";
 import {
   fillUpCountLabel,
   isFutureCalendarDate,
   isSuspiciousReading,
-  latestMeasuredIsAtNewestFillUp,
+  latestMeasuredEconomyCaption,
   latestOdometer,
 } from "@/utils/displayRules";
 import type { DerivedFillUp } from "@/utils/analytics";
@@ -216,7 +210,7 @@ function DashboardBody() {
   const theme = useTheme();
   const { top: topInset, scrollBottom, scrollProps } = useScreenInsets();
   const router = useRouter();
-  const { chain, stats, deleteFillUp, reload: reloadFuel } = useFuel();
+  const { chain, stats, deleteFillUp } = useFuel();
   const {
     activeVehicle,
     activeVehicles,
@@ -231,20 +225,6 @@ function DashboardBody() {
   } = useSettings();
 
   const [pickerOpen, setPickerOpen] = useState(false);
-
-  // A failed READ is different from a failed WRITE. A failed write leaves the
-  // screen merely stale; a failed read means what is on screen is not the
-  // user's data at all. Without this the dashboard showed an empty history
-  // with no indication that anything was wrong — indistinguishable from a
-  // user who has not logged a fill-up yet, and with no way back.
-  const [storageStatus, setStorageStatus] = useState<StorageStatus>(getStorageStatus);
-  useEffect(() => subscribeToStorageStatus(setStorageStatus), []);
-  const readError = storageStatus.lastReadError;
-
-  const retryRead = useCallback(() => {
-    Haptics.selectionAsync();
-    reloadFuel();
-  }, [reloadFuel]);
 
   // The Android FAB floats `space.lg` above the tab bar and is FAB_HEIGHT
   // tall, so the scroll content has to reserve that much plus a gap — or the
@@ -312,8 +292,8 @@ function DashboardBody() {
 
   /**
    * The newest entry that actually carries an economy reading, and whether
-   * the pipeline flagged it. Taken off the chain rather than off
-   * `stats.lastEfficiency` because the hero also has to know whether to
+   * the pipeline flagged it. Taken off the chain, not off the summary
+   * statistics, because the hero also has to know whether to
    * *trust* the number: a reading the pipeline called an anomaly must not be
    * ranked against the user's usual here while the row directly below it says
    * "CHECK READING" and refuses to compare.
@@ -445,38 +425,6 @@ function DashboardBody() {
         ]}
         showsVerticalScrollIndicator={false}
       >
-        {readError === null ? null : (
-          // A failed read is stated plainly, with a way back. The screen below
-          // may be showing an empty history that is not empty at all.
-          <View
-            style={[
-              styles.readErrorBanner,
-              {
-                backgroundColor: theme.colors.fill,
-                borderColor: theme.colors.warning,
-              },
-            ]}
-            accessible
-            accessibilityRole="text"
-            accessibilityLabel={`Could not read your fill-up history. ${readError} What is shown may be out of date.`}
-          >
-            <Txt variant="footnote" style={{ color: theme.colors.text }}>
-              {`Could not read your history — ${readError}. What is shown may be out of date.`}
-            </Txt>
-            <Touchable
-              onPress={retryRead}
-              scaleOnPress={false}
-              accessibilityRole="button"
-              accessibilityLabel="Try reading your history again"
-              style={styles.readErrorRetry}
-            >
-              <Txt variant="footnote" style={{ color: theme.colors.primary }}>
-                Try Again
-              </Txt>
-            </Touchable>
-          </View>
-        )}
-
         <ReadWarningBanner />
 
         {showLargeTitle ? (
@@ -497,9 +445,7 @@ function DashboardBody() {
         <Hero
           unitSystem={unitSystem}
           efficiency={latestReading ? latestReading.efficiency : null}
-          readingIsAtLatestFillUp={
-            latestReading !== null && latestMeasuredIsAtNewestFillUp(chain)
-          }
+          economyCaption={latestMeasuredEconomyCaption(chain)}
           isSuspicious={latestReading ? latestReading.isSuspicious : false}
           usual={usual}
           daysSinceLastFillUp={stats.daysSinceLastFillUp}
@@ -680,7 +626,7 @@ function vehicleSubtitle(vehicle: Vehicle): string | null {
 function Hero({
   unitSystem,
   efficiency,
-  readingIsAtLatestFillUp,
+  economyCaption,
   isSuspicious,
   usual,
   daysSinceLastFillUp,
@@ -691,11 +637,12 @@ function Hero({
   /** The newest economy reading in the chain, or null if there is not one yet. */
   efficiency: number | null;
   /**
-   * Whether that reading belongs to the newest fill-up. When the newest
-   * fill-up is a partial, the reading is scanned back from an older full
-   * tank, and the caption names that tank instead of the partial beside it.
+   * Which tank that reading belongs to, from the one shared helper the
+   * widget captions from too: the newest fill-up's own figure, the newest
+   * full tank's (beside a newer partial), or an older measured tank's when
+   * the newest full tank has no figure of its own.
    */
-  readingIsAtLatestFillUp: boolean;
+  economyCaption: string;
   /** That reading looks wrong against the vehicle's history. Never rank by it. */
   isSuspicious: boolean;
   usual: number | null;
@@ -799,11 +746,6 @@ function Hero({
       : usual !== null
         ? "Level with your usual."
         : "Not enough measured fill-ups yet to compare with a usual.";
-
-  const economyCaption =
-    hasReading && !readingIsAtLatestFillUp
-      ? "Last full tank economy"
-      : "Last fill-up economy";
 
   const spoken = hasReading
     ? `${economyCaption} ${oneDp.format(
@@ -1387,22 +1329,14 @@ function LoadingScreen({ topInset }: { topInset: number }) {
 /* ────────────────────────────────────────────────────────────────────────── */
 
 /**
- * Structure only. Every gap, pad and inset is applied from `theme.space` at
- * the render site above, which is what keeps the rhythm on this screen equal
- * to the rhythm in the cards it is composed of.
+ * Structure only. The gaps, pads and insets that vary with the platform are
+ * applied from `theme.space` at the render sites above; the literals left
+ * here are fixed geometry with no token — the scroll gap, the bar's side
+ * inset, the grabber and the first-run mark.
  */
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   scroll: { gap: 20 },
-  readErrorBanner: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    padding: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-  },
-  readErrorRetry: { paddingVertical: 4, paddingHorizontal: 2 },
   bar: { paddingHorizontal: 16 },
   barRow: { flexDirection: "row", alignItems: "center" },
   barTitle: { flexShrink: 1, justifyContent: "center" },

@@ -429,22 +429,19 @@ export function Button({
   );
 }
 
-/** Circular primary action. Hidden from VoiceOver when a labelled button duplicates it. */
+/** Circular primary action. */
 export function FAB({
   onPress,
   icon = "plus",
   label,
   bottomOffset = 0,
-  hidden,
 }: {
   onPress: () => void;
   icon?: IconName;
   label: string;
   bottomOffset?: number;
-  hidden?: boolean;
 }) {
   const theme = useTheme();
-  if (hidden) return null;
   return (
     <Animated.View
       style={[

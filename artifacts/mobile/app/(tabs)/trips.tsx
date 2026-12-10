@@ -1,6 +1,6 @@
 import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { ActivityIndicator, FlatList, StyleSheet, View } from "react-native";
 
 import { FloatingLayer, useScreenInsets } from "@/components/layout";
@@ -18,11 +18,7 @@ import {
   efficiencyLabel,
   type UnitSystem,
 } from "@/utils/units";
-import {
-  getStorageStatus,
-  type StorageStatus,
-  subscribeToStorageStatus,
-} from "@/utils/storage";
+import { Decorative, useIconName } from "@/components/form";
 import ReadWarningBanner from "@/components/ReadWarningBanner";
 import {
   computeTripStats,
@@ -58,19 +54,6 @@ type TripView = {
 type ListItem =
   | { kind: "header"; key: string; title: string }
   | { kind: "trip"; key: string; view: TripView };
-
-function Decorative({ children }: { children: React.ReactNode }) {
-  return (
-    <View accessible={false} importantForAccessibility="no-hide-descendants">
-      {children}
-    </View>
-  );
-}
-
-function useIconName(): (sf: string, feather: string) => string {
-  const theme = useTheme();
-  return (sf, feather) => (theme.isIOS ? sf : feather);
-}
 
 function formatDistanceValue(value: number): string {
   return formatDecimal(value);
@@ -317,7 +300,6 @@ export default function TripsScreen() {
   const theme = useTheme();
   const router = useRouter();
   const { scrollTop, scrollBottom, scrollProps } = useScreenInsets();
-  const icon = useIconName();
   const {
     trips,
     activeVehicle,
@@ -326,34 +308,17 @@ export default function TripsScreen() {
     deleteTrip,
     unitSystem,
     loading,
-    reload: reloadSettings,
   } = useSettings();
   const {
     chain,
     allFillUps,
     updateFillUp,
     loading: fuelLoading,
-    reload: reloadFuel,
   } = useFuel();
-
-  /**
-   * A read that came back corrupt is not the same as an empty log, and the
-   * two look identical if the screen only has a spinner and an empty state.
-   * Subscribing to the storage status is what lets this say "we could not read
-   * your data" instead of quietly showing nothing.
-   */
-  const [storageStatus, setStorageStatus] = useState<StorageStatus>(getStorageStatus);
-  useEffect(() => subscribeToStorageStatus(setStorageStatus), []);
 
   // The "..." menu on a trip. A themed modal rather than Alert.alert, which
   // is a no-op on web — the menu simply never opened there.
   const [menu, setMenu] = useState<ActionSpec | null>(null);
-
-  const retry = useCallback(() => {
-    Haptics.selectionAsync();
-    reloadSettings();
-    reloadFuel();
-  }, [reloadSettings, reloadFuel]);
 
   const items = useMemo<ListItem[]>(() => {
     if (activeVehicleId === null) return [];
@@ -546,7 +511,6 @@ export default function TripsScreen() {
   const keyExtractor = useCallback((item: ListItem) => item.key, []);
 
   const busy = loading || fuelLoading;
-  const readError = storageStatus.lastReadError;
 
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
@@ -566,59 +530,18 @@ export default function TripsScreen() {
           items.length === 0 ? styles.listEmpty : null,
         ]}
         showsVerticalScrollIndicator={false}
-        // Every card is a fixed-height composition, so a plain window is both
-        // correct and cheaper than a measurement pass on a long history.
+        // The cards are not fixed-height — the notes run 0–3 lines and the
+        // odometer and status rows are conditional — so the list measures
+        // and windows them as it scrolls instead of assuming a height.
         initialNumToRender={6}
         windowSize={9}
         ListHeaderComponent={
           <View style={styles.listHeader}>
             <ReadWarningBanner />
-            {/* Only when there is something to be wrong about: with no items the
-                full error state below carries the message and the retry. */}
-            {readError === null || items.length === 0 ? null : (
-              <View
-                style={[
-                  styles.errorBanner,
-                  { backgroundColor: theme.colors.fill, borderColor: theme.colors.warning },
-                ]}
-                accessible
-                accessibilityRole="text"
-                accessibilityLabel={`Could not read your data. ${readError} These trips may be out of date.`}
-              >
-                <Txt variant="footnote" style={{ color: theme.colors.text }}>
-                  {`Could not read your data — ${readError}. What is shown may be out of date.`}
-                </Txt>
-                <Touchable
-                  onPress={retry}
-                  scaleOnPress={false}
-                  accessibilityRole="button"
-                  accessibilityLabel="Try reading your data again"
-                  style={styles.errorRetry}
-                >
-                  <Txt variant="footnote" style={{ color: theme.colors.primary }}>
-                    Try Again
-                  </Txt>
-                </Touchable>
-              </View>
-            )}
           </View>
         }
         ListEmptyComponent={
-          readError !== null ? (
-            <EmptyState
-              icon={icon("exclamationmark.triangle", "alert-triangle")}
-              title="Could not read your data"
-              message={`${readError} Your trips may still be on this device — try reading them again.`}
-              action={
-                <Button
-                  label="Try Again"
-                  onPress={retry}
-                  icon="refresh-cw"
-                  fullWidth={false}
-                />
-              }
-            />
-          ) : busy ? (
+          busy ? (
             <View style={styles.loading}>
               <ActivityIndicator color={theme.colors.primary} />
               <Txt variant="footnote" color="textTertiary">
@@ -667,15 +590,6 @@ const styles = StyleSheet.create({
   listHeader: { gap: 12 },
   sectionHeader: { marginTop: 4 },
   loading: { alignItems: "center", gap: 10, paddingVertical: 48 },
-  errorBanner: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    padding: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-  },
-  errorRetry: { paddingVertical: 6, paddingHorizontal: 4 },
   card: { gap: 10 },
   cardHeader: { gap: 4 },
   cardTitleRow: { flexDirection: "row", alignItems: "center", gap: 8 },

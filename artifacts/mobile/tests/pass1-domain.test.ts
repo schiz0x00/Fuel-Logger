@@ -173,7 +173,7 @@ test("daysSinceLastFillUp is 1 for yesterday's fill-up half an hour after midnig
     "imperial",
   );
   const now = new Date(2026, 0, 11, 0, 30).getTime();
-  const stats = computeStats(chain, "imperial", 2.31, now);
+  const stats = computeStats(chain, "imperial", now);
   assert.equal(stats.daysSinceLastFillUp, 1);
 });
 
@@ -186,7 +186,7 @@ test("daysSinceLastFillUp is 0 for a fill-up dated today", () => {
     "imperial",
   );
   const now = new Date(2026, 0, 11, 0, 30).getTime();
-  const stats = computeStats(chain, "imperial", 2.31, now);
+  const stats = computeStats(chain, "imperial", now);
   assert.equal(stats.daysSinceLastFillUp, 0);
 });
 
@@ -202,7 +202,7 @@ test("daysSinceLastFillUp counts calendar days either side of a spring-forward c
     "imperial",
   );
   const now = new Date(2026, 2, 10, 0, 30).getTime();
-  const stats = computeStats(chain, "imperial", 2.31, now);
+  const stats = computeStats(chain, "imperial", now);
   assert.equal(stats.daysSinceLastFillUp, 2);
 });
 
@@ -232,7 +232,7 @@ test("a sliced range divides spend by the distance its tanks' fuel covered", () 
     "imperial",
   );
   const range = chain.slice(1);
-  const stats = computeStats(range, "imperial", 2.31, Date.parse("2026-02-02"));
+  const stats = computeStats(range, "imperial", Date.parse("2026-02-02"));
   assert.equal(stats.totalDistance, 800);
   assert.equal(stats.costPerDistance, 0.1);
   assert.equal(coveredDistance(range), 800);
@@ -249,7 +249,7 @@ test("the full chain's distance and cost per distance are unchanged by coveredDi
     ],
     "imperial",
   );
-  const stats = computeStats(chain, "imperial", 2.31, Date.parse("2026-02-02"));
+  const stats = computeStats(chain, "imperial", Date.parse("2026-02-02"));
   assert.equal(stats.totalDistance, 800);
   assert.equal(stats.costPerDistance, 0.15);
   assert.equal(coveredDistance(chain), 800);
@@ -272,7 +272,7 @@ test("a slice starting on a partial adds the part of its first measured interval
   const range = chain.slice(1);
   assert.equal(range[0].distance, null, "setup: the slice opens on a partial");
   assert.equal(coveredDistance(range), 800);
-  const stats = computeStats(range, "imperial", 2.31, Date.parse("2026-02-02"));
+  const stats = computeStats(range, "imperial", Date.parse("2026-02-02"));
   assert.equal(stats.totalDistance, 800);
 });
 
@@ -354,7 +354,7 @@ test("computeStats excludes a zero-price fill-up from the average price only", (
     ],
     "imperial",
   );
-  const stats = computeStats(chain, "imperial", 2.31, Date.parse("2026-02-01"));
+  const stats = computeStats(chain, "imperial", Date.parse("2026-02-01"));
   assert.equal(stats.avgPricePerUnit, 3);
   assert.equal(stats.fillUpCount, 2);
   assert.equal(stats.totalVolume, 20);

@@ -10,17 +10,17 @@
 // getRegistrationInfoAsync() promise at import time.
 //
 // This app only schedules local notifications; it has no push endpoint, so that
-// is 44 modules and ~62 KB of source that never runs. Importing the six
+// is 44 modules and ~62 KB of source that never runs. Importing the seven
 // functions and two enums we actually use, from their own build paths, keeps
 // the graph to the scheduling surface. Metro still applies platform
 // resolution, so the bare "./setNotificationChannelAsync" specifier below
 // resolves to the .android implementation on Android and the no-op stub
 // elsewhere, exactly as the barrel's re-export did.
 //
-// PINNED TO expo-notifications 57.0.23. These paths are not covered by
-// semver, so an upgrade can move or remove them without a major version
-// bump. The test in tests/imports.test.ts asserts that every one of them
-// still exists, so a restructure breaks the build rather than the app.
+// These paths are not covered by semver, so an upgrade can move or remove
+// them without a major version bump. The test in tests/imports.test.ts
+// asserts that every one of them still exists, so a restructure breaks the
+// build rather than the app.
 import { getPermissionsAsync, requestPermissionsAsync } from "expo-notifications/build/NotificationPermissions";
 import { AndroidImportance } from "expo-notifications/build/NotificationChannelManager.types";
 import { setNotificationHandler } from "expo-notifications/build/NotificationsHandler";
@@ -165,7 +165,7 @@ export function useNotificationPermission() {
 }
 
 export function useReminders() {
-  const { chain, stats, loading: fuelLoading, loadFailed: fuelLoadFailed } = useFuel();
+  const { chain, loading: fuelLoading, loadFailed: fuelLoadFailed } = useFuel();
   const {
     unitSystem,
     remindersEnabled,
@@ -175,7 +175,6 @@ export function useReminders() {
     loading: settingsLoading,
     loadFailed: settingsLoadFailed,
   } = useSettings();
-  const [permission, setPermission] = useState<PermissionState>("unknown");
   const scheduledRef = useRef<string | null>(null);
   // Bumped on every return to the foreground, so the scheduling effect
   // re-runs — and re-reads the permission inside its run — after a round
@@ -236,7 +235,6 @@ export function useReminders() {
       // stayed unscheduled until a cold restart remounted the layout.
       const granted = await readPermission();
       if (cancelled) return;
-      setPermission(granted);
       if (granted !== "granted") return;
 
       const forecast = computeForecast(chain);
@@ -303,10 +301,10 @@ export function useReminders() {
     return () => {
       cancelled = true;
     };
-    // Deps are the things a schedule actually depends on. `permission` is
-    // deliberately absent: it is read from the OS inside `run`, not watched as
-    // state, and depending on the copy we just set would re-arm the effect on
-    // its own write. `currency` is in because the body text carries an amount.
+    // Deps are the things a schedule actually depends on. The permission is
+    // read from the OS inside `run` rather than watched as state, so a grant
+    // made in Settings is picked up by the next run instead of being needed
+    // as a dep here. `currency` is in because the body text carries an amount.
   }, [
     remindersEnabled,
     reminderDaysBefore,
@@ -326,10 +324,4 @@ export function useReminders() {
     settingsLoading,
     settingsLoadFailed,
   ]);
-
-  /** True when the user asked for reminders and we can actually deliver them. */
-  const isArmed = remindersEnabled && permission === "granted";
-  const lastFilledDaysAgo = stats.daysSinceLastFillUp;
-
-  return { permission, isArmed, lastFilledDaysAgo };
 }

@@ -275,22 +275,6 @@ const tripSchema = z.object({
   notes: z.string().optional(),
 });
 
-export const PersistedSettingsSchema = z.object({
-  unitSystem: z.enum(UNIT_SYSTEMS).optional(),
-  currency: z.string().min(3).max(3).optional(),
-  vehicles: z.array(vehicleSchema).optional(),
-  activeVehicleId: z.string().nullish(),
-  remindersEnabled: z.boolean().optional(),
-  reminderDaysBefore: z.number().int().min(0).max(30).optional(),
-  maintenanceReminders: z.array(reminderSchema).optional(),
-  maintenanceRecords: z.array(recordSchema).optional(),
-  trips: z.array(tripSchema).optional(),
-  monthlyBudget: z.number().finite().nonnegative().nullish(),
-  colorScheme: z.enum(COLOR_SCHEMES).optional(),
-  hasCompletedOnboarding: z.boolean().optional(),
-  odometerReminderEnabled: z.boolean().optional(),
-});
-
 export const DEFAULT_SETTINGS: PersistedSettings = {
   unitSystem: "imperial",
   currency: DEFAULT_CURRENCY,

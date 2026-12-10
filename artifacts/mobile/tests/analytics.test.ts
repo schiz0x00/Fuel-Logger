@@ -15,7 +15,6 @@ import {
   computeStats,
   convertPricePerUnit,
   deriveChain,
-  movingAverage,
   summariseGrades,
   summariseStations,
   type DerivedFillUp,
@@ -26,6 +25,7 @@ import { normalizeFillUps, normalizeSettings } from "@/utils/dataValidation";
 import { computeTripStats } from "@/utils/tripStats";
 import { buildCsv } from "@/utils/csv";
 import { evaluateReminders, monthKeyOf, parseIsoDate } from "@/utils/analytics";
+import { totalCo2Kg } from "@/utils/co2";
 
 let passed = 0;
 let failed = 0;
@@ -190,27 +190,27 @@ test("backdating a record moves the interval it belongs to", () => {
 
 console.log("\naggregates");
 
-test("average economy over two wildly different tanks is total distance over total volume", () => {
-  // Retitled: this case does not separate the two formulas — 20 miles on
-  // 10 gallons and 1000 miles on 10 gallons make both 51 mpg — so what it
-  // pins is the total-over-total figure itself. The separation is pinned
-  // by "average economy is distance-weighted where the mean of ratios
-  // differs" below.
+test("average economy over two wildly different tanks is 51 mpg, total distance over total volume", () => {
+  // This case does not separate the two formulas — 20 miles on 10 gallons
+  // and 1000 miles on 10 gallons make both 51 mpg — so what it pins is the
+  // total-over-total figure itself. The separation from a mean of ratios
+  // is pinned by "average economy is distance-weighted where the mean of
+  // ratios differs" below.
   const d = deriveChain(
     [f({ odometer: 0, volume: 10, date: "2026-01-01" }),
      f({ odometer: 20, volume: 10, date: "2026-02-01" }),   // 2 mpg
      f({ odometer: 1020, volume: 10, date: "2026-03-01" })], // 100 mpg
     "imperial",
   );
-  const stats = computeStats(d, "imperial", 2.31, Date.parse("2026-03-02"));
+  const stats = computeStats(d, "imperial", Date.parse("2026-03-02"));
   const meanOfRatios = (2 + 100) / 2; // 51
-  const weighted = 1020 / 20; // 51 — same here, so use a sharper case:
+  const weighted = 1020 / 20; // 51 — the mean of ratios is also 51 here
   assert.ok(stats.averageEfficiency !== null);
   assert.ok(Math.abs((stats.averageEfficiency ?? 0) - weighted) < 0.05);
   assert.ok(Math.abs(meanOfRatios - weighted) < 0.05);
 });
 
-test("a tiny tank cannot dominate the lifetime average", () => {
+test("the lifetime average across an implausible tank is the total-over-total figure, 66.8 mpg", () => {
   const d = deriveChain(
     [f({ odometer: 0, volume: 10, date: "2026-01-01" }),
      f({ odometer: 5, volume: 10, date: "2026-01-15" }),      // 0.5 mpg
@@ -218,13 +218,13 @@ test("a tiny tank cannot dominate the lifetime average", () => {
      f({ odometer: 2005, volume: 10, date: "2026-03-01" })], // 100 mpg
     "imperial",
   );
-  const stats = computeStats(d, "imperial", 2.31, Date.parse("2026-03-02"));
+  const stats = computeStats(d, "imperial", Date.parse("2026-03-02"));
   // 2005 miles over 30 gallons. The unweighted mean of ratios would be
   // (0.5 + 100 + 100) / 3 = 66.8 — the same here, so this test pins the
   // total-over-total figure across an implausible tank rather than the
   // weighting; the next test separates weighting from mean-of-ratios.
   assert.equal(stats.averageEfficiency, Math.round((2005 / 30) * 10) / 10);
-  assert.ok((stats.averageEfficiency ?? 0) < 70, "weighted average must ignore the 0.5 outlier's pull");
+  assert.ok((stats.averageEfficiency ?? 0) < 70, "the total-over-total figure sits under 70 despite the 0.5 mpg tank");
 });
 
 test("average economy is distance-weighted where the mean of ratios differs", () => {
@@ -238,7 +238,7 @@ test("average economy is distance-weighted where the mean of ratios differs", ()
      f({ odometer: 500, volume: 8, date: "2026-02-01" })],
     "imperial",
   );
-  const stats = computeStats(d, "imperial", 2.31, Date.parse("2026-02-02"));
+  const stats = computeStats(d, "imperial", Date.parse("2026-02-02"));
   assert.equal(stats.averageEfficiency, 27.8);
   assert.ok(Math.abs((stats.averageEfficiency ?? 0) - 500 / 18) < 0.05);
   assert.notEqual(stats.averageEfficiency, 30, "not the mean of the two ratios");
@@ -250,7 +250,7 @@ test("average price is weighted by volume, not a flat mean", () => {
      f({ odometer: 300, volume: 19, pricePerUnit: 3, totalCost: 57, date: "2026-02-01" })],
     "imperial",
   );
-  const stats = computeStats(d, "imperial", 2.31, Date.parse("2026-02-02"));
+  const stats = computeStats(d, "imperial", Date.parse("2026-02-02"));
   assert.ok(stats.avgPricePerUnit !== null);
   assert.ok(Math.abs((stats.avgPricePerUnit ?? 0) - 62 / 20) < 0.01, "volume-weighted, not (5+3)/2");
 });
@@ -262,7 +262,7 @@ test("price converts between $/gal and $/L", () => {
 });
 
 test("stats on no data are all null rather than zero", () => {
-  const s = computeStats([], "imperial", 2.31, Date.now());
+  const s = computeStats([], "imperial", Date.now());
   assert.equal(s.averageEfficiency, null);
   assert.equal(s.totalSpent, 0);
   assert.equal(s.fillUpCount, 0);
@@ -287,8 +287,10 @@ test("partials are counted and excluded from the price average", () => {
      f({ odometer: 300, pricePerUnit: 3, totalCost: 30, date: "2026-02-01" })],
     "imperial",
   );
-  const s = computeStats(d, "imperial", 2.31, Date.parse("2026-02-02"));
-  assert.equal(s.partialCount, 1);
+  const s = computeStats(d, "imperial", Date.parse("2026-02-02"));
+  // `partialCount` was removed from FuelStats (nothing read it); the partial
+  // itself is still in the chain, which is what this test is about.
+  assert.equal(d.filter((x) => !x.isFullTank).length, 1);
   assert.ok(Math.abs((s.avgPricePerUnit ?? 0) - 3) < 0.001, "the 99/gallon partial must not skew the average");
 });
 
@@ -334,13 +336,6 @@ test("monthly buckets fill gaps instead of skipping months", () => {
   assert.equal(buckets[0].cost, 0, "empty months are present and zero");
   assert.equal(buckets.find((b) => b.key === "2026-01")?.cost, 50);
   assert.equal(buckets.find((b) => b.key === "2026-04")?.cost, 70);
-});
-
-test("moving average ignores nulls rather than treating them as zero", () => {
-  // A window wide enough to straddle the gap: 10 and 30 average to 20, not 10.
-  const avg = movingAverage([10, null, null, 30], 5);
-  assert.equal(avg[1], 20);
-  assert.equal(avg[0], 10, "a window with only one value returns that value");
 });
 
 test("stations are ranked by volume with a real average price", () => {
@@ -389,7 +384,7 @@ test("a 5000-record history derives without blowing up", () => {
   }
   const t0 = performance.now();
   const d = deriveChain(big, "imperial");
-  const s = computeStats(d, "imperial", 2.31, Date.now());
+  const s = computeStats(d, "imperial", Date.now());
   const ms = performance.now() - t0;
   assert.equal(d.length, 5000);
   assert.equal(s.fillUpCount, 5000);
@@ -412,9 +407,11 @@ test("a gallon is converted to litres exactly once, not twice", () => {
     "imperial",
   );
   assert.ok(Math.abs(d[0].litres - 37.8541) < 1e-3, "got " + d[0].litres);
-  const s2 = computeStats(d, "imperial", 2.31, Date.parse("2026-01-02"));
-  assert.ok(Math.abs(s2.co2Kg - 37.8541 * 2.31) < 0.2, "got " + s2.co2Kg);
-  assert.ok(s2.co2Kg < 100, "a double conversion would report ~330kg for one tank");
+  // CO2 is summed by totalCo2Kg (the one path); FuelStats no longer carries
+  // a second total that could drift from it.
+  const co2Kg = totalCo2Kg(d, 2.31);
+  assert.ok(Math.abs(co2Kg - 37.8541 * 2.31) < 0.2, "got " + co2Kg);
+  assert.ok(co2Kg < 100, "a double conversion would report ~330kg for one tank");
 });
 
 test("a metric record reports the same CO2 for the same litres", () => {

@@ -69,7 +69,7 @@ function SeriesChartImpl({
   const [active, setActive] = useState<number | null>(null);
 
   const chartPoints: Point[] = useMemo(
-    () => points.map((p) => ({ x: 0, y: p.value, label: p.label })),
+    () => points.map((p) => ({ y: p.value, label: p.label })),
     [points],
   );
 

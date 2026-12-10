@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 
 import {
   addMonths,
+  bestTrustedEfficiency,
   computeOwnership,
   computeStats,
   deriveChain,
@@ -137,7 +138,7 @@ test("stats and ownership report the tracked distance after a reset", () => {
     "imperial",
   );
   const now = new Date(2026, 1, 1).getTime();
-  const stats = computeStats(chain, "imperial", 2.31, now);
+  const stats = computeStats(chain, "imperial", now);
   assert.equal(stats.totalDistance, 500);
   assert.ok(stats.costPerDistance !== null, "cost per distance must not vanish");
   const ownership = computeOwnership(chain, []);
@@ -339,7 +340,7 @@ test("days since the last fill-up is null when the latest fill-up is future-date
     ],
     "imperial",
   );
-  const stats = computeStats(chain, "imperial", 2.31, new Date(2026, 0, 15).getTime());
+  const stats = computeStats(chain, "imperial", new Date(2026, 0, 15).getTime());
   assert.equal(stats.daysSinceLastFillUp, null);
 });
 
@@ -369,9 +370,12 @@ test("in L/100km the best tank is the smallest number", () => {
     ],
     "metric",
   );
-  const stats = computeStats(chain, "metric", 2.31, new Date(2026, 3, 1).getTime());
-  assert.equal(stats.bestEfficiency, 5, "500 km on 25 L");
-  assert.equal(stats.worstEfficiency, 8, "500 km on 40 L");
+  // FuelStats no longer carries best/worst (nothing read them, and their
+  // population included anomalies); the one trusted-best definition is
+  // `bestTrustedEfficiency`, read at the good end for the unit system and
+  // at the opposite end for the worst trusted tank.
+  assert.equal(bestTrustedEfficiency(chain, false), 5, "500 km on 25 L");
+  assert.equal(bestTrustedEfficiency(chain, true), 8, "500 km on 40 L");
 });
 
 test("in mpg the best tank remains the largest number", () => {
@@ -383,9 +387,8 @@ test("in mpg the best tank remains the largest number", () => {
     ],
     "imperial",
   );
-  const stats = computeStats(chain, "imperial", 2.31, new Date(2026, 3, 1).getTime());
-  assert.equal(stats.bestEfficiency, 60);
-  assert.equal(stats.worstEfficiency, 30);
+  assert.equal(bestTrustedEfficiency(chain, true), 60);
+  assert.equal(bestTrustedEfficiency(chain, false), 30);
 });
 
 console.log("\nA9 — station summaries and case variants");

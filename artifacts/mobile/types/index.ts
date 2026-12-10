@@ -84,7 +84,11 @@ export interface MaintenanceReminder {
   lastServiceOdometer: number;
   /** Day of the last service, used for the "due in N days" line. */
   lastServiceDate?: string;
-  /** 0 = whichever is closer, distance or calendar. */
+  /**
+   * Whole months between services; absent means no calendar trigger. A
+   * stored value is rounded to at least 1 on load, so 0 never survives
+   * into the app as a sentinel.
+   */
   intervalMonths?: number;
 }
 

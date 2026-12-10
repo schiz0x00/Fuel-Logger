@@ -7,6 +7,7 @@ import {
   number,
   pricedEntryAccessibilityLabel,
   rankedRowsWithLast,
+  shownWithOverflow,
 } from "@/components/stats-utils";
 import { useMoney } from "@/hooks/useMoney";
 import type { StationPriceTrend, StationSummary } from "@/utils/analytics";
@@ -85,13 +86,22 @@ function StationsImpl({
   // The dearest station is appended after the top five, at its real rank:
   // the verdict below names it, so a list that cut it would announce a
   // comparison against a station nowhere on the card.
+  // The unpriced block is capped like the anomalies card's list: a priceless
+  // import can name dozens of stations, and rendering every one buried the
+  // priced comparison under rows that all say the same thing. The first few
+  // stay named; the rest are owed one counted line below the list.
+  const unpricedOverflow = shownWithOverflow(unpriced, 4);
   const displayRows = [
     ...rankedRowsWithLast(ranked, 5).map(({ item: station, rank }) => ({
       station,
       rank,
       priced: true,
     })),
-    ...unpriced.map((station) => ({ station, rank: -1, priced: false })),
+    ...unpricedOverflow.shown.map((station) => ({
+      station,
+      rank: -1,
+      priced: false,
+    })),
   ];
 
   return (
@@ -238,6 +248,13 @@ function StationsImpl({
             </View>
           );
         })}
+        {unpricedOverflow.hiddenCount > 0 ? (
+          <Text
+            style={[theme.type.caption, { color: theme.colors.textTertiary, marginTop: 8 }]}
+          >
+            and {number(unpricedOverflow.hiddenCount)} more with no price recorded
+          </Text>
+        ) : null}
       </View>
 
       {gap > 0 ? (

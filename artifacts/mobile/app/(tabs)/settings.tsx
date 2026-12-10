@@ -626,8 +626,8 @@ const VehicleRow = memo(function VehicleRow({
 // ─── storage health ─────────────────────────────────────────────────────────
 
 function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  if (bytes < 1024) return `${formatNumber(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${formatNumber(Math.round(bytes / 1024))} KB`;
   return `${formatNumber(bytes / (1024 * 1024), 1)} MB`;
 }
 
@@ -2283,7 +2283,6 @@ export default function SettingsScreen() {
                 variant="secondary"
                 onPress={() => setReattach(orphanId)}
                 fullWidth={false}
-                style={styles.orphanButton}
                 accessibilityHint="Choose which vehicle these fill-ups belong to"
               />
             ))}
@@ -2700,9 +2699,6 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
     gap: 8,
   },
-  orphanButton: {
-    minHeight: 40,
-  },
   inlineError: { flexDirection: "row", alignItems: "center", gap: 8 },
   flex: { flex: 1 },
   budgetRow: { flexDirection: "row", alignItems: "center", gap: 8 },
@@ -2720,12 +2716,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   fabHost: { position: "absolute", right: 20 },
-  scrim: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24 },
-  dialogWrap: { width: "100%", maxWidth: 400 },
-  dialog: { overflow: "hidden" },
-  dialogBody: { padding: 24, gap: 8 },
-  dialogActions: { flexDirection: "row", flexWrap: "wrap" },
-  dialogButton: { flexGrow: 1, flexBasis: 100 },
   sheet: { flex: 1 },
   sheetHeader: {
     flexDirection: "row",

@@ -64,6 +64,7 @@ import {
   sameNumber,
 } from "@/utils/localeNumber";
 import { confirmDestructive } from "@/utils/confirm";
+import { isMissingRouteId } from "@/utils/routeParams";
 import {
   computeEfficiency,
   convertVolume,
@@ -431,7 +432,6 @@ function CalendarSheet({
  * logging was the first one on record.
  */
 const PREVIEW_WAITING_COPY = {
-  partial: "A partial fill has no economy reading of its own.",
   odometer: "Enter the odometer and the volume to see the economy this fill-up will record.",
   volume: "Enter the volume to see the economy this fill-up will record.",
   "first-tank":
@@ -893,7 +893,12 @@ function LogForm({ record }: { record: FillUp | null }) {
       consumed: 0,
       waitingFor,
     });
-    if (isPartial) return empty("partial");
+    // A partial fill has no economy reading of its own; EconomyPreview gives
+    // it its own card before it ever reads `waitingFor`, so there is no
+    // waiting copy for this branch to name.
+    if (isPartial) {
+      return { efficiency: null, distance: 0, consumed: 0, waitingFor: null };
+    }
     if (odometer === null) return empty("odometer");
     if (volume === null || volume <= 0) return empty("volume");
     if (history.lastFullOdo === null) return empty("first-tank");
@@ -1041,7 +1046,7 @@ function LogForm({ record }: { record: FillUp | null }) {
     // the empty average's stand-in, not a price anyone paid — so saying
     // "$0.00 on average" would present no price as a free tank.
     if (stationSummary !== null && hasPrice(stationSummary)) {
-      return `You have paid ${formatUnit(stationSummary.avgPricePerUnit)} ${prLabel} on average over ${formatNumber(stationSummary.count)} fill-ups.`;
+      return `You have paid ${formatUnit(stationSummary.avgPricePerUnit)} ${prLabel} on average over ${formatNumber(stationSummary.count)} ${stationSummary.count === 1 ? "fill-up" : "fill-ups"}.`;
     }
     if (stationGrade !== null) {
       return `You have always used ${GRADE_LABEL[stationGrade]} here.`;
@@ -1810,7 +1815,7 @@ export default function LogScreen() {
     return found;
   }, [id, getById, activeVehicleId]);
 
-  const missing = id !== undefined && record === null;
+  const missing = isMissingRouteId(id, record);
 
   return (
     <>

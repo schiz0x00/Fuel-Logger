@@ -342,14 +342,19 @@ function assertRoundTrips(unit: UnitSystem): void {
   });
 }
 
-test("the app's own metric export round-trips exactly", () => {
+test("the app's own metric export round-trips at the precision it prints", () => {
   // Includes a partial, a formula-named station, a quoted note spanning two
   // lines and a receipt total that disagrees with volume x price. Losing any
-  // of those on the way out and back means the export is not a backup.
+  // of those on the way out and back means the export is not a backup. The
+  // fixtures sit at the export's own column precision (odometer 1dp, volume
+  // 3dp, prices 4dp, total 2dp), where they come back exact; a value stored
+  // with more precision is rounded to what the column prints — the rounding
+  // is pinned in tests/pass3-guards.test.ts, and the JSON backup, not the
+  // CSV, is the exact path.
   assertRoundTrips("metric");
 });
 
-test("the app's own imperial export round-trips exactly", () => {
+test("the app's own imperial export round-trips at the precision it prints", () => {
   assertRoundTrips("imperial");
 });
 

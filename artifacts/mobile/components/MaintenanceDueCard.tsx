@@ -154,11 +154,11 @@ function MaintenanceDueCardComponent({
   const heading =
     overdueCount > 0
       ? overdueCount === 1
-        ? "1 service overdue"
-        : `${overdueCount} services overdue`
+        ? `${whole.format(overdueCount)} service overdue`
+        : `${whole.format(overdueCount)} services overdue`
       : due.length === 1
-        ? "1 service coming due"
-        : `${due.length} services coming due`;
+        ? `${whole.format(due.length)} service coming due`
+        : `${whole.format(due.length)} services coming due`;
 
   return (
     <View>

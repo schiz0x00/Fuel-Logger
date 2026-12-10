@@ -132,7 +132,15 @@ export function formatTripDateRange(
   // which in America/New_York is 31 December and prints the wrong day.
   const fmt = (d: string) => {
     const local = parseIsoDate(d);
-    return formatMonthDay(local ?? new Date(d));
+    if (local) return formatMonthDay(local);
+    // The callers pass fill-up calendar dates, which the parser above
+    // handles (it also reads the date part of a longer ISO string). This is
+    // only for a string it cannot read at all: try it as an instant, and
+    // never print "Invalid Date" if it is not one either.
+    const fallback = new Date(d);
+    return Number.isNaN(fallback.getTime())
+      ? "Date unknown"
+      : formatMonthDay(fallback);
   };
   if (!endDate || startDate === endDate) return fmt(startDate);
   return `${fmt(startDate)} – ${fmt(endDate)}`;

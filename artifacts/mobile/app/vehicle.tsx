@@ -6,16 +6,16 @@ import { usePreventRemove } from "expo-router/build/react-navigation/core/usePre
 import { useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Modal,
   StyleSheet,
   View,
   type TextInput as TextInputType,
 } from "react-native";
 
+import { ConfirmDialog, type ConfirmSpec } from "@/components/ConfirmDialog";
 import { ActionRow, FormGroup, Glyph, StackedField, sym } from "@/components/form";
 import { KeyboardAwareScrollViewCompat } from "@/components/KeyboardAwareScrollViewCompat";
 import { useScreenInsets } from "@/components/layout";
-import { Button, Card, EmptyState, Touchable, Txt } from "@/components/ui";
+import { Button, EmptyState, Touchable, Txt } from "@/components/ui";
 import { useFuel } from "@/context/FuelContext";
 import { useSettings, type Vehicle } from "@/context/SettingsContext";
 import { useTheme } from "@/theme";
@@ -27,6 +27,7 @@ import { confirmDestructive } from "@/utils/confirm";
 import { tankSizeInputInvalid, tankSizeSeed } from "@/utils/formRules";
 import { describeVehicleDelete } from "@/utils/vehicleDelete";
 import { useDismiss } from "@/hooks/useDismiss";
+import { isMissingRouteId } from "@/utils/routeParams";
 
 /**
  * The vehicle form, for both adding and editing.
@@ -42,81 +43,6 @@ import { useDismiss } from "@/hooks/useDismiss";
  * through a useEffect with a react-hooks/exhaustive-deps suppression, which
  * the React Compiler refuses to compile past.
  */
-
-interface ConfirmSpec {
-  title: string;
-  message: string;
-  confirmLabel: string;
-  onConfirm: () => void;
-  destructive?: boolean;
-  alternative?: { label: string; onPress: () => void };
-}
-
-function ConfirmDialog({
-  spec,
-  onCancel,
-}: {
-  spec: ConfirmSpec | null;
-  onCancel: () => void;
-}) {
-  const theme = useTheme();
-  if (!spec) return null;
-  return (
-    <Modal
-      visible
-      transparent
-      animationType="fade"
-      onRequestClose={onCancel}
-      statusBarTranslucent
-    >
-      <View style={[styles.scrim, { backgroundColor: theme.colors.scrim }]}>
-        <View style={styles.dialogWrap} pointerEvents="box-none">
-          <Card padded={false} style={styles.dialog}>
-            <View style={styles.dialogBody}>
-              <Txt variant="headline" center>
-                {spec.title}
-              </Txt>
-              <Txt variant="subhead" color="textSecondary" center>
-                {spec.message}
-              </Txt>
-            </View>
-            <View
-              style={{
-                height: theme.platform.hairlineWidth,
-                backgroundColor: theme.colors.separator,
-              }}
-            />
-            <View style={styles.dialogActions}>
-              <Button
-                label="Cancel"
-                variant="secondary"
-                onPress={onCancel}
-                fullWidth={false}
-                style={styles.dialogButton}
-              />
-              {spec.alternative ? (
-                <Button
-                  label={spec.alternative.label}
-                  variant="ghost"
-                  onPress={spec.alternative.onPress}
-                  fullWidth={false}
-                  style={styles.dialogButton}
-                />
-              ) : null}
-              <Button
-                label={spec.confirmLabel}
-                variant={spec.destructive ? "destructive" : "primary"}
-                onPress={spec.onConfirm}
-                fullWidth={false}
-                style={styles.dialogButton}
-              />
-            </View>
-          </Card>
-        </View>
-      </View>
-    </Modal>
-  );
-}
 
 // ─── screen ─────────────────────────────────────────────────────────────────
 
@@ -158,7 +84,7 @@ export default function VehicleScreen() {
     return (
       <ScreenLoading
         label={
-          typeof id === "string" && id !== ""
+          id !== undefined && id !== ""
             ? "Loading this vehicle…"
             : "Loading the vehicle form…"
         }
@@ -185,7 +111,7 @@ export default function VehicleScreen() {
   // A present-but-unknown id is not "no id": resolving it to null would open
   // an auto-focused Add Vehicle form, and saving would create a new vehicle
   // the user believed they were editing.
-  if (typeof id === "string" && id !== "" && effectiveVehicle === null) {
+  if (isMissingRouteId(id, effectiveVehicle)) {
     return (
       <View
         style={[styles.container, styles.notFound, { backgroundColor: theme.colors.background }]}
@@ -441,6 +367,14 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
     : deleteDescription === null
       ? ""
       : `${deleteDescription.message} Archiving is the safer option.`;
+  // The banner counts the same history the delete row refuses to act on
+  // until it has loaded: saying "0 fill-ups" over a still-empty list would
+  // assert a count nobody has read yet.
+  const bannerFootnote = archived
+    ? "Archived. Its history is kept, but the vehicle is hidden from the picker."
+    : fuelLoading
+      ? "Loading fill-ups…"
+      : `${formatNumber(fillUpCount)} ${fillUpCount === 1 ? "fill-up" : "fill-ups"} recorded against this vehicle.`;
 
   const requestDelete = () => {
     // Until the fill-up history has loaded the count below is a guess, and
@@ -557,9 +491,7 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
             <View style={styles.flex}>
               <Txt variant="subhead">{vehicle.name}</Txt>
               <Txt variant="footnote" color="textSecondary">
-                {archived
-                  ? "Archived. Its history is kept, but the vehicle is hidden from the picker."
-                  : `${formatNumber(fillUpCount)} ${fillUpCount === 1 ? "fill-up" : "fill-ups"} recorded against this vehicle.`}
+                {bannerFootnote}
               </Txt>
             </View>
           </View>
@@ -681,14 +613,14 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
 
         <FormGroup
           title="Tank"
-          footer="Optional. A tank size lets the app tell a full tank from a top-up, which is what makes fuel economy accurate."
+          footer="Optional. A tank size lets the app warn when a fill-up is larger than the tank, and estimate how much fuel is left."
         >
           <StackedField
             label={`Tank size (${volumeFullLabel(tankSizeUnit)})`}
             required={false}
             value={tankSize}
             onChange={setTankSize}
-            placeholder={tankSizeUnit === "imperial" ? "e.g. 14.5" : "e.g. 55"}
+            placeholder={tankSizeUnit === "imperial" ? `e.g. ${formatNumber(14.5, 1)}` : "e.g. 55"}
             keyboardType="decimal-pad"
             error={tankSizeError}
             hint="Leave empty if you are not sure"
@@ -707,11 +639,7 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
             <Txt variant="footnote" color="textSecondary" style={styles.flex}>
               Measured in
             </Txt>
-            <SegmentedUnits
-              value={tankSizeUnit}
-              onChange={setTankSizeUnit}
-              unitSystem={unitSystem}
-            />
+            <SegmentedUnits value={tankSizeUnit} onChange={setTankSizeUnit} />
           </View>
         </FormGroup>
 
@@ -777,7 +705,7 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
           icon="check"
           onPress={handleSave}
           disabled={!canSave}
-          accessibilityHint="Saves the vehicle and returns to Settings"
+          accessibilityHint="Saves the vehicle"
         />
 
         {isEditing ? (
@@ -797,11 +725,9 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
 function SegmentedUnits({
   value,
   onChange,
-  unitSystem,
 }: {
   value: UnitSystem;
   onChange: (next: UnitSystem) => void;
-  unitSystem: UnitSystem;
 }) {
   const theme = useTheme();
   const options: { key: UnitSystem; label: string }[] = [
@@ -891,10 +817,4 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   actionText: { flex: 1, gap: 4 },
-  scrim: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24 },
-  dialogWrap: { width: "100%", maxWidth: 400 },
-  dialog: { overflow: "hidden" },
-  dialogBody: { padding: 24, gap: 8 },
-  dialogActions: { flexDirection: "row", flexWrap: "wrap" },
-  dialogButton: { flexGrow: 1, flexBasis: 100 },
 });

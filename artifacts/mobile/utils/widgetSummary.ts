@@ -7,7 +7,7 @@ import {
 import {
   isFutureCalendarDate,
   isSuspiciousReading,
-  latestMeasuredIsAtNewestFillUp,
+  latestMeasuredEconomyCaption,
 } from "@/utils/displayRules";
 import { computeForecast } from "@/utils/forecast";
 import { formatDayMonthYear, formatMonthDay } from "@/utils/intl";
@@ -175,12 +175,12 @@ export function buildWidgetSummary(input: WidgetSummaryInput): WidgetSummary {
 
   const latest = latestMeasured(chain);
 
-  // When the newest fill-up is a partial, the figure below scans back to the
-  // newest MEASURED tank — an older fill-up than the date beside it. The
-  // caption names that tank, so the figure is not attributed to the partial.
-  const measuredCaption = latestMeasuredIsAtNewestFillUp(chain)
-    ? "Last fill-up economy"
-    : "Last full tank economy";
+  // When the newest fill-up carries no figure of its own — a partial, or a
+  // full tank that closed a reset — the figure below scans back to the
+  // newest MEASURED tank, an older fill-up than the date beside it. The
+  // caption names the tank the figure belongs to, so it is not attributed
+  // to the fill-up beside it.
+  const measuredCaption = latestMeasuredEconomyCaption(chain);
 
   // Nothing measured yet. The wording is the dashboard hero's, so the
   // widget and the screen tell the same story about the same history:

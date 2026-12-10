@@ -50,8 +50,11 @@ import {
   byNewestFirst,
   byOldestFirst,
   byWorstEconomy,
+  fillUpCountLabel,
+  fillUpsShownLabel,
   isOdometerResetReading,
   isSuspiciousReading,
+  loadedPreferencesToApply,
   otherEconomyChangesOnDelete,
 } from "@/utils/displayRules";
 import { confirmDestructive, showAlert } from "@/utils/confirm";
@@ -283,6 +286,17 @@ export default function HistoryScreen() {
   // taps, so the ref is what actually stops a second export racing the first
   // onto the same file.
   const exportingRef = useRef(false);
+  // Which sort/filter fields the user has actually changed before the saved
+  // preferences finished loading, and the current preferences themselves.
+  // The list renders under the defaults in that window, so a tap can land
+  // before the read: without the per-field record the load handler below
+  // either replaced that tap with the saved values, or — discarding the
+  // whole load for one tap — left the defaults standing for the fields the
+  // user never changed to be written back over the saved ones. The mirror
+  // ref is what lets a setter tell an actual change from a re-tap of the
+  // current value, which must not count as a touch at all.
+  const prefsTouchedRef = useRef<ReadonlySet<keyof HistoryPrefs>>(new Set());
+  const prefsRef = useRef<HistoryPrefs>(DEFAULT_PREFS);
 
   // Read the saved sort/filter once, then mirror every change back. The write
   // is gated on the read having landed so a cold start cannot overwrite the
@@ -291,7 +305,14 @@ export default function HistoryScreen() {
     let cancelled = false;
     loadJSON<HistoryPrefs>(PREFS_KEY, parsePrefs, DEFAULT_PREFS)
       .then((loaded) => {
-        if (!cancelled) setPrefs(loaded);
+        if (cancelled) return;
+        const merged = loadedPreferencesToApply(
+          loaded,
+          prefsRef.current,
+          prefsTouchedRef.current,
+        );
+        prefsRef.current = merged;
+        setPrefs(merged);
       })
       .then(
         () => {
@@ -319,17 +340,41 @@ export default function HistoryScreen() {
 
   const { sort, grade, fill } = prefs;
 
-  const setSort = useCallback((next: SortKey) => {
-    setPrefs((prev) => (prev.sort === next ? prev : { ...prev, sort: next }));
+  // The one way preferences change before the load lands (and after it):
+  // a field counts as touched only when its value actually differs from
+  // what is current, so re-tapping the selected option in a sheet the user
+  // opened and closed again changes nothing at all — no touch recorded, no
+  // state written, no saved preference discarded for it.
+  const commitPrefs = useCallback((next: HistoryPrefs) => {
+    const prev = prefsRef.current;
+    const touched = new Set(prefsTouchedRef.current);
+    let changed = false;
+    (Object.keys(next) as (keyof HistoryPrefs)[]).forEach((key) => {
+      if (prev[key] !== next[key]) {
+        touched.add(key);
+        changed = true;
+      }
+    });
+    if (!changed) return;
+    prefsTouchedRef.current = touched;
+    prefsRef.current = next;
+    setPrefs(next);
   }, []);
 
-  const setGrade = useCallback((next: GradeFilter) => {
-    setPrefs((prev) => (prev.grade === next ? prev : { ...prev, grade: next }));
-  }, []);
+  const setSort = useCallback(
+    (next: SortKey) => commitPrefs({ ...prefsRef.current, sort: next }),
+    [commitPrefs],
+  );
 
-  const setFill = useCallback((next: FillFilter) => {
-    setPrefs((prev) => (prev.fill === next ? prev : { ...prev, fill: next }));
-  }, []);
+  const setGrade = useCallback(
+    (next: GradeFilter) => commitPrefs({ ...prefsRef.current, grade: next }),
+    [commitPrefs],
+  );
+
+  const setFill = useCallback(
+    (next: FillFilter) => commitPrefs({ ...prefsRef.current, fill: next }),
+    [commitPrefs],
+  );
 
   // ── Row model. One pass over the derived chain, keyed on data only. ──────
 
@@ -624,13 +669,15 @@ export default function HistoryScreen() {
 
   const resetAll = useCallback(() => {
     setQuery("");
-    setPrefs((prev) =>
-      prev.grade === "all" && prev.fill === "all"
-        ? prev
-        : { ...prev, grade: "all", fill: "all" },
-    );
+    commitPrefs({ ...prefsRef.current, grade: "all", fill: "all" });
     Haptics.selectionAsync();
-  }, []);
+  }, [commitPrefs]);
+
+  // The filter sheet's own inline reset, as a callback so it records the
+  // touch the same way every other preference setter does.
+  const resetFilterPrefs = useCallback(() => {
+    commitPrefs({ ...prefsRef.current, grade: "all", fill: "all" });
+  }, [commitPrefs]);
 
   const clearSearch = useCallback(() => {
     setQuery("");
@@ -865,7 +912,7 @@ export default function HistoryScreen() {
           counts={gradeCounts}
           onGrade={setGrade}
           onFill={setFill}
-          onReset={() => setPrefs((prev) => ({ ...prev, grade: "all", fill: "all" }))}
+          onReset={resetFilterPrefs}
           onClose={() => setFilterSheet(false)}
         />
       ) : null}
@@ -972,6 +1019,12 @@ const SearchField = React.memo(function SearchField({
             hitSlop={theme.hitSlop}
             accessibilityRole="button"
             accessibilityLabel="Clear search"
+            style={{
+              minWidth: theme.platform.minTouch,
+              minHeight: theme.platform.minTouch,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
           >
             <Icon name={iconName("xmark.circle.fill", "x-circle")} size={16} color={theme.colors.textTertiary} />
           </Pressable>
@@ -984,7 +1037,12 @@ const SearchField = React.memo(function SearchField({
           haptic="selection"
           accessibilityRole="button"
           accessibilityLabel="Cancel search"
-          style={{ paddingHorizontal: theme.space.xs, paddingVertical: theme.space.xs }}
+          style={{
+            paddingHorizontal: theme.space.xs,
+            paddingVertical: theme.space.xs,
+            minHeight: theme.platform.minTouch,
+            justifyContent: "center",
+          }}
         >
           <Text style={[theme.type.body, { color: theme.colors.primary }]}>Cancel</Text>
         </Touchable>
@@ -1084,7 +1142,7 @@ const Toolbar = React.memo(function Toolbar({
           variant="footnote"
           color="textSecondary"
           style={styles.toolbarCount}
-          accessibilityLabel={`${count} of ${total} fill-ups shown`}
+          accessibilityLabel={fillUpsShownLabel(count, total)}
         >
           {count === total
             ? `${nfInt.format(total)} fill-up${total === 1 ? "" : "s"}`
@@ -1101,7 +1159,7 @@ const Toolbar = React.memo(function Toolbar({
             icon={iconName("line.3.horizontal.decrease.circle", "sliders")}
             label={gradeLabel ?? "Filter"}
             hint="Filters by fuel grade and by full or partial fill"
-            selected={gradeLabel !== null}
+            selected={gradeLabel !== null || fill !== "all"}
             onPress={onOpenFilters}
           />
           <ToolbarButton
@@ -1111,7 +1169,7 @@ const Toolbar = React.memo(function Toolbar({
                 : iconName("square.and.arrow.up", "share-2")
             }
             label={exporting ? "Exporting…" : "CSV"}
-            hint={`Exports the ${count} fill-ups currently shown as a CSV file`}
+            hint={`Exports the ${fillUpCountLabel(count)} currently shown as a CSV file`}
             disabled={count === 0 || exporting}
             onPress={onOpenExport}
           />
@@ -1368,7 +1426,7 @@ const SectionTitle = React.memo(function SectionTitle({
     <View
       accessible
       accessibilityRole="header"
-      accessibilityLabel={`${title}, ${count} fill-up${count === 1 ? "" : "s"}`}
+      accessibilityLabel={`${title}, ${fillUpCountLabel(count)}`}
       style={[
         styles.sectionHeader,
         {
@@ -1480,6 +1538,7 @@ const SortSheet = React.memo(function SortSheet({
               title={option.label}
               first={index === 0}
               last={index === SORT_OPTIONS.length - 1}
+              selected={selected}
               onPress={() => {
                 Haptics.selectionAsync();
                 onSelect(option.key);
@@ -1487,7 +1546,9 @@ const SortSheet = React.memo(function SortSheet({
               }}
               trailing={
                 selected ? (
-                  <Icon name={iconName("checkmark", "check")} size={18} color={theme.colors.primary} />
+                  <View accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+                    <Icon name={iconName("checkmark", "check")} size={18} color={theme.colors.primary} />
+                  </View>
                 ) : undefined
               }
             />
@@ -1521,9 +1582,9 @@ const FilterSheet = React.memo(function FilterSheet({
     return count > 0 || grade === option.key;
   });
   const fillOptions: { key: FillFilter; label: string }[] = [
-    { key: "all", label: `All (${counts.full + counts.partial})` },
-    { key: "full", label: `Full (${counts.full})` },
-    { key: "partial", label: `Partial (${counts.partial})` },
+    { key: "all", label: `All (${nfInt.format(counts.full + counts.partial)})` },
+    { key: "full", label: `Full (${nfInt.format(counts.full)})` },
+    { key: "partial", label: `Partial (${nfInt.format(counts.partial)})` },
   ];
 
   return (
@@ -1540,10 +1601,13 @@ const FilterSheet = React.memo(function FilterSheet({
           title="All grades"
           first
           last={usedGrades.length === 0}
+          selected={grade === "all"}
           onPress={() => onGrade("all")}
           trailing={
             grade === "all" ? (
-              <Icon name={iconName("checkmark", "check")} size={18} color={theme.colors.primary} />
+              <View accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+                <Icon name={iconName("checkmark", "check")} size={18} color={theme.colors.primary} />
+              </View>
             ) : undefined
           }
         />
@@ -1553,12 +1617,15 @@ const FilterSheet = React.memo(function FilterSheet({
             <Row
               key={option.key}
               title={option.label}
-              subtitle={count === 1 ? "1 fill-up" : `${count} fill-ups`}
+              subtitle={fillUpCountLabel(count)}
               last={index === usedGrades.length - 1}
+              selected={grade === option.key}
               onPress={() => onGrade(option.key)}
               trailing={
                 grade === option.key ? (
-                  <Icon name={iconName("checkmark", "check")} size={18} color={theme.colors.primary} />
+                  <View accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+                    <Icon name={iconName("checkmark", "check")} size={18} color={theme.colors.primary} />
+                  </View>
                 ) : undefined
               }
             />

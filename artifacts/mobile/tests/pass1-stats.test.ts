@@ -26,6 +26,7 @@ import {
   trimEmptyBuckets,
 } from "@/components/stats-utils";
 import { describeVehicleDelete } from "@/utils/vehicleDelete";
+import { formatNumber } from "@/utils/localeNumber";
 import { compareDueServices } from "@/utils/dueOrder";
 
 let passed = 0;
@@ -109,7 +110,7 @@ test("fill-ups only: the message names them and archiving is offered", () => {
   assert.equal(described.hasDependents, true);
   assert.equal(
     described.message,
-    "This deletes the vehicle and 2 fill-ups recorded against it. There is no way back from inside Fuel Logger.",
+    `This deletes the vehicle and ${formatNumber(2)} fill-ups recorded against it. There is no way back from inside Fuel Logger.`,
   );
 });
 
@@ -126,7 +127,7 @@ test("no fill-ups but trips, reminders and records: every kind is named", () => 
   assert.equal(described.hasDependents, true);
   assert.equal(
     described.message,
-    "This deletes the vehicle and 2 trips, 1 maintenance reminder and 3 service records recorded against it. There is no way back from inside Fuel Logger.",
+    `This deletes the vehicle and ${formatNumber(2)} trips, ${formatNumber(1)} maintenance reminder and ${formatNumber(3)} service records recorded against it. There is no way back from inside Fuel Logger.`,
   );
 });
 
@@ -140,7 +141,7 @@ test("singular and plural: one of each kind reads in the singular", () => {
   assert.equal(described.hasDependents, true);
   assert.equal(
     described.message,
-    "This deletes the vehicle and 1 fill-up, 1 trip, 1 maintenance reminder and 1 service record recorded against it. There is no way back from inside Fuel Logger.",
+    `This deletes the vehicle and ${formatNumber(1)} fill-up, ${formatNumber(1)} trip, ${formatNumber(1)} maintenance reminder and ${formatNumber(1)} service record recorded against it. There is no way back from inside Fuel Logger.`,
   );
 });
 
@@ -379,18 +380,68 @@ test("stats.tsx calls summariseStations without a finite numeric limit", () => {
   // The pure-helper test above cannot see the wiring: reverting the screen
   // to summariseStations(rangeChain, 50) — cutting the cheapest station by
   // volume before ranking by price — would leave every other test green.
+  // The argument list is parsed with balanced parentheses and split at the
+  // top level, because the old first-close-paren scan could be bypassed by a
+  // nested call (summariseStations(chain.slice(0), 50) hid the 50 behind the
+  // slice's close paren) and the comma-digit scan missed a named constant
+  // limit entirely. Omitting the limit is no better: the library default is
+  // a finite cut, so the second argument must be present and infinite.
   const source = readFileSync(join(APP_ROOT, "app/(tabs)/stats.tsx"), "utf8");
   const calls = [...source.matchAll(/summariseStations\(/g)];
   assert.ok(calls.length > 0, "stats.tsx must call summariseStations");
   for (const call of calls) {
-    const at = call.index ?? 0;
-    const args = source.slice(at, at + 160);
-    const close = args.indexOf(")");
-    const inside = close === -1 ? args : args.slice(0, close);
-    assert.doesNotMatch(
-      inside,
-      /,\s*\d/,
-      "a finite numeric literal limit cuts stations by volume before they are ranked by price",
+    const open = (call.index ?? 0) + "summariseStations".length;
+    let depth = 0;
+    let quote: string | null = null;
+    let closedAt = -1;
+    for (let i = open; i < source.length; i++) {
+      const ch = source[i];
+      if (quote !== null) {
+        if (ch === "\\") i += 1;
+        else if (ch === quote) quote = null;
+        continue;
+      }
+      if (ch === '"' || ch === "'" || ch === "`") quote = ch;
+      else if (ch === "(") depth += 1;
+      else if (ch === ")") {
+        depth -= 1;
+        if (depth === 0) {
+          closedAt = i;
+          break;
+        }
+      }
+    }
+    assert.ok(closedAt !== -1, "the summariseStations call must close");
+    const inside = source.slice(open + 1, closedAt);
+    const args: string[] = [];
+    let argDepth = 0;
+    let argQuote: string | null = null;
+    let start = 0;
+    for (let i = 0; i < inside.length; i++) {
+      const ch = inside[i];
+      if (argQuote !== null) {
+        if (ch === "\\") i += 1;
+        else if (ch === argQuote) argQuote = null;
+        continue;
+      }
+      if (ch === '"' || ch === "'" || ch === "`") argQuote = ch;
+      else if (ch === "(" || ch === "[" || ch === "{") argDepth += 1;
+      else if (ch === ")" || ch === "]" || ch === "}") argDepth -= 1;
+      else if (ch === "," && argDepth === 0) {
+        args.push(inside.slice(start, i).trim());
+        start = i + 1;
+      }
+    }
+    args.push(inside.slice(start).trim());
+    assert.equal(
+      args.length,
+      2,
+      "summariseStations must be called with an explicit limit: the default is a finite volume cut",
+    );
+    assert.match(
+      args[1],
+      /^(Number\.POSITIVE_INFINITY|Infinity)$/,
+      "the limit must be infinite, or a finite limit cuts stations by volume before they are ranked by price",
     );
   }
 });

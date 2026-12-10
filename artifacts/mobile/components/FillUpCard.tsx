@@ -13,6 +13,7 @@ import {
   isOdometerResetReading,
   isSuspiciousReading,
 } from "@/utils/displayRules";
+import { hasPrice } from "@/utils/pricedEntries";
 import {
   distanceLabel,
   efficiencyLabel,
@@ -193,7 +194,15 @@ function FillUpCardComponent({
   // the dashboard's average and the station table use. Showing one record's
   // keypad price next to an average built from what was paid is how the two
   // stop meaning the same thing.
-  const priceText = `${money.formatUnit(entry.effectivePricePerUnit)}${priceLabel(unitSystem)}`;
+  // No usable price is not a price of zero: an imported record with empty
+  // money cells carries effectivePricePerUnit 0, and printing it presents
+  // unknown-priced fuel as free. `hasPrice` partitions on the average-price
+  // field the station/grade summaries report, so this entry's effective
+  // price is handed to it under that name — the same >0 question either way.
+  const entryHasPrice = hasPrice({ avgPricePerUnit: entry.effectivePricePerUnit });
+  const priceText = entryHasPrice
+    ? `${money.formatUnit(entry.effectivePricePerUnit)}${priceLabel(unitSystem)}`
+    : null;
   const totalText = money.format(fillUp.totalCost);
 
   const hasEconomy = efficiency !== null && Number.isFinite(efficiency);
@@ -310,7 +319,7 @@ function FillUpCardComponent({
   const spokenParts = [
     dateText,
     isFullTank ? "Full tank" : "Partial fill",
-    `${volumeText} at ${priceText}`,
+    priceText === null ? volumeText : `${volumeText} at ${priceText}`,
     `total ${totalText}`,
     `odometer ${odometerText}`,
   ];
@@ -403,11 +412,9 @@ function FillUpCardComponent({
           numberOfLines={1}
           style={styles.subtitle}
         >
-          {volumeText}
-          {"  ·  "}
-          {priceText}
-          {"  ·  "}
-          {odometerText}
+          {priceText === null
+            ? `${volumeText}  ·  ${odometerText}`
+            : `${volumeText}  ·  ${priceText}  ·  ${odometerText}`}
         </Txt>
 
         {fillUp.station ? (

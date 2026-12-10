@@ -1,4 +1,5 @@
 import { type DerivedFillUp, parseIsoDate } from "@/utils/analytics";
+import { isSuspiciousReading } from "@/utils/displayRules";
 
 /**
  * Pure helpers behind the Stats screen.
@@ -382,6 +383,98 @@ export interface Trend {
   text: string;
   /** Higher is better in imperial, lower in metric. */
   improving: boolean;
+}
+
+export interface RankedRow<T> {
+  item: T;
+  /** 0-based position in the full ranking, not in the displayed slice. */
+  rank: number;
+}
+
+/**
+ * The `limit` best-ranked rows, plus — when the ranking runs past the limit —
+ * the last-ranked row at its real rank.
+ *
+ * The stations verdict compares the cheapest against the dearest by name, so
+ * a top-five slice that cut the dearest named a station the list itself never
+ * showed. Appending the last row keeps every station the verdict mentions
+ * visible and checkable, without drawing the whole ranking.
+ */
+export function rankedRowsWithLast<T>(
+  ranked: readonly T[],
+  limit = 5,
+): RankedRow<T>[] {
+  const take = Math.max(0, limit);
+  const rows = ranked.slice(0, take).map((item, rank) => ({ item, rank }));
+  if (ranked.length > take) {
+    rows.push({ item: ranked[ranked.length - 1], rank: ranked.length - 1 });
+  }
+  return rows;
+}
+
+export interface PricedEntryLabelInput {
+  name: string;
+  /** The price already formatted for the user's currency, or null when none is recorded. */
+  priceText: string | null;
+  unitWord: string;
+  count: number;
+  kind?: "cheapest" | "dearest" | null;
+  /** "Price range $x to $y" — formatted by the caller, without a trailing full stop. */
+  priceRangeText?: string | null;
+  /** The volume line under the price, without a trailing full stop. */
+  volumeText?: string | null;
+  /** The visible price-trend line, without a trailing full stop. */
+  trendText?: string | null;
+}
+
+/**
+ * What a screen reader is told about one station or grade row.
+ *
+ * Built here, once, because the two cards had drifted into announcing
+ * "across 1 fill-ups" (the visible text pluralised, the label did not),
+ * spelling a large count as a raw digit run while the neighbouring figure was
+ * locale-formatted, and dropping the price-trend line sighted users see.
+ * Prices arrive pre-formatted — money formatting needs the user's currency,
+ * which only the hook in the card knows — while the count is formatted here,
+ * so the spoken number matches the shown one.
+ */
+export function pricedEntryAccessibilityLabel(
+  input: PricedEntryLabelInput,
+): string {
+  const countText = `${number(input.count)} fill-up${input.count === 1 ? "" : "s"}`;
+  const parts = [
+    input.priceText === null
+      ? `${input.name}: no price recorded across ${countText}.`
+      : `${input.name}: ${input.priceText} per ${input.unitWord} across ${countText}.`,
+  ];
+  if (input.kind === "cheapest") parts.push("Cheapest.");
+  if (input.kind === "dearest") parts.push("Most expensive.");
+  if (input.volumeText) parts.push(`${input.volumeText}.`);
+  if (input.priceRangeText) parts.push(`${input.priceRangeText}.`);
+  if (input.trendText) parts.push(`${input.trendText}.`);
+  return parts.join(" ");
+}
+
+/**
+ * The newest measured economy reading, unless that reading is suspicious.
+ *
+ * A flagged newest tank is ranked by nothing: the trend caption must not
+ * congratulate or warn about a figure the same screen marks as a reading to
+ * check. Returning null hands the caption back to the plain count of
+ * readings, exactly as the dashboard hero falls back when its latest
+ * measured reading is flagged. An odometer reset is correct data and is
+ * never suppressed — only `history` readings are suspicious.
+ */
+export function latestTrustedEfficiency(
+  chain: readonly Pick<DerivedFillUp, "efficiency" | "anomalyReason">[],
+): number | null {
+  for (let i = chain.length - 1; i >= 0; i -= 1) {
+    const entry = chain[i];
+    if (entry.efficiency !== null) {
+      return isSuspiciousReading(entry) ? null : entry.efficiency;
+    }
+  }
+  return null;
 }
 
 export function describeTrend(

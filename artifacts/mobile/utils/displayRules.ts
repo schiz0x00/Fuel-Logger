@@ -97,6 +97,66 @@ const WHOLE = new Intl.NumberFormat(undefined, {
 });
 
 /**
+ * A count beside its noun, formatted and pluralised together.
+ *
+ * Interpolating the raw number prints Latin digits with no grouping in a
+ * locale whose other figures group and localise ("5000fill-ups"), and a
+ * fixed plural noun prints "1 fill-ups". Formatting and choosing the noun
+ * from the same value is what keeps the spoken count identical to the
+ * visible one, grammar included.
+ */
+export function pluralizedCount(
+  count: number,
+  singular: string,
+  plural: string,
+): string {
+  return `${WHOLE.format(count)} ${count === 1 ? singular : plural}`;
+}
+
+/** "1,272 fill-ups" — the noun every count in the app most often carries. */
+export function fillUpCountLabel(count: number): string {
+  return pluralizedCount(count, "fill-up", "fill-ups");
+}
+
+/**
+ * History's spoken shown-count: "1,272 of 5,000 fill-ups shown".
+ *
+ * The noun agrees with the total: at one fill-up in one the visible text
+ * already says the singular, and the accessibility label must not say the
+ * plural over it.
+ */
+export function fillUpsShownLabel(count: number, total: number): string {
+  const noun = total === 1 ? "fill-up" : "fill-ups";
+  return `${WHOLE.format(count)} of ${WHOLE.format(total)} ${noun} shown`;
+}
+
+/**
+ * The History preferences to show once the saved read lands: the loaded
+ * value for every field the user did not change in the window before it
+ * landed, the user's own value for the fields they did.
+ *
+ * The list renders under the defaults while the small preferences read is
+ * still in flight, so a tap can land in that window. Applying the loaded
+ * values unconditionally then silently replaces that tap. But discarding
+ * the whole load because one field was touched is the mirror error: the
+ * defaults stay standing for the fields the user never changed, and the
+ * write that follows the load persists those defaults over the saved
+ * values. Merging per field is what keeps both promises — the tap stands,
+ * and the untouched saved choices survive to be written back.
+ */
+export function loadedPreferencesToApply<T extends object>(
+  loaded: T,
+  current: T,
+  touchedFields: ReadonlySet<keyof T>,
+): T {
+  const merged = { ...loaded };
+  for (const field of touchedFields) {
+    merged[field] = current[field];
+  }
+  return merged;
+}
+
+/**
  * The caption beside the best-economy value.
  *
  * The "needed" wording belongs to there being no value at all: with exactly

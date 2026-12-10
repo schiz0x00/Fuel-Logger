@@ -5,7 +5,7 @@ import { Icon, InsetGroup, SectionHeader, Touchable, Txt } from "@/components/ui
 import { useMoney } from "@/hooks/useMoney";
 import { useTheme } from "@/theme";
 import type { DerivedFillUp, FuelStats } from "@/utils/analytics";
-import { bestEconomyCaption } from "@/utils/displayRules";
+import { bestEconomyCaption, fillUpCountLabel } from "@/utils/displayRules";
 import {
   distanceLabel,
   efficiencyLabel,
@@ -150,7 +150,7 @@ function LifetimeSummaryCardComponent({
   // has already returned null. There is no "no fill-ups yet" state to describe.
   const spendMeasure: Measure = {
     value: spendText,
-    caption: `spent over ${stats.fillUpCount} fill-ups`,
+    caption: `spent over ${fillUpCountLabel(stats.fillUpCount)}`,
   };
 
   // Distance is the gap between the first odometer reading and the last, so it

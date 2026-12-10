@@ -36,6 +36,10 @@ export default function ReadWarningBanner({ style }: { style?: ViewStyle }) {
       ]}
       accessible
       accessibilityRole="text"
+      // Announced when it appears mid-session (a retry reload that drops
+      // records): without a live region it is inserted silently, and a
+      // screen-reader user keeps reading an incomplete history as whole.
+      accessibilityLiveRegion="polite"
       accessibilityLabel={`${readWarning} What is shown may be incomplete.`}
     >
       <Txt variant="footnote" style={{ color: theme.colors.text }}>

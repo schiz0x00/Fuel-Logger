@@ -116,11 +116,11 @@ function TripFigures({ view, unitSystem }: { view: TripView; unitSystem: UnitSys
       style={styles.figureRow}
       accessible
       accessibilityRole="text"
-      accessibilityLabel={`${count} ${count === 1 ? "fill-up" : "fill-ups"}, ${distance} ${distLabel}, ${cost} total${composition === null ? "" : ` (${composition})`}, ${efficiency} ${effLabel}`}
+      accessibilityLabel={`${formatDecimal(count)} ${count === 1 ? "fill-up" : "fill-ups"}, ${distance} ${distLabel}, ${cost} total${composition === null ? "" : ` (${composition})`}, ${efficiency} ${effLabel}`}
     >
       <View style={styles.figure} accessible={false}>
         <Txt variant="title3" color="text">
-          {count}
+          {formatDecimal(count)}
         </Txt>
         <Txt variant="caption" color="textTertiary">
           {count === 1 ? "fill-up" : "fill-ups"}
@@ -236,7 +236,7 @@ const TripCard = React.memo(function TripCard({
         </View>
         <Txt variant="footnote" color="textSecondary" style={styles.cardRange}>
           {range}
-          {duration === null ? "" : duration === 0 ? " · same day" : ` · ${duration} ${duration === 1 ? "day" : "days"}`}
+          {duration === null ? "" : duration === 0 ? " · same day" : ` · ${formatDecimal(duration)} ${duration === 1 ? "day" : "days"}`}
         </Txt>
         {view.odometerFrom === null || view.odometerTo === null ? null : (
           <Txt variant="caption" color="textTertiary">

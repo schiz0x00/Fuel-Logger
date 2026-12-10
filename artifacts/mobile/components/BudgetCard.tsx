@@ -1,5 +1,6 @@
-import React, { useCallback, useMemo } from "react";
-import { Platform, StyleSheet, View } from "react-native";
+import { useFocusEffect } from "expo-router";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { AppState, Platform, StyleSheet, View } from "react-native";
 
 import { Icon, Touchable, Txt } from "@/components/ui";
 import { useMoney } from "@/hooks/useMoney";
@@ -45,10 +46,31 @@ function BudgetCardComponent({ monthlyBudget, chain, onEdit }: BudgetCardProps) 
   // One bucket, one month. bucketByMonth already backfills the missing
   // months, so an empty month is an honest zero rather than a hole.
   //
-  // The current month is a dependency, computed fresh each render: keyed on
-  // the chain alone, a screen left open over midnight at month end showed the
-  // new month's label over last month's spend.
-  const monthKey = currentMonthKey(new Date().getTime());
+  // The month is held in state and refreshed only when it has actually
+  // turned over — on focus, and when the app returns to the foreground.
+  // The dashboard stays mounted across a month boundary, and computing
+  // "now" during render refreshed nothing (nothing re-rendered the card),
+  // so last month's spend sat under this month's label until some unrelated
+  // change happened to re-render. Foreground matters separately: a focus
+  // effect does not fire when the app is merely backgrounded and resumed on
+  // the same tab. Replacing the key within the same month would invalidate
+  // the memo below for no change in any answer, so it is kept.
+  const [monthKey, setMonthKey] = useState(() => currentMonthKey(Date.now()));
+  const refreshMonth = useCallback(() => {
+    const candidate = currentMonthKey(Date.now());
+    setMonthKey((prev) => (prev === candidate ? prev : candidate));
+  }, []);
+  useFocusEffect(
+    useCallback(() => {
+      refreshMonth();
+    }, [refreshMonth]),
+  );
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") refreshMonth();
+    });
+    return () => subscription.remove();
+  }, [refreshMonth]);
   const thisMonth = useMemo(() => {
     const [year, month] = monthKey.split("-").map(Number);
     const anchor = new Date(year, (month ?? 1) - 1, 1).getTime();
@@ -84,7 +106,13 @@ function BudgetCardComponent({ monthlyBudget, chain, onEdit }: BudgetCardProps) 
     ? `${money.format(Math.abs(remaining))} over`
     : `${money.format(remaining)} left`;
 
-  const period = monthLabel.format(new Date());
+  // Derived from the stored key, not from a fresh `new Date()` during
+  // render: the label and the bucket must turn over together, or the new
+  // month's name sits over last month's spend.
+  const [labelYear, labelMonth] = monthKey.split("-").map(Number);
+  const period = monthLabel.format(
+    new Date(labelYear ?? 1970, (labelMonth ?? 1) - 1, 1),
+  );
   const detail =
     loggedCount === 0
       ? "Nothing logged yet this month"

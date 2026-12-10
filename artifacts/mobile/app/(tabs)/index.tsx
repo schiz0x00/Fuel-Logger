@@ -6,6 +6,7 @@ import {
   Modal,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   View,
 } from "react-native";
@@ -44,6 +45,7 @@ import {
 import { parseIsoDate, todayIso, trustedAverageEfficiency } from "@/utils/analytics";
 import ReadWarningBanner from "@/components/ReadWarningBanner";
 import {
+  fillUpCountLabel,
   isFutureCalendarDate,
   isSuspiciousReading,
   latestMeasuredIsAtNewestFillUp,
@@ -776,7 +778,7 @@ function Hero({
         ? "Filled up today"
         : daysSinceLastFillUp === 1
           ? "Filled up yesterday"
-          : `Filled up ${daysSinceLastFillUp} days ago`;
+          : `Filled up ${whole.format(daysSinceLastFillUp)} days ago`;
 
   const usualSuffix =
     usual === null
@@ -1003,7 +1005,7 @@ function SecondaryStats({
       key: "spent",
       value: money.formatCompact(totalSpent),
       label: "Spent",
-      caption: `over ${fillUpCount} fill-ups`,
+      caption: `over ${fillUpCountLabel(fillUpCount)}`,
     });
   }
   if (avgPricePerUnit !== null) {
@@ -1121,6 +1123,10 @@ function VehiclePicker({
               borderTopRightRadius: theme.radius.xl,
               paddingTop: theme.space.sm,
               paddingBottom: insets.bottom + theme.space.lg,
+              // Ceiling for the sheet: the vehicle ScrollView below shrinks
+              // to fit under it instead of the earliest rows being pushed
+              // off the top of a short screen, unreachable.
+              maxHeight: "100%",
             },
           ]}
         >
@@ -1160,19 +1166,21 @@ function VehiclePicker({
             </Touchable>
           </View>
 
-          {vehicles.map((item, index) => (
-            <PickerRow
-              key={item.id}
-              divider={index === 0 ? null : divider}
-              onPress={() => choose(item.id)}
-              glyph={carGlyph}
-              glyphColor={theme.colors.textSecondary}
-              label={item.name}
-              subtitle={vehicleSubtitle(item)}
-              selected={item.id === activeId}
-              spokenLabel={vehicleLabel(item, item.id === activeId)}
-            />
-          ))}
+          <ScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false}>
+            {vehicles.map((item, index) => (
+              <PickerRow
+                key={item.id}
+                divider={index === 0 ? null : divider}
+                onPress={() => choose(item.id)}
+                glyph={carGlyph}
+                glyphColor={theme.colors.textSecondary}
+                label={item.name}
+                subtitle={vehicleSubtitle(item)}
+                selected={item.id === activeId}
+                spokenLabel={vehicleLabel(item, item.id === activeId)}
+              />
+            ))}
+          </ScrollView>
 
           <PickerRow
             divider={vehicles.length === 0 ? null : divider}
@@ -1283,8 +1291,16 @@ function FirstRun({
 }) {
   const theme = useTheme();
   return (
-    <View
-      style={[
+    // A ScrollView whose content still centres when it fits (flexGrow below)
+    // and scrolls when it does not: a plain centred View pushed the only way
+    // forward — the buttons — off the bottom on a short screen at a large
+    // font scale, with nothing to scroll. The read-warning banner rides at
+    // the top of the same scroll content: this branch is reached precisely
+    // when the only vehicle may have been dropped by an incomplete read,
+    // and a first-run screen must not imply an empty device.
+    <ScrollView
+      style={{ flex: 1 }}
+      contentContainerStyle={[
         styles.firstRun,
         {
           gap: theme.space.md,
@@ -1293,7 +1309,9 @@ function FirstRun({
           paddingBottom: theme.space.xxxl,
         },
       ]}
+      showsVerticalScrollIndicator={false}
     >
+      <ReadWarningBanner style={{ alignSelf: "stretch" }} />
       <View
         style={[
           styles.firstRunMark,
@@ -1340,7 +1358,7 @@ function FirstRun({
           />
         ) : null}
       </View>
-    </View>
+    </ScrollView>
   );
 }
 
@@ -1416,7 +1434,7 @@ const styles = StyleSheet.create({
   },
   pickerRow: { flexDirection: "row", alignItems: "center" },
   pickerText: { flex: 1 },
-  firstRun: { flex: 1, alignItems: "center", justifyContent: "center" },
+  firstRun: { flexGrow: 1, alignItems: "center", justifyContent: "center" },
   firstRunMark: {
     width: 84,
     height: 84,

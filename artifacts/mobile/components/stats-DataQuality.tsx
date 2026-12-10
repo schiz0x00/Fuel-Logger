@@ -26,8 +26,8 @@ function DataQualityImpl({
   onReview,
 }: {
   duplicates: DuplicateFillUp[];
-  /** Dates of fill-ups that are dated after today. */
-  futureDated: string[];
+  /** Fill-ups dated after today, carrying their record id. */
+  futureDated: { id: string; date: string }[];
   onReview: () => void;
 }) {
   const theme = useTheme();
@@ -42,10 +42,10 @@ function DataQualityImpl({
             {duplicates.length > 0 && futureDated.length > 0
               ? "Some entries need a look"
               : duplicates.length > 0
-                ? `${duplicates.length} ${
+                ? `${number(duplicates.length)} ${
                     duplicates.length === 1 ? "entry looks" : "entries look"
                   } recorded twice`
-                : `${futureDated.length} ${
+                : `${number(futureDated.length)} ${
                     futureDated.length === 1 ? "entry is" : "entries are"
                   } dated in the future`}
           </Text>
@@ -103,9 +103,9 @@ function DataQualityImpl({
 
       {futureDated.length > 0 ? (
         <View style={styles.list}>
-          {futureDated.slice(0, 4).map((date) => (
+          {futureDated.slice(0, 4).map(({ id, date }) => (
             <View
-              key={date}
+              key={id}
               style={[
                 styles.row,
                 {

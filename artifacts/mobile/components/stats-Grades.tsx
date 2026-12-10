@@ -3,7 +3,10 @@ import { StyleSheet, Text, View } from "react-native";
 
 import { Card, EmptyState } from "@/components/ui";
 import { DecoIcon, iconName } from "@/components/stats-Deco";
-import { number } from "@/components/stats-utils";
+import {
+  number,
+  pricedEntryAccessibilityLabel,
+} from "@/components/stats-utils";
 import { useMoney } from "@/hooks/useMoney";
 import type { FuelGrade } from "@/types";
 import { hasPrice, partitionPricedEntries } from "@/utils/pricedEntries";
@@ -141,17 +144,15 @@ function GradesImpl({
                 style={styles.gradeValue}
                 accessible
                 accessibilityRole="text"
-                accessibilityLabel={
-                  gradePriced
-                    ? `${GRADE_LABEL[grade.grade]}: ${formatUnit(
-                        grade.avgPricePerUnit,
-                      )} per ${vol} across ${grade.count} fill-ups.${
-                        isCheapest ? " Cheapest." : isDearest ? " Most expensive." : ""
-                      }`
-                    : `${GRADE_LABEL[grade.grade]}: no price recorded across ${number(
-                        grade.count,
-                      )} fill-up${grade.count === 1 ? "" : "s"}.`
-                }
+                accessibilityLabel={pricedEntryAccessibilityLabel({
+                  name: GRADE_LABEL[grade.grade],
+                  priceText: gradePriced
+                    ? formatUnit(grade.avgPricePerUnit)
+                    : null,
+                  unitWord: vol,
+                  count: grade.count,
+                  kind: isCheapest ? "cheapest" : isDearest ? "dearest" : null,
+                })}
               >
                 <Text
                   style={[theme.type.callout, { color: theme.colors.text }]}

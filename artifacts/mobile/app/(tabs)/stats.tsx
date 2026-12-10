@@ -20,6 +20,7 @@ import { SeriesChart } from "@/components/stats-SeriesChart";
 import { Stations } from "@/components/stats-Stations";
 import { Grades } from "@/components/stats-Grades";
 import { DataQuality } from "@/components/stats-DataQuality";
+import ReadWarningBanner from "@/components/ReadWarningBanner";
 import {
   type RangeKey,
   type SeriesPoint,
@@ -27,6 +28,7 @@ import {
   costBarWindow,
   describeMissingDistance,
   describeTrend,
+  latestTrustedEfficiency,
   monthsSpanned,
   number,
   priceSeriesSelection,
@@ -111,9 +113,9 @@ function describeSeries(points: SeriesPoint[], unit: string): string {
   if (points.length === 0) return "Nothing in this range";
   if (measured === 0) return `No ${unit} readings in this range`;
   if (measured < points.length) {
-    return `${measured} of ${points.length} shown have a reading`;
+    return `${number(measured)} of ${number(points.length)} shown have a reading`;
   }
-  return `${measured} reading${measured === 1 ? "" : "s"}`;
+  return `${number(measured)} reading${measured === 1 ? "" : "s"}`;
 }
 
 export default function StatsScreen() {
@@ -282,11 +284,13 @@ export default function StatsScreen() {
     [rangeChain],
   );
 
+  // The record id rides along: two fill-ups dated the same future day must
+  // not collide on a date-only list key.
   const futureDated = useMemo(
     () =>
       rangeChain
         .filter((d) => isFutureDated(d.fillUp.date, now))
-        .map((d) => d.fillUp.date),
+        .map((d) => ({ id: d.fillUp.id, date: d.fillUp.date })),
     [rangeChain, now],
   );
 
@@ -510,15 +514,18 @@ export default function StatsScreen() {
 
   // ── Copy ─────────────────────────────────────────────────────────────────
 
+  // A flagged newest measured reading is not ranked against the average:
+  // latestTrustedEfficiency withholds it, and the caption falls back to the
+  // plain count of readings below.
   const trend = useMemo(
     () =>
       describeTrend(
-        rangeStats.lastEfficiency,
+        latestTrustedEfficiency(rangeChain),
         stats.averageEfficiency,
         eff,
         higherIsBetter,
       ),
-    [rangeStats.lastEfficiency, stats.averageEfficiency, eff, higherIsBetter],
+    [rangeChain, stats.averageEfficiency, eff, higherIsBetter],
   );
 
   const thinned = economyIndices.length < rangeChain.length;
@@ -541,6 +548,15 @@ export default function StatsScreen() {
       : "";
   const costThinned = costIndices.length < rangeChain.length;
   const costShownNote = ` · showing ${number(costIndices.length)} of ${number(rangeChain.length)}`;
+
+  // The dashed lifetime-average line exists only when there is an average to
+  // draw; announcing it over a "—" value described a line that is not there.
+  const priceCaption =
+    stats.avgPricePerUnit === null
+      ? `${rangePhrase} · no lifetime average yet${priceShownNote}${partialsLeftOut}`
+      : `${rangePhrase} · dashed line is your lifetime average of ${formatUnit(
+          stats.avgPricePerUnit,
+        )}${priceShownNote}${partialsLeftOut}`;
 
   // Every average on this screen comes out of the one computeStats call above.
   // None of them is recomputed from the plotted points: an arithmetic mean of
@@ -591,6 +607,7 @@ export default function StatsScreen() {
         style={[styles.container, { backgroundColor: theme.colors.background }]}
       >
         <View style={[styles.fullBleed, { paddingTop: top }]}>
+          <ReadWarningBanner />
           <EmptyState
             icon={iconName("bar-chart-2")}
             title={activeVehicle ? "Nothing to chart yet" : "No vehicle selected"}
@@ -638,6 +655,7 @@ export default function StatsScreen() {
             },
           ]}
         >
+          <ReadWarningBanner />
           <RangeControl
             value={range}
             onChange={setRange}
@@ -694,6 +712,7 @@ export default function StatsScreen() {
         ]}
         showsVerticalScrollIndicator={false}
       >
+        <ReadWarningBanner />
         <RangeControl value={range} onChange={setRange} summary={rangeSummary} />
 
         <Card>
@@ -712,7 +731,7 @@ export default function StatsScreen() {
                 label="Average economy"
                 size="title3"
                 caption={
-                  rangeStats.fillUpCount < 2
+                  rangeStats.averageEfficiency === null
                     ? "Needs two full tanks"
                     : trend === null
                       ? undefined
@@ -737,7 +756,9 @@ export default function StatsScreen() {
                 unit={dist}
                 label="Distance"
                 size="title3"
-                caption={`${number(rangeChain.length)} fill-ups`}
+                caption={`${number(rangeChain.length)} fill-up${
+                  rangeChain.length === 1 ? "" : "s"
+                }`}
               />
             </StatCell>
             <StatCell>
@@ -787,7 +808,9 @@ export default function StatsScreen() {
         <SeriesChart
           title="Is my fuel economy getting worse?"
           caption={`${economyCaption}${
-            thinned ? ` · showing ${economyIndices.length} of ${rangeChain.length}` : ""
+            thinned
+              ? ` · showing ${number(economyIndices.length)} of ${number(rangeChain.length)}`
+              : ""
           }`}
           points={economyPoints}
           color={theme.colors.primary}
@@ -820,9 +843,7 @@ export default function StatsScreen() {
 
         <SeriesChart
           title="What do I pay per unit of fuel?"
-          caption={`${rangePhrase} · dashed line is your lifetime average of ${formatUnit(
-            stats.avgPricePerUnit,
-          )}${priceShownNote}${partialsLeftOut}`}
+          caption={priceCaption}
           points={pricePoints}
           color={theme.series[1]}
           unit={`per ${vol}`}

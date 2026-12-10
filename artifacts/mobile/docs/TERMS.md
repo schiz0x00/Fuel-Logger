@@ -41,7 +41,7 @@ Some jurisdictions do not allow the exclusion of certain warranties or liabiliti
 
 ## 6. Third-party content and services
 
-The App may link to or open third-party websites, such as the privacy policy and these terms. We do not control them and are not responsible for their content, accuracy, or practices.
+The App contains no links to third-party websites and opens none. The Privacy Policy and these Terms are screens inside the App itself, available offline, not third-party websites. The App's only outbound link opens your device's own system settings.
 
 ## 7. Termination
 

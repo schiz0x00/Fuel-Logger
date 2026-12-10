@@ -232,7 +232,7 @@ const TERMS: LegalDoc = {
     { kind: "h2", text: "6. Third-party content and services" },
     {
       kind: "p",
-      text: "The App may link to or open third-party websites, such as the privacy policy and these terms. We do not control them and are not responsible for their content, accuracy, or practices.",
+      text: "The App contains no links to third-party websites and opens none. The Privacy Policy and these Terms are screens inside the App itself, available offline, not third-party websites. The App's only outbound link opens your device's own system settings.",
     },
     { kind: "h2", text: "7. Termination" },
     {

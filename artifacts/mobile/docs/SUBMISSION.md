@@ -12,7 +12,7 @@ domain, or a decision only you can make.
 | --- | --- |
 | Bundle identifier / package name set | `app.fuellogger.mobile` in `app.json` — **ACTION: change if you have your own reverse-DNS domain** |
 | App name is unique and not taken | "Fuel Logger" — **ACTION: search both stores before submitting** |
-| Category | Utilities (iOS), Utilities (Play) |
+| Category | Not set in `app.json` — the SDK 57 config has no such field. **ACTION at submission: choose Utilities in App Store Connect and in the Play Console** |
 | Version / build number | `1.0.0` (1) in `app.json`; EAS auto-increments from here |
 | Support URL | **ACTION: publish a public page and put its URL in the store listing** |
 | Marketing URL | optional; **ACTION** if you want one |
@@ -71,6 +71,7 @@ add later does not introduce a tracker.
 | Gradle heap | `plugins/withGradleHeap.js` sets `org.gradle.jvmargs` to 4 GB. With the template's 2 GB the build fails at `:app:mergeExtDexDebug` with `D8: java.lang.OutOfMemoryError` once `@expo/ui` (Jetpack Compose) is in the dependency graph. |
 | iOS native project | `expo prebuild --platform ios` generates the app and the `ExpoWidgetsTarget` extension (checked on Linux, without CocoaPods). It has **never been compiled**: that needs macOS or an EAS build. |
 | Dependency overrides | `pnpm-workspace.yaml` pins patched transitive dependencies. Each pin must stay inside the range its parent asks for: `@xmldom/xmldom` 0.9 under `@expo/plist` made iOS prebuild fail at the Info.plist step, and `decode-uri-component` 0.5 under `query-string` made `queryString.parse` throw. Both are now pinned to the patched release of the line the parent asks for. A third override was wrong — `brace-expansion` 2.x under `minimatch` 10, which calls a named export 2.x lacks, so every brace glob pattern threw — and is fixed. `tests/toolchain.test.ts` exercises each such parent. |
+| Known advisories | `pnpm audit` reports five, none critical, after every in-range patched release was pinned (it reported 69, 12 critical, before): `zod` 3, `minimatch` 10 and `decode-uri-component` 0.2. Each needs a major version its dependents do not ask for; `docs/audit.md` (third pass, pass 3) says why each is left and what it exposes. Re-run `pnpm audit` before submitting. |
 | Runtime dependencies | Moved from `devDependencies` to `dependencies` (Expo prebuild no longer rewrites `package.json`); nine Expo packages raised to the patch versions SDK 57 expects. `expo-doctor` is a locked devDependency and passes 21/21 checks locally, and CI runs that locked copy. |
 | Bundle check | `pnpm --filter @workspace/mobile run bundle:check` bundles the app for Android and iOS and is a CI step, because the React Compiler rejects some code that typecheck, lint and the unit tests accept. |
 | Development build | `expo-dev-client` is installed so the `development` profile in `eas.json` (`developmentClient: true`) can build — the widgets cannot run in Expo Go, so this is the build to test them in. The `channel` entries were removed from `eas.json` because the app has no `expo-updates` and no update mechanism. |

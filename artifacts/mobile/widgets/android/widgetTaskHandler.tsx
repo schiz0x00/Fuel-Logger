@@ -83,6 +83,7 @@ async function loadSummary(): Promise<WidgetSummary> {
     unitSystem: settings.unitSystem,
     currency: settings.currency,
     activeVehicle,
+    hasAnyVehicle: settings.vehicles.length > 0,
     now: Date.now(),
   });
 }

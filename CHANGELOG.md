@@ -8,7 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Nothing yet.
 
-## [1.0.0] — not yet released
+## [1.0.0] — 2026-12-10
 
 The first complete version.
 
@@ -56,5 +56,5 @@ The first complete version.
   apps.
 - English only.
 
-[Unreleased]: https://github.com/schiz0x00/Fuel-Logger/commits/main
-[1.0.0]: https://github.com/schiz0x00/Fuel-Logger/commits/main
+[Unreleased]: https://github.com/schiz0x00/Fuel-Logger/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/schiz0x00/Fuel-Logger/releases/tag/v1.0.0

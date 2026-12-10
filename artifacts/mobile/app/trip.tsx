@@ -290,6 +290,11 @@ function TripForm({ trip }: { trip: Trip | null }) {
   }
 
   function commit(complete: boolean) {
+    // Checked synchronously at entry: a second tap landing before the
+    // dismiss unmounts the form would otherwise create a second trip.
+    // The ref is set below, in the same tick as the save, so a form that
+    // fails validation still leaves the user free to correct and retry.
+    if (settledRef.current) return;
     setAttempted(true);
     if (!canSave) {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);

@@ -171,6 +171,10 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     setLoadFailed(false);
     setState(DEFAULT_SETTINGS);
     applyColorScheme(DEFAULT_SETTINGS.colorScheme);
+    // The removal succeeded, so the reported error and warning now
+    // describe data that no longer exists: clear both, as replaceAll does.
+    reportReadError(StorageKeys.settings, null);
+    reportReadWarning(StorageKeys.settings, null);
   }, []);
 
   useEffect(() => {

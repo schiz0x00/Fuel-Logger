@@ -201,6 +201,10 @@ export function Field({
   // otherwise VoiceOver reads "Total" and never says which currency.
   const spokenLabel =
     typeof suffix === "string" && suffix !== "" ? `${label}, ${suffix}` : label;
+  // The input itself carries its hint (or its error, when there is one), the
+  // way StackedField does: a screen-reader user who lands on the field hears
+  // what a sighted user reads under it, including why a save was refused.
+  const spokenHint = hasError && error ? error : hint;
   return (
     <View style={styles.fieldBlock}>
       <FieldLabel suffix={suffix}>{label}</FieldLabel>
@@ -232,6 +236,7 @@ export function Field({
         onSubmitEditing={onSubmitEditing}
         selectionColor={theme.colors.primary}
         accessibilityLabel={spokenLabel}
+        accessibilityHint={spokenHint}
         style={[
           styles.input,
           theme.type.body,

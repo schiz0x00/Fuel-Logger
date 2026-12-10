@@ -1,5 +1,8 @@
 import * as Haptics from "expo-haptics";
-import { useLocalSearchParams } from "expo-router";
+import { useLocalSearchParams, useNavigation } from "expo-router";
+// The deep import the log form uses to intercept dismissal of a form sheet;
+// see the pinned-version note in app/log.tsx.
+import { usePreventRemove } from "expo-router/build/react-navigation/core/usePreventRemove";
 import { memo, useCallback, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -128,9 +131,9 @@ function totalClause(
   if (priced.length === records.length) {
     return ` · ${formatCompact(sum)} total`;
   }
-  return ` · ${formatCompact(sum)} total for the ${priced.length} of ${
-    records.length
-  } with a cost`;
+  return ` · ${formatCompact(sum)} total for the ${formatNumber(priced.length)} of ${formatNumber(
+    records.length,
+  )} with a cost`;
 }
 
 /**
@@ -487,7 +490,7 @@ const ReminderRow = memo(function ReminderRow({
   const interval = [
     `every ${formatPlain(reminder.intervalDistance)} ${distanceLabel(reminder.unitSystem)}`,
     reminder.intervalMonths !== undefined
-      ? `or every ${reminder.intervalMonths} ${reminder.intervalMonths === 1 ? "month" : "months"}`
+      ? `or every ${formatNumber(reminder.intervalMonths)} ${reminder.intervalMonths === 1 ? "month" : "months"}`
       : null,
   ]
     .filter(Boolean)
@@ -582,10 +585,43 @@ const DEFAULT_INTERVAL: Record<UnitSystem, number> = {
   metric: 8000,
 };
 
+/**
+ * The screen mounts the seeded form only once both stores have loaded.
+ * The form's odometer fields are seeded once, at mount, from the latest
+ * fuel reading — seeding them while the fuel load was still in flight left
+ * them blank for good, showing that same reading as a mere placeholder.
+ */
 export default function MaintenanceScreen() {
+  const theme = useTheme();
+  const { loading: settingsLoading } = useSettings();
+  const { loading: fuelLoading } = useFuel();
+  if (settingsLoading || fuelLoading) {
+    return (
+      <View
+        style={[styles.container, { backgroundColor: theme.colors.background }]}
+      >
+        <View
+          style={styles.loading}
+          accessible
+          accessibilityRole="text"
+          accessibilityLabel="Loading your service history"
+        >
+          <ActivityIndicator color={theme.colors.primary} />
+          <Txt variant="footnote" color="textSecondary">
+            Loading your history…
+          </Txt>
+        </View>
+      </View>
+    );
+  }
+  return <MaintenanceForm />;
+}
+
+function MaintenanceForm() {
   const theme = useTheme();
   const { bottom: bottomPad } = useScreenInsets();
   const dismiss = useDismiss();
+  const navigation = useNavigation();
   const { formatCompact, code } = useMoney();
   const params = useLocalSearchParams<{ mode?: string; reminderId?: string }>();
 
@@ -661,42 +697,77 @@ export default function MaintenanceScreen() {
     return map;
   }, [vehicleReminders, latestOdometer, unitSystem, now]);
 
+  // What both forms were seeded with, captured once so the
+  // unsaved-changes guard compares the fields against the very values they
+  // opened on — including today's date, read once rather than twice.
+  const [mountSeeds] = useState(() => ({
+    reminderIntervalDistance: formatNumber(DEFAULT_INTERVAL[unitSystem]),
+    reminderLastOdometer:
+      latestOdometer !== null ? formatNumber(Math.round(latestOdometer)) : "",
+    reminderDate: todayIso(),
+    serviceName: paramReminder?.name ?? "",
+    serviceDate: todayIso(),
+    serviceOdometer:
+      latestOdometer !== null ? formatNumber(Math.round(latestOdometer)) : "",
+  }));
+
   // ── reminder form state ──────────────────────────────────────────────────
 
   const [reminderName, setReminderName] = useState("");
+  // formatNumber, not String(). String() always emits a period, and the
+  // locale parser reads that period as a group separator in every
+  // comma-decimal locale — so a default of 5000 was seeded as "5000" and
+  // came back as 5000 in the right locale but 5.000 as 5 thousands in the
+  // wrong one.
   const [intervalDistance, setIntervalDistance] = useState(
-    // formatNumber, not String(). String() always emits a period, and the
-    // locale parser reads that period as a group separator in every
-    // comma-decimal locale — so a default of 5000 was seeded as "5000" and
-    // came back as 5000 in the right locale but 5.000 as 5 thousands in the
-    // wrong one.
-    formatNumber(DEFAULT_INTERVAL[unitSystem]),
+    mountSeeds.reminderIntervalDistance,
   );
   const [intervalMonths, setIntervalMonths] = useState("");
-  const [lastOdometer, setLastOdometer] = useState(
-    latestOdometer !== null ? formatNumber(Math.round(latestOdometer)) : "",
-  );
-  const [lastServiceDate, setLastServiceDate] = useState(todayIso());
+  const [lastOdometer, setLastOdometer] = useState(mountSeeds.reminderLastOdometer);
+  const [lastServiceDate, setLastServiceDate] = useState(mountSeeds.reminderDate);
   const [reminderSubmitted, setReminderSubmitted] = useState(false);
   const [reminderTouched, setReminderTouched] = useState(false);
 
   // ── service form state ───────────────────────────────────────────────────
 
-  const [serviceName, setServiceName] = useState(paramReminder?.name ?? "");
-  const [serviceDate, setServiceDate] = useState(todayIso());
-  const [serviceOdometer, setServiceOdometer] = useState(
-    latestOdometer !== null ? formatNumber(Math.round(latestOdometer)) : "",
-  );
+  const [serviceName, setServiceName] = useState(mountSeeds.serviceName);
+  // The name as the user last typed it, or null when they never have.
+  // Picking a reminder chip overwrites the field with the reminder's name;
+  // returning to "A one-off job" has to put the typed name back (or the
+  // mount seed, when there is none), or the chip's name is left standing as
+  // though the user typed it and the dirty guard reports an edit nobody made.
+  const typedServiceNameRef = useRef<string | null>(null);
+  const [serviceDate, setServiceDate] = useState(mountSeeds.serviceDate);
+  const [serviceOdometer, setServiceOdometer] = useState(mountSeeds.serviceOdometer);
   const [serviceCost, setServiceCost] = useState("");
   const [serviceVendor, setServiceVendor] = useState("");
   const [serviceNotes, setServiceNotes] = useState("");
   const [serviceSubmitted, setServiceSubmitted] = useState(false);
   const [serviceTouched, setServiceTouched] = useState(false);
+  const [settled, setSettled] = useState(false);
+  // Bumped when a reminder's "Log Service" is tapped from the Upcoming list
+  // below the fold: the scroll view remounts at the top, so the form that
+  // just switched is actually seen to have switched.
+  const [scrollNonce, setScrollNonce] = useState(0);
 
-  const nameRef = useRef<TextInputType>(null);
-  const odometerRef = useRef<TextInputType>(null);
-  const costRef = useRef<TextInputType>(null);
-  const vendorRef = useRef<TextInputType>(null);
+  // Set the moment a form is saved or explicitly discarded. The
+  // unsaved-changes guard is registered from render, so a same-tick
+  // setState would not have reached it by the time dismiss() runs; the ref
+  // is what actually lets the navigation through (and, checked at the top
+  // of each save handler, what stops a second tap writing a second record).
+  const settledRef = useRef(false);
+
+  const serviceNameRef = useRef<TextInputType>(null);
+  const serviceDateRef = useRef<TextInputType>(null);
+  const serviceOdometerRef = useRef<TextInputType>(null);
+  const serviceCostRef = useRef<TextInputType>(null);
+  const serviceVendorRef = useRef<TextInputType>(null);
+  const serviceNotesRef = useRef<TextInputType>(null);
+  const reminderNameRef = useRef<TextInputType>(null);
+  const reminderIntervalDistanceRef = useRef<TextInputType>(null);
+  const reminderIntervalMonthsRef = useRef<TextInputType>(null);
+  const reminderLastOdometerRef = useRef<TextInputType>(null);
+  const reminderLastServiceDateRef = useRef<TextInputType>(null);
 
   const distLbl = distanceLabel(unitSystem);
   const distFull = distanceFullLabel(unitSystem);
@@ -787,9 +858,73 @@ export default function MaintenanceScreen() {
       : undefined;
   }, [serviceOdometerWarn, targetReminder, reminderUnitDiffers, distFull, unitSystem]);
 
+  // ── unsaved-changes guard ────────────────────────────────────────────────
+
+  const dirty = useMemo(() => {
+    if (settled) return false;
+    const reminderDirty =
+      reminderName !== "" ||
+      intervalDistance !== mountSeeds.reminderIntervalDistance ||
+      intervalMonths !== "" ||
+      lastOdometer !== mountSeeds.reminderLastOdometer ||
+      lastServiceDate !== mountSeeds.reminderDate;
+    // The service name is supplied by the selected reminder, not typed, so
+    // only a one-off job's own name counts as an edit; the other fields
+    // count whichever form is showing, so switching modes cannot strand
+    // half-typed work in the hidden form.
+    const serviceNameDirty =
+      targetReminder === null && serviceName !== mountSeeds.serviceName;
+    const serviceDirty =
+      serviceNameDirty ||
+      serviceDate !== mountSeeds.serviceDate ||
+      serviceOdometer !== mountSeeds.serviceOdometer ||
+      serviceCost !== "" ||
+      serviceVendor !== "" ||
+      serviceNotes !== "";
+    return reminderDirty || serviceDirty;
+  }, [
+    settled,
+    mountSeeds,
+    reminderName,
+    intervalDistance,
+    intervalMonths,
+    lastOdometer,
+    lastServiceDate,
+    targetReminder,
+    serviceName,
+    serviceDate,
+    serviceOdometer,
+    serviceCost,
+    serviceVendor,
+    serviceNotes,
+  ]);
+
+  usePreventRemove(dirty, ({ data }) => {
+    const action = data.action;
+    if (settledRef.current) {
+      navigation.dispatch(action);
+      return;
+    }
+    confirmDestructive(
+      "Discard changes?",
+      "This service entry has edits that have not been saved.",
+      "Discard",
+      () => {
+        settledRef.current = true;
+        navigation.dispatch(action);
+      },
+    );
+  });
+
   // ── actions ──────────────────────────────────────────────────────────────
 
   const handleSaveReminder = () => {
+    // Checked and set synchronously, before anything else: a second tap
+    // landing before the dismiss animation unmounts the screen would
+    // otherwise write a second, distinct reminder. A failed save hands
+    // the form back by clearing the ref on its way out.
+    if (settledRef.current) return;
+    settledRef.current = true;
     setReminderSubmitted(true);
     const errors = validateReminder({
       name: reminderName,
@@ -799,6 +934,7 @@ export default function MaintenanceScreen() {
       lastServiceDate,
     });
     if (hasErrors(errors) || activeVehicleId === null) {
+      settledRef.current = false;
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       return;
     }
@@ -823,11 +959,14 @@ export default function MaintenanceScreen() {
         : { intervalMonths: parseLocalizedNumber(trimmedMonths) ?? 0 }),
     });
 
+    setSettled(true);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     dismiss();
   };
 
   const handleSaveService = () => {
+    if (settledRef.current) return;
+    settledRef.current = true;
     setServiceSubmitted(true);
     const errors = validateService(
       {
@@ -839,6 +978,7 @@ export default function MaintenanceScreen() {
       targetReminder === null,
     );
     if (hasErrors(errors) || activeVehicleId === null) {
+      settledRef.current = false;
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       return;
     }
@@ -877,6 +1017,7 @@ export default function MaintenanceScreen() {
       });
     }
 
+    setSettled(true);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     dismiss();
   };
@@ -888,6 +1029,10 @@ export default function MaintenanceScreen() {
     setServiceTouched(false);
     setServiceSubmitted(false);
     setMode("service");
+    // The Upcoming list sits below this form, off-screen on most phones:
+    // switching the form at the top with no scroll left the tap looking
+    // like a dead control, so the scroll view returns to the top with it.
+    setScrollNonce((n) => n + 1);
   }, []);
 
   // ── loading / no vehicle ─────────────────────────────────────────────────
@@ -973,6 +1118,8 @@ export default function MaintenanceScreen() {
       style={[styles.container, { backgroundColor: theme.colors.background }]}
     >
       <KeyboardAwareScrollViewCompat
+        key={`maintenance-scroll-${scrollNonce}`}
+        contentOffset={{ x: 0, y: 0 }}
         bottomOffset={16}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={[
@@ -1069,6 +1216,8 @@ export default function MaintenanceScreen() {
                 onChange={setReminderName}
                 placeholder="e.g. Oil Change"
                 error={reminderErrors.name}
+                inputRef={reminderNameRef}
+                nextRef={reminderIntervalDistanceRef}
                 onBlur={() => setReminderTouched(true)}
               />
             </FormGroup>
@@ -1081,9 +1230,11 @@ export default function MaintenanceScreen() {
                 label={`Every (${distLbl})`}
                 value={intervalDistance}
                 onChange={setIntervalDistance}
-                placeholder={`e.g. ${DEFAULT_INTERVAL[unitSystem]}`}
+                placeholder={`e.g. ${formatNumber(DEFAULT_INTERVAL[unitSystem])}`}
                 keyboardType="numeric"
                 error={reminderErrors.distance}
+                inputRef={reminderIntervalDistanceRef}
+                nextRef={reminderIntervalMonthsRef}
                 onBlur={() => setReminderTouched(true)}
               />
               <StackedField
@@ -1094,6 +1245,8 @@ export default function MaintenanceScreen() {
                 keyboardType="numeric"
                 optional
                 error={reminderErrors.months}
+                inputRef={reminderIntervalMonthsRef}
+                nextRef={reminderLastOdometerRef}
                 onBlur={() => setReminderTouched(true)}
               />
             </FormGroup>
@@ -1114,6 +1267,8 @@ export default function MaintenanceScreen() {
                 keyboardType="numeric"
                 optional
                 error={reminderErrors.odometer}
+                inputRef={reminderLastOdometerRef}
+                nextRef={reminderLastServiceDateRef}
                 onBlur={() => setReminderTouched(true)}
               />
               <StackedField
@@ -1122,6 +1277,7 @@ export default function MaintenanceScreen() {
                 onChange={setLastServiceDate}
                 placeholder="YYYY-MM-DD"
                 error={reminderErrors.date}
+                inputRef={reminderLastServiceDateRef}
                 onBlur={() => setReminderTouched(true)}
               />
               <View
@@ -1170,6 +1326,13 @@ export default function MaintenanceScreen() {
                 onPress={() => {
                   Haptics.selectionAsync();
                   setTargetId(null);
+                  // The reminder chip filled the name field above; a one-off
+                  // job opens on what the user typed, or on the mount seed
+                  // when they typed nothing.
+                  const typedName = typedServiceNameRef.current;
+                  setServiceName(
+                    typedName === null ? mountSeeds.serviceName : typedName,
+                  );
                 }}
               />
               {vehicleReminders.map((reminder) => {
@@ -1211,11 +1374,14 @@ export default function MaintenanceScreen() {
                 <StackedField
                   label="Service"
                   value={serviceName}
-                  onChange={setServiceName}
+                  onChange={(value) => {
+                    typedServiceNameRef.current = value;
+                    setServiceName(value);
+                  }}
                   placeholder="e.g. Oil Change"
                   error={serviceErrors.name}
-                  inputRef={nameRef}
-                  nextRef={odometerRef}
+                  inputRef={serviceNameRef}
+                  nextRef={serviceDateRef}
                   onBlur={() => setServiceTouched(true)}
                 />
               ) : (
@@ -1251,8 +1417,8 @@ export default function MaintenanceScreen() {
                 onChange={setServiceDate}
                 placeholder="YYYY-MM-DD"
                 error={serviceErrors.date}
-                inputRef={odometerRef}
-                nextRef={costRef}
+                inputRef={serviceDateRef}
+                nextRef={serviceOdometerRef}
                 onBlur={() => setServiceTouched(true)}
               />
               <View
@@ -1295,8 +1461,8 @@ export default function MaintenanceScreen() {
                 keyboardType="numeric"
                 error={serviceErrors.odometer}
                 hint={serviceOdometerHint}
-                inputRef={costRef}
-                nextRef={vendorRef}
+                inputRef={serviceOdometerRef}
+                nextRef={serviceCostRef}
                 onBlur={() => setServiceTouched(true)}
               />
               <StackedField
@@ -1304,11 +1470,12 @@ export default function MaintenanceScreen() {
                 suffix={moneyLabel(code)}
                 value={serviceCost}
                 onChange={setServiceCost}
-                placeholder="0.00"
+                placeholder={formatNumber(0, 2)}
                 keyboardType="decimal-pad"
                 optional
                 error={serviceErrors.cost}
-                inputRef={vendorRef}
+                inputRef={serviceCostRef}
+                nextRef={serviceVendorRef}
                 onBlur={() => setServiceTouched(true)}
               />
               <StackedField
@@ -1317,6 +1484,8 @@ export default function MaintenanceScreen() {
                 onChange={setServiceVendor}
                 placeholder="Who did the work"
                 optional
+                inputRef={serviceVendorRef}
+                nextRef={serviceNotesRef}
                 onBlur={() => setServiceTouched(true)}
               />
               <StackedField
@@ -1326,6 +1495,7 @@ export default function MaintenanceScreen() {
                 placeholder="Parts, warranty, anything worth remembering"
                 optional
                 multiline
+                inputRef={serviceNotesRef}
                 onBlur={() => setServiceTouched(true)}
               />
             </FormGroup>
@@ -1427,7 +1597,7 @@ export default function MaintenanceScreen() {
         {vehicleRecords.length > 0 ? (
           <Card>
             <Txt variant="footnote" color="textSecondary">
-              {`${vehicleRecords.length} ${
+              {`${formatNumber(vehicleRecords.length)} ${
                 vehicleRecords.length === 1 ? "service" : "services"
               } logged${totalClause(vehicleRecords, formatCompact)}`}
             </Txt>

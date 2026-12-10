@@ -77,11 +77,18 @@ import type { UnitSystem } from "@/utils/units";
 import { useDismiss } from "@/hooks/useDismiss";
 import {
   fillUpTotalSeedValue,
+  gradeOptionsForVehicle,
+  personalBestJudgement,
   previewBestAndUsual,
+  previewCaptionKind,
+  resolveStoredFillUpNumbers,
   seededGrade,
   soleGradeForStation,
+  splitChainAtPosition,
   storedMoneyValue,
+  type GradeChoice,
 } from "@/utils/formRules";
+import { hasPrice } from "@/utils/pricedEntries";
 
 // ─── Numbers ────────────────────────────────────────────────────────────────
 //
@@ -440,6 +447,7 @@ function EconomyPreview({
   distance,
   consumed,
   average,
+  hasFullTankPredecessor,
   unitSystem,
   higher,
   isPartial,
@@ -449,6 +457,8 @@ function EconomyPreview({
   distance: number;
   consumed: number;
   average: number | null;
+  /** Whether a full tank precedes this one — the baseline it was measured from. */
+  hasFullTankPredecessor: boolean;
   unitSystem: UnitSystem;
   /** Whether a larger number is the better economy, in `unitSystem`. */
   higher: boolean;
@@ -502,6 +512,10 @@ function EconomyPreview({
   if (efficiency === null) return null;
 
   const delta = average === null ? null : efficiency - average;
+  // No trusted average yet is not the same as no predecessor: the second
+  // and third tanks have a figure measured from a real baseline, so only a
+  // tank with no full tank behind it is the first on record.
+  const captionKind = previewCaptionKind({ average, hasFullTankPredecessor });
   // mpg goes up when you improve; L/100km goes down. Reading the sign without
   // asking which scale we are on tells a metric driver that 8.0 is worse than
   // their usual 9.0.
@@ -537,7 +551,9 @@ function EconomyPreview({
       </Txt>
       {delta === null || average === null ? (
         <Txt variant="caption" color="textTertiary">
-          Your first full tank on record — this sets the baseline.
+          {captionKind === "first-tank"
+            ? "Your first full tank on record — this sets the baseline."
+            : "Your usual is not established yet."}
         </Txt>
       ) : same ? (
         <View style={styles.comparisonRow}>
@@ -633,32 +649,6 @@ const GRADE_LABEL: Record<FuelGrade, string> = {
   diesel: "Diesel",
   e85: "E85",
 };
-
-type GradeChoice = "any" | FuelGrade;
-
-function gradeChoices(fuelType: string | undefined): { key: GradeChoice; label: string }[] {
-  // A diesel car cannot take midgrade, so the control offers what the car can
-  // actually be filled with rather than a fixed five.
-  if (fuelType === "diesel") {
-    return [
-      { key: "any", label: "Any" },
-      { key: "diesel", label: "Diesel" },
-    ];
-  }
-  if (fuelType === "e85") {
-    return [
-      { key: "any", label: "Any" },
-      { key: "e85", label: "E85" },
-    ];
-  }
-  return [
-    { key: "any", label: "Any" },
-    { key: "regular", label: "Reg" },
-    { key: "midgrade", label: "Mid" },
-    { key: "premium", label: "Prem" },
-  ];
-}
-
 
 // ─── The form ───────────────────────────────────────────────────────────────
 
@@ -759,6 +749,9 @@ function LogForm({ record }: { record: FillUp | null }) {
   // setState would not have reached it by the time dismiss() runs; the ref
   // is what actually lets the navigation through.
   const settledRef = useRef(false);
+  // Set when the user picks a grade by hand in this session: a station
+  // resolved from typing may then no longer override that choice.
+  const gradeChosenByHandRef = useRef(false);
 
   const odometerRef = useRef<TextInput>(null);
   const volumeRef = useRef<TextInput>(null);
@@ -802,21 +795,28 @@ function LogForm({ record }: { record: FillUp | null }) {
    */
   const history = useMemo(() => {
     const others = record === null ? chain : chain.filter((d) => d.fillUp.id !== record.id);
-    // Compared as day strings, not timestamps: a stored "2026-09-28" is UTC
-    // midnight, which is the previous day for anyone east of UTC, and a
-    // backdated fill-up would then land on the wrong side of the cut.
-    const before = others.filter((d) => dateKey(d.fillUp.date) <= dateISO);
-    const after = others.filter((d) => dateKey(d.fillUp.date) > dateISO);
-    // A fill-up dated before every record has no measured baseline behind it;
-    // the earliest known full tank is the least wrong stand-in.
-    const pool = before.length > 0 ? before : after;
+    // Position in the chain, not date alone: the later of two same-day
+    // fill-ups is AFTER the earlier one, so comparing by day put it in the
+    // "before" pool and blocked an edit to the earlier record with a
+    // reading it never exceeded. The entered odometer places the target
+    // within its day; an edit whose odometer field is momentarily blank
+    // keeps its recorded place (compared as day strings inside
+    // splitChainAtPosition, so a stored UTC-midnight date cannot land on
+    // the wrong side of the day cut).
+    const editingOdo = editing === null ? null : editing.odometer;
+    const positionOdometer = odometer !== null ? odometer : editingOdo;
+    const { before } = splitChainAtPosition(others, dateISO, positionOdometer);
+    // A fill-up dated before every record has no measured baseline behind
+    // it, so the pool is the predecessors only — the future records are not
+    // a stand-in for one, and pooling them ended at the last future tank.
+    const pool = before;
 
     let lastFullOdo: number | null = null;
     let pendingPartials = 0;
 
-    // Odometer bookkeeping only. Best and usual come from
-    // previewBestAndUsual, which skips flagged intervals: counting a missed
-    // fill-up here lifted the usual and made its figure the personal best.
+    // Odometer bookkeeping only. The usual comes from previewBestAndUsual,
+    // which skips flagged intervals: counting a missed fill-up here lifted
+    // the usual and made its figure the personal best.
     for (const entry of pool) {
       if (entry.isFullTank) {
         lastFullOdo = entry.odometer;
@@ -826,21 +826,25 @@ function LogForm({ record }: { record: FillUp | null }) {
       }
     }
 
-    const { bestBefore, averageBefore } = previewBestAndUsual(pool, higher, unitSystem);
+    const { averageBefore } = previewBestAndUsual(pool, higher, unitSystem);
+    // No best-overall is computed here: the save judges its personal best
+    // against the chain re-derived with the entered values in place (see
+    // personalBestJudgement), because the next tank's reading starts at
+    // this record and the numbers in `others` are about to change.
 
-    // The reading this one follows is the last one dated before it — not the
-    // newest reading in the log, or backfilling three months of history would
-    // demand a "correction" acknowledgement for every entry.
+    // The reading this one follows is the last one preceding it in the
+    // chain — not the newest reading in the log, or backfilling three
+    // months of history would demand a "correction" for every entry.
     const previousEntry = before.length > 0 ? before[before.length - 1] : null;
     return {
       lastFullOdo,
       pendingPartials,
-      bestBefore,
       averageBefore,
+      hasFullTankPredecessor: lastFullOdo !== null,
       lastOdo: previousEntry !== null ? previousEntry.odometer : null,
       lastDate: previousEntry !== null ? dateKey(previousEntry.fillUp.date) : null,
     };
-  }, [chain, record, dateISO, higher, unitSystem]);
+  }, [chain, record, dateISO, higher, unitSystem, odometer, editing]);
 
   // The average gap between full tanks, used only to notice a missed fill-up.
   //
@@ -1033,7 +1037,10 @@ function LogForm({ record }: { record: FillUp | null }) {
   }, [history.lastOdo, history.lastDate, distLabel]);
 
   const stationHint = useMemo(() => {
-    if (stationSummary !== null) {
+    // A station whose fill-ups all lack a price reports an average of 0 —
+    // the empty average's stand-in, not a price anyone paid — so saying
+    // "$0.00 on average" would present no price as a free tank.
+    if (stationSummary !== null && hasPrice(stationSummary)) {
       return `You have paid ${formatUnit(stationSummary.avgPricePerUnit)} ${prLabel} on average over ${formatNumber(stationSummary.count)} fill-ups.`;
     }
     if (stationGrade !== null) {
@@ -1135,13 +1142,23 @@ function LogForm({ record }: { record: FillUp | null }) {
   }
 
   function handleSave() {
+    // Checked and set synchronously, before anything else: a second tap
+    // landing before the dismiss animation unmounts the screen would
+    // otherwise mint a second, distinct record. A failed save hands the
+    // form back by clearing the ref on its way out.
+    if (settledRef.current) return;
+    settledRef.current = true;
     setAttempted(true);
     if (!canSave || odometer === null || volume === null || price === null || effectiveTotal === null) {
+      settledRef.current = false;
       focusFirstProblem();
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       return;
     }
-    if (activeVehicle === null) return;
+    if (activeVehicle === null) {
+      settledRef.current = false;
+      return;
+    }
 
     // An untouched total still holds its two-decimal seed, so store the
     // exact amount the record carried, not the rounded display — saving
@@ -1157,11 +1174,40 @@ function LogForm({ record }: { record: FillUp | null }) {
     const keptTotal = storedMoneyValue(storedTotal, enteredTotal, seededTotal, effectiveTotal);
     const totalToStore = keptTotal === undefined ? effectiveTotal : keptTotal;
 
+    // The odometer, volume and price get the total's treatment, in their
+    // own unit system: a field still holding its seed is written back as
+    // stored (converted once, from the stored value, if another field's
+    // edit retags the record), and only a touched field stores what was
+    // typed. Resolved in plain statements for the React Compiler, above.
+    const storedNumbers =
+      record === null
+        ? null
+        : {
+            odometer: record.odometer,
+            volume: record.volume,
+            pricePerUnit: record.pricePerUnit,
+            unitSystem: record.unitSystem,
+          };
+    const seedNumbers =
+      seed === null
+        ? null
+        : {
+            odometer: seed.odometer,
+            volume: seed.volume,
+            pricePerUnit: seed.pricePerUnit,
+          };
+    const resolvedNumbers = resolveStoredFillUpNumbers({
+      stored: storedNumbers,
+      seed: seedNumbers,
+      entered: { odometer, volume, pricePerUnit: price },
+      displayUnitSystem: unitSystem,
+    });
+
     const payload = {
       date: dateISO,
-      odometer,
-      volume,
-      pricePerUnit: price,
+      odometer: resolvedNumbers.odometer,
+      volume: resolvedNumbers.volume,
+      pricePerUnit: resolvedNumbers.pricePerUnit,
       totalCost: totalToStore,
       notes: notes.trim(),
       tripId: tripId ?? undefined,
@@ -1170,26 +1216,55 @@ function LogForm({ record }: { record: FillUp | null }) {
       fuelGrade: grade === "any" ? undefined : grade,
     };
 
-    const beatPreviousBest =
-      preview.efficiency !== null &&
-      history.bestBefore !== null &&
-      (higher
-        ? preview.efficiency > history.bestBefore
-        : preview.efficiency < history.bestBefore);
+    // Judged against the chain re-derived with these entered values in
+    // place, not the readings derived before the save: the next full
+    // tank's interval starts at this record, so its figure in the current
+    // chain is one this save is about to change — possibly past this
+    // record's own. The candidate carries the resolved numbers exactly as
+    // they will be stored.
+    const candidateId = record === null ? "__candidate__" : record.id;
+    const otherFillUps = chain
+      .filter((d) => record === null || d.fillUp.id !== record.id)
+      .map((d) => d.fillUp);
+    const judgement = personalBestJudgement({
+      others: otherFillUps,
+      candidate: {
+        id: candidateId,
+        vehicleId: activeVehicle.id,
+        unitSystem: resolvedNumbers.unitSystem,
+        date: payload.date,
+        odometer: payload.odometer,
+        volume: payload.volume,
+        pricePerUnit: payload.pricePerUnit,
+        totalCost: payload.totalCost,
+        notes: payload.notes,
+        tripId: payload.tripId,
+        station: payload.station,
+        isPartial: payload.isPartial,
+        fuelGrade: payload.fuelGrade,
+      },
+      higher,
+      unitSystem,
+    });
+    const beatPreviousBest = judgement.isPersonalBest;
 
-    // Every number in that payload is in the display unit system, so the
-    // record has to carry that tag. Without it an edit to a fill-up logged in
-    // kilometres would be saved back as though the user had read kilometres off
-    // a dashboard showing miles.
-    if (record !== null) updateFillUp(record.id, { ...payload, unitSystem });
-    else addFillUp(payload);
+    // The record's one unit tag follows the numbers resolved above: still
+    // the stored system when nothing was touched, the display system once
+    // any field was edited in it.
+    if (record !== null) {
+      updateFillUp(record.id, { ...payload, unitSystem: resolvedNumbers.unitSystem });
+    } else {
+      addFillUp(payload);
+    }
 
-    settledRef.current = true;
     setSettled(true);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
-    if (beatPreviousBest && preview.efficiency !== null) {
-      setPersonalBest({ value: preview.efficiency, previous: history.bestBefore });
+    if (beatPreviousBest && judgement.candidateEfficiency !== null) {
+      setPersonalBest({
+        value: judgement.candidateEfficiency,
+        previous: judgement.previousBest,
+      });
     } else {
       dismiss();
     }
@@ -1218,6 +1293,21 @@ function LogForm({ record }: { record: FillUp | null }) {
     dismiss();
   }
 
+  /**
+   * Typing a known station's name applies its sole grade the way tapping
+   * its chip does — on blur or submit, not on every keystroke, so a name
+   * still being typed cannot flip the grade under the user's hands. A
+   * grade already chosen by hand in this session is never overridden.
+   */
+  function applyTypedStationGrade() {
+    if (gradeChosenByHandRef.current) return;
+    const typedGrade = soleGradeForStation(
+      chain.map((entry) => entry.fillUp),
+      stationInput,
+    );
+    if (typedGrade !== null) setGrade(typedGrade);
+  }
+
   function chooseStation(name: string) {
     Haptics.selectionAsync();
     setStationInput(name);
@@ -1234,6 +1324,18 @@ function LogForm({ record }: { record: FillUp | null }) {
     () => trips.filter((t) => t.vehicleId === activeVehicleId && !t.endedAt),
     [trips, activeVehicleId],
   );
+
+  // The fill-up's current trip, which may have ended or been deleted since
+  // it was linked. It is still saved back on a save, so it has to stay
+  // visible — marked as ended, or as no longer existing — or there is no
+  // way to see or unlink a link the form is about to write again.
+  const linkedTrip = useMemo(() => {
+    if (tripId === null) return null;
+    return trips.find((t) => t.id === tripId) ?? null;
+  }, [trips, tripId]);
+  const linkedTripEnded = linkedTrip !== null && Boolean(linkedTrip.endedAt);
+  const linkedTripMissing = tripId !== null && linkedTrip === null;
+  const showTripSection = activeTrips.length > 0 || tripId !== null;
 
   if (activeVehicle === null) {
     return (
@@ -1327,7 +1429,7 @@ function LogForm({ record }: { record: FillUp | null }) {
               label="Odometer"
               value={odometerInput}
               onChangeText={setOdometerInput}
-              placeholder={unitSystem === "imperial" ? "42500" : "68400"}
+              placeholder={unitSystem === "imperial" ? formatNumber(42500) : formatNumber(68400)}
               numeric
               integer
               autoFocus={!isEditing}
@@ -1372,7 +1474,7 @@ function LogForm({ record }: { record: FillUp | null }) {
                 setVolumeInput(v);
                 setTotalOverrideConfirmed(false);
               }}
-              placeholder={unitSystem === "imperial" ? "12.5" : "47.3"}
+              placeholder={unitSystem === "imperial" ? formatNumber(12.5, 1) : formatNumber(47.3, 1)}
               numeric
               hint={
                 volumeError !== null
@@ -1406,7 +1508,7 @@ function LogForm({ record }: { record: FillUp | null }) {
                 setPriceInput(v);
                 setTotalOverrideConfirmed(false);
               }}
-              placeholder={unitSystem === "imperial" ? "3.49" : "1.52"}
+              placeholder={unitSystem === "imperial" ? formatNumber(3.49, 2) : formatNumber(1.52, 2)}
               numeric
               hint={priceError !== null ? undefined : prLabel}
               error={showPriceError ? priceError : null}
@@ -1489,6 +1591,7 @@ function LogForm({ record }: { record: FillUp | null }) {
           distance={preview.distance}
           consumed={preview.consumed}
           average={history.averageBefore}
+          hasFullTankPredecessor={history.hasFullTankPredecessor}
           unitSystem={unitSystem}
           higher={higher}
           isPartial={isPartial}
@@ -1502,6 +1605,8 @@ function LogForm({ record }: { record: FillUp | null }) {
               label="Station"
               value={stationInput}
               onChangeText={setStationInput}
+              onBlur={applyTypedStationGrade}
+              onSubmitEditing={applyTypedStationGrade}
               placeholder="Shell, Costco, BP…"
               hint={stationHint}
               returnKeyType="done"
@@ -1528,10 +1633,11 @@ function LogForm({ record }: { record: FillUp | null }) {
             <FieldLabel>Fuel grade</FieldLabel>
             <View style={styles.segmentWrap}>
               <Segmented
-                options={gradeChoices(activeVehicle.fuelType)}
+                options={gradeOptionsForVehicle(activeVehicle.fuelType, grade)}
                 value={grade}
                 onChange={(v) => {
                   Haptics.selectionAsync();
+                  gradeChosenByHandRef.current = true;
                   setGrade(v);
                 }}
                 accessibilityLabel="Fuel grade"
@@ -1567,7 +1673,7 @@ function LogForm({ record }: { record: FillUp | null }) {
           </FieldRow>
         </FieldGroup>
 
-        {activeTrips.length === 0 ? null : (
+        {showTripSection ? (
           <>
             <SectionHeader title="Trip" />
             <FieldGroup>
@@ -1581,6 +1687,28 @@ function LogForm({ record }: { record: FillUp | null }) {
                       setTripId(null);
                     }}
                   />
+                  {linkedTrip !== null && linkedTripEnded ? (
+                    <Chip
+                      label={`${linkedTrip.name} (ended)`}
+                      glyph={icon("map", "map")}
+                      selected={tripId === linkedTrip.id}
+                      onPress={() => {
+                        Haptics.selectionAsync();
+                        setTripId(linkedTrip.id);
+                      }}
+                    />
+                  ) : null}
+                  {linkedTripMissing ? (
+                    <Chip
+                      label="Linked trip no longer exists"
+                      glyph={icon("map", "map")}
+                      selected
+                      onPress={() => {
+                        Haptics.selectionAsync();
+                        setTripId(null);
+                      }}
+                    />
+                  ) : null}
                   {activeTrips.map((t) => (
                     <Chip
                       key={t.id}
@@ -1594,10 +1722,21 @@ function LogForm({ record }: { record: FillUp | null }) {
                     />
                   ))}
                 </View>
+                {linkedTripEnded ? (
+                  <Txt variant="caption" color="textTertiary" style={styles.explainer}>
+                    This fill-up belongs to an ended trip. Tap “No trip” to unlink it.
+                  </Txt>
+                ) : null}
+                {linkedTripMissing ? (
+                  <Txt variant="caption" color="textTertiary" style={styles.explainer}>
+                    This fill-up was linked to a trip that no longer exists. Tap “No
+                    trip” to unlink it.
+                  </Txt>
+                ) : null}
               </FieldRow>
             </FieldGroup>
           </>
-        )}
+        ) : null}
 
         <SectionHeader title="Notes" />
         <FieldGroup>

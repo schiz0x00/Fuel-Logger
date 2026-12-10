@@ -52,6 +52,13 @@ function OnboardingGate({ children }: { children: React.ReactNode }) {
     }
   }, [loading, hasCompletedOnboarding, inOnboarding, router]);
 
+  // Only `loading` paints nothing. The children ARE the navigator, and the
+  // effect above redirects by asking that navigator to replace the route —
+  // so returning null whenever a redirect is needed (to hide the one frame
+  // of the wrong screen) unmounts the very thing the redirect goes through:
+  // router.replace has nowhere to land, the segments never change, and the
+  // app sits on a blank screen for good. Every end-to-end test failed that
+  // way when it was tried. The one-frame flash is the lesser fault.
   if (loading) return null;
   return <>{children}</>;
 }

@@ -1,9 +1,14 @@
-import type { FuelGrade } from "@/types";
-import { trustedAverageEfficiency, type DerivedFillUp } from "@/utils/analytics";
+import type { FillUp, FuelGrade } from "@/types";
+import {
+  convertPricePerUnit,
+  deriveChain,
+  trustedAverageEfficiency,
+  type DerivedFillUp,
+} from "@/utils/analytics";
 import { isRealCalendarDate } from "@/utils/dataValidation";
 import { budgetSeedDigits } from "@/utils/displayRules";
 import { parseLocalizedNumber } from "@/utils/localeNumber";
-import type { UnitSystem } from "@/utils/units";
+import { convertDistance, convertVolume, type UnitSystem } from "@/utils/units";
 
 /**
  * Pure validation rules shared by the entry forms, kept out of the screens
@@ -219,6 +224,234 @@ export function serviceOdometerWarning(args: {
     return "beyond-latest";
   }
   return null;
+}
+
+/**
+ * Splits the chain (already in `sortFillUps` order: date, then converted
+ * odometer) into the entries before and after the fill-up being logged.
+ *
+ * By date alone, the later of two same-day fill-ups counted as "before" an
+ * edit to the earlier one, so its odometer blocked the save with "Lower
+ * than your last reading" and the preview measured a negative distance.
+ * Position in the chain is the order the records actually stand in: the
+ * edited record is excluded by the caller, and the target's place is found
+ * by its date and then its entered odometer within that day. A backdated
+ * entry before every record gets an empty `before` — there is no measured
+ * predecessor behind it, and the future records are not a stand-in for one.
+ * Without a reading yet, same-day order is unknowable, so same-day entries
+ * stay in `before` until the reading is typed.
+ */
+export function splitChainAtPosition(
+  chain: readonly DerivedFillUp[],
+  dateISO: string,
+  odometer: number | null,
+): { before: DerivedFillUp[]; after: DerivedFillUp[] } {
+  let index = chain.length;
+  for (let i = 0; i < chain.length; i += 1) {
+    const entry = chain[i];
+    const entryDate = entry.fillUp.date.slice(0, 10);
+    const isAfter =
+      entryDate > dateISO ||
+      (entryDate === dateISO && odometer !== null && entry.odometer > odometer);
+    if (isAfter) {
+      index = i;
+      break;
+    }
+  }
+  return { before: [...chain.slice(0, index)], after: [...chain.slice(index)] };
+}
+
+/**
+ * The best trusted economy among these entries — the personal best a new
+ * preview figure has to beat. Flagged intervals are skipped, for the same
+ * reason `previewBestAndUsual` skips them: a missed fill-up's figure is a
+ * record no real tank could beat.
+ */
+export function bestTrustedEfficiency(
+  entries: readonly DerivedFillUp[],
+  higher: boolean,
+): number | null {
+  let best: number | null = null;
+  for (const entry of entries) {
+    if (entry.isAnomaly || entry.efficiency === null) continue;
+    if (best === null || (higher ? entry.efficiency > best : entry.efficiency < best)) {
+      best = entry.efficiency;
+    }
+  }
+  return best;
+}
+
+/**
+ * Whether the fill-up being saved is a personal best, judged against the
+ * chain re-derived with its entered values in place.
+ *
+ * The other readings as derived before the save are the wrong pool: the
+ * next full tank's interval starts at this record, so its distance — and
+ * its fuel, when this record is a partial — is one of the numbers the save
+ * is about to change. Editing a middle tank's odometer down stretches its
+ * successor's interval and improves the successor's figure past the edited
+ * tank's own, yet against the successor's pre-edit figure the edit still
+ * looked like a record. Re-deriving the candidate list (the others plus
+ * this record with the entered values) is what puts every reading the
+ * judgement compares on the footing the save will leave behind. The trust
+ * rules are the pool's own: flagged intervals count for neither side.
+ */
+export function personalBestJudgement(args: {
+  others: readonly FillUp[];
+  candidate: FillUp;
+  higher: boolean;
+  unitSystem: UnitSystem;
+}): {
+  isPersonalBest: boolean;
+  previousBest: number | null;
+  candidateEfficiency: number | null;
+} {
+  const { others, candidate, higher, unitSystem } = args;
+  const chain = deriveChain([...others, candidate], unitSystem);
+  let candidateEfficiency: number | null = null;
+  const otherEntries: DerivedFillUp[] = [];
+  for (const entry of chain) {
+    if (entry.fillUp.id === candidate.id) {
+      candidateEfficiency =
+        entry.isAnomaly || entry.efficiency === null ? null : entry.efficiency;
+    } else {
+      otherEntries.push(entry);
+    }
+  }
+  const previousBest = bestTrustedEfficiency(otherEntries, higher);
+  const isPersonalBest =
+    candidateEfficiency !== null &&
+    previousBest !== null &&
+    (higher ? candidateEfficiency > previousBest : candidateEfficiency < previousBest);
+  return { isPersonalBest, previousBest, candidateEfficiency };
+}
+
+export type GradeChoice = "any" | FuelGrade;
+
+const GRADE_SHORT_LABEL: Record<FuelGrade, string> = {
+  regular: "Reg",
+  midgrade: "Mid",
+  premium: "Prem",
+  diesel: "Diesel",
+  e85: "E85",
+};
+
+/**
+ * The grades the fill-up form offers for this vehicle, with the grade
+ * currently on the form included even when the vehicle does not offer it.
+ * A recorded grade outside the vehicle's choices (the fuel type was
+ * corrected after the fill-up, or a station applied its grade) otherwise
+ * rendered as a control with nothing selected while the caption insisted
+ * that grade was recorded.
+ */
+export function gradeOptionsForVehicle(
+  fuelType: string | undefined,
+  currentGrade: GradeChoice,
+): { key: GradeChoice; label: string }[] {
+  let options: { key: GradeChoice; label: string }[];
+  if (fuelType === "diesel") {
+    options = [
+      { key: "any", label: "Any" },
+      { key: "diesel", label: "Diesel" },
+    ];
+  } else if (fuelType === "e85") {
+    options = [
+      { key: "any", label: "Any" },
+      { key: "e85", label: "E85" },
+    ];
+  } else {
+    options = [
+      { key: "any", label: "Any" },
+      { key: "regular", label: "Reg" },
+      { key: "midgrade", label: "Mid" },
+      { key: "premium", label: "Prem" },
+    ];
+  }
+  if (
+    currentGrade !== "any" &&
+    !options.some((option) => option.key === currentGrade)
+  ) {
+    options = [...options, { key: currentGrade, label: GRADE_SHORT_LABEL[currentGrade] }];
+  }
+  return options;
+}
+
+export type PreviewCaptionKind = "first-tank" | "usual-not-established" | "comparison";
+
+/**
+ * Which caption an economy preview with no trusted average carries. The
+ * trusted average needs three measured intervals, so the second and third
+ * tanks have a real figure and no usual yet — calling those the first tank
+ * on record is false. "First" is only for a tank with no full-tank
+ * predecessor it was measured from.
+ */
+export function previewCaptionKind(args: {
+  average: number | null;
+  hasFullTankPredecessor: boolean;
+}): PreviewCaptionKind {
+  if (args.average !== null) return "comparison";
+  return args.hasFullTankPredecessor ? "usual-not-established" : "first-tank";
+}
+
+/**
+ * What to store for a fill-up's odometer, volume and price when an edit is
+ * saved — the total's `storedMoneyValue` rule, for the three fields that
+ * carry a unit system.
+ *
+ * The fields are seeded in the display units at display precision, so
+ * writing the parsed fields back rewrites an untouched 45,000.3 as 45,000,
+ * and a record logged in kilometres as a rounded number of miles. A record
+ * carries ONE unit system, so: when no field was touched, the stored
+ * numbers and the record's own unit system are kept exactly; when any
+ * field was touched, the record is retagged to the display system, the
+ * touched fields store what was typed, and the untouched ones are
+ * converted once from the stored values — never from their rounded seeds.
+ */
+export function resolveStoredFillUpNumbers(args: {
+  stored: {
+    odometer: number;
+    volume: number;
+    pricePerUnit: number;
+    unitSystem: UnitSystem;
+  } | null;
+  seed: { odometer: number; volume: number; pricePerUnit: number } | null;
+  entered: { odometer: number; volume: number; pricePerUnit: number };
+  displayUnitSystem: UnitSystem;
+}): {
+  odometer: number;
+  volume: number;
+  pricePerUnit: number;
+  unitSystem: UnitSystem;
+} {
+  const { stored, seed, entered, displayUnitSystem } = args;
+  if (stored === null || seed === null) {
+    return { ...entered, unitSystem: displayUnitSystem };
+  }
+  const untouched = (value: number, seedValue: number): boolean =>
+    Math.abs(value - seedValue) < 1e-6;
+  const odometerUntouched = untouched(entered.odometer, seed.odometer);
+  const volumeUntouched = untouched(entered.volume, seed.volume);
+  const priceUntouched = untouched(entered.pricePerUnit, seed.pricePerUnit);
+  if (odometerUntouched && volumeUntouched && priceUntouched) {
+    return {
+      odometer: stored.odometer,
+      volume: stored.volume,
+      pricePerUnit: stored.pricePerUnit,
+      unitSystem: stored.unitSystem,
+    };
+  }
+  return {
+    odometer: odometerUntouched
+      ? convertDistance(stored.odometer, stored.unitSystem, displayUnitSystem)
+      : entered.odometer,
+    volume: volumeUntouched
+      ? convertVolume(stored.volume, stored.unitSystem, displayUnitSystem)
+      : entered.volume,
+    pricePerUnit: priceUntouched
+      ? convertPricePerUnit(stored.pricePerUnit, stored.unitSystem, displayUnitSystem)
+      : entered.pricePerUnit,
+    unitSystem: displayUnitSystem,
+  };
 }
 
 export function intervalMonthsError(raw: string): string | null {

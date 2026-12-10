@@ -130,6 +130,10 @@ export function FuelProvider({ children }: { children: React.ReactNode }) {
     loadSucceededRef.current = true;
     setLoadFailed(false);
     setAllFillUps([]);
+    // The removal succeeded, so the reported error and warning now
+    // describe data that no longer exists: clear both, as replaceAll does.
+    reportReadError(StorageKeys.fillUps, null);
+    reportReadWarning(StorageKeys.fillUps, null);
   }, []);
 
   useEffect(() => {

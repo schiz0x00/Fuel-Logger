@@ -90,7 +90,7 @@ function Block({ block }: { block: LegalDoc["blocks"][number] }) {
     case "h3":
       return (
         <View style={{ marginTop: theme.space.lg, marginBottom: theme.space.xs }}>
-          <Txt variant="callout">{block.text}</Txt>
+          <Txt variant="callout" accessibilityRole="header">{block.text}</Txt>
         </View>
       );
 

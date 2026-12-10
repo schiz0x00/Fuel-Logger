@@ -30,13 +30,13 @@ import { getAllScheduledNotificationsAsync } from "expo-notifications/build/getA
 import { scheduleNotificationAsync } from "expo-notifications/build/scheduleNotificationAsync";
 import { setNotificationChannelAsync } from "expo-notifications/build/setNotificationChannelAsync";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Platform } from "react-native";
+import { AppState, Platform } from "react-native";
 
 import { useFuel } from "@/context/FuelContext";
 import { useSettings } from "@/context/SettingsContext";
 import { moneyFormatter } from "@/hooks/useMoney";
 import { computeForecast } from "@/utils/forecast";
-import { reminderFireDate } from "@/utils/reminderSchedule";
+import { buildFillUpReminderBody, reminderFireDate } from "@/utils/reminderSchedule";
 
 /**
  * Fill-up reminders.
@@ -55,6 +55,27 @@ import { reminderFireDate } from "@/utils/reminderSchedule";
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const CHANNEL_ID = "fuel-reminders";
+
+// The channel promise, cached so the scheduling run awaits one creation
+// instead of racing it. A rejection clears the cache, so the next run
+// retries creation rather than awaiting a failure forever.
+let notificationChannelPromise: Promise<void> | null = null;
+
+function ensureNotificationChannel(): Promise<void> {
+  if (notificationChannelPromise === null) {
+    notificationChannelPromise = setNotificationChannelAsync(CHANNEL_ID, {
+      name: "Fill-Up Reminders",
+      importance: AndroidImportance.DEFAULT,
+      vibrationPattern: [0, 250, 250, 250],
+    }).then(
+      () => undefined,
+      () => {
+        notificationChannelPromise = null;
+      },
+    );
+  }
+  return notificationChannelPromise;
+}
 
 /**
  * Cancels every notification this app has left armed.
@@ -127,6 +148,17 @@ export function useNotificationPermission() {
 
   useEffect(() => {
     refresh();
+    // A permission changed in the OS settings app is only visible when the
+    // app comes back to the foreground: tabs stay mounted, so mount alone
+    // left the switch reading the pre-round-trip state for the session.
+    const subscription = AppState.addEventListener("change", (next) => {
+      if (next === "active") {
+        void refresh();
+      }
+    });
+    return () => {
+      subscription.remove();
+    };
   }, [refresh]);
 
   return { state, request, refresh };
@@ -145,20 +177,27 @@ export function useReminders() {
   } = useSettings();
   const [permission, setPermission] = useState<PermissionState>("unknown");
   const scheduledRef = useRef<string | null>(null);
+  // Bumped on every return to the foreground, so the scheduling effect
+  // re-runs — and re-reads the permission inside its run — after a round
+  // trip through the OS settings, where the permission can change with
+  // none of the effect's data deps moving.
+  const [foregroundToken, setForegroundToken] = useState(0);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (next) => {
+      if (next === "active") {
+        setForegroundToken((token) => token + 1);
+      }
+    });
+    return () => {
+      subscription.remove();
+    };
+  }, []);
 
   // The forecast only changes when a fill-up is added or removed, not on every
   // re-render of the consuming screen.
   const lastFillUpId = chain[chain.length - 1]?.fillUp.id ?? null;
   const fillUpCount = chain.length;
-
-  useEffect(() => {
-    if (Platform.OS === "web") return;
-    setNotificationChannelAsync(CHANNEL_ID, {
-      name: "Fill-Up Reminders",
-      importance: AndroidImportance.DEFAULT,
-      vibrationPattern: [0, 250, 250, 250],
-    }).catch(() => {});
-  }, []);
 
   useEffect(() => {
     // Nothing is touched while either store is loading or failed to load:
@@ -224,25 +263,35 @@ export function useReminders() {
         forecast.estimatedCost === null
           ? ""
           : ` About ${money.formatCompact(forecast.estimatedCost)}.`;
-      const when = clampedToDue
-        ? "today"
-        : reminderDaysBefore <= 0
-          ? "today"
-          : reminderDaysBefore === 1
-            ? "tomorrow"
-            : `in ${reminderDaysBefore} days`;
+
+      // On Android a notification scheduled against a channel that does
+      // not exist yet is stored but never delivered, so the channel is
+      // awaited inside the run — after every early return above, and
+      // before the schedule — instead of being created fire-and-forget
+      // in a sibling effect that races the first schedule on cold start.
+      await ensureNotificationChannel();
+      if (cancelled) return;
 
       const id = await scheduleNotificationAsync({
         content: {
           title: "Fill-up due",
-          body: `${activeVehicle.name} is due for a fill-up ${when}.${cost}`,
+          body: buildFillUpReminderBody({
+            vehicleName: activeVehicle.name,
+            reminderDaysBefore,
+            clampedToDue,
+            costSuffix: cost,
+          }),
           ...(Platform.OS === "android" ? { channelId: CHANNEL_ID } : {}),
         },
         trigger: {
           type: SchedulableTriggerInputTypes.DATE,
           date: fireAt,
         },
-      });
+      }).catch(() => null);
+      // A failed schedule was armed nowhere: it must not escape as an
+      // unhandled rejection, and recording it would leave the UI reading
+      // armed over nothing in the OS.
+      if (id === null) return;
       if (cancelled) {
         cancelScheduledNotificationAsync(id).catch(() => {});
         return;
@@ -265,7 +314,12 @@ export function useReminders() {
     fillUpCount,
     unitSystem,
     activeVehicle?.id,
+    // The body names the vehicle, and a rename keeps the same id — without
+    // the name in the deps the armed notification fires days later under
+    // the old name.
+    activeVehicle?.name,
     currency,
+    foregroundToken,
     chain,
     fuelLoading,
     fuelLoadFailed,

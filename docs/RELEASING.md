@@ -77,7 +77,8 @@ certificate and profiles, and there is no general way to provide them.
 
 - **Android: run.** The workflow has built a release `.apk` on GitHub's
   runner: 54 MB, `arm64-v8a` and `armeabi-v7a`, with a signature that
-  verifies. It took 37 minutes on a private repository's two-core runner.
+  verifies. It takes about 13 minutes on a public repository's runner (37
+  on a private repository's two-core one).
   The step that re-signs with your own key has not run, because no signing
   secrets are set, and the file has not been installed on a phone.
 - **iOS: run.** The workflow has archived the app with Xcode 26 on a
@@ -87,8 +88,8 @@ certificate and profiles, and there is no general way to provide them.
   extension, and is unsigned by design. It has not been signed, installed
   or opened on an iPhone or a simulator. If a later run fails, the build
   log is uploaded as an artifact named `xcodebuild-log`.
-- **The release job** that attaches both files to a draft GitHub Release
-  runs only on a version tag, and no tag has been pushed yet.
+- **The release job: run.** Pushing `v1.0.0` built both apps and attached
+  them to a draft release, which is how that release was made.
 
 ## EAS Build
 

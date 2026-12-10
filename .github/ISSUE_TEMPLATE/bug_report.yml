@@ -1,0 +1,43 @@
+name: Bug report
+description: Something is wrong, or a number does not add up
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: data
+    attributes:
+      label: The records involved
+      description: >
+        For a wrong figure, the fill-ups that produce it are the most useful
+        thing you can add. Export a backup, cut it down to the few records
+        involved, and remove anything you would rather not share. For a CSV
+        that imported wrongly, a few anonymised rows including the header.
+      render: json
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options: [Android, iOS, Web]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: Settings → About → Version, or the commit you built from.
+  - type: input
+    id: locale
+    attributes:
+      label: Device language and region
+      description: Number and date bugs often depend on it. For example German (Germany).
+  - type: dropdown
+    id: units
+    attributes:
+      label: Units
+      options: [Metric, Imperial, Both in the same history]

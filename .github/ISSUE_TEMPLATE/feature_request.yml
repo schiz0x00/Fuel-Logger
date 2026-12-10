@@ -1,0 +1,25 @@
+name: Feature request
+description: Something the app should do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do
+      description: The situation you are in, more than the feature you have in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help
+  - type: checkboxes
+    id: offline
+    attributes:
+      label: Does it need the network?
+      description: >
+        Fuel Logger makes no network requests, by design. A feature that
+        needs one (sync, live fuel prices, maps) changes what the app
+        promises, so it is a bigger conversation than most.
+      options:
+        - label: This would need the app to go online

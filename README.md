@@ -231,8 +231,8 @@ Version 1.0.0 is feature-complete and has not been released to a store.
 What has and has not been verified, stated plainly:
 
 - **Verified:** the unit suite, the locale runs, lint, the Android and iOS
-  JavaScript bundles, and the end-to-end suite against the web build. An
-  Android debug build has been compiled.
+  JavaScript bundles, and the end-to-end suite against the web build. The
+  build workflow produces a release `.apk`.
 - **Not yet verified:** the app has not been run on a physical phone, and
   the iOS project has never been compiled (that needs macOS). The widgets
   in particular are untested on a device.

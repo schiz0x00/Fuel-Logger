@@ -16,6 +16,7 @@
     "lint": "pnpm --filter @workspace/mobile run lint",
     "bundle:check": "pnpm --filter @workspace/mobile run bundle:check",
     "e2e": "pnpm --filter @workspace/mobile run e2e",
+    "screenshots": "pnpm --filter @workspace/mobile run screenshots",
     "legal:docs": "pnpm --filter @workspace/mobile run legal:docs",
     "mock-data": "pnpm --filter @workspace/scripts run mock-data"
   },

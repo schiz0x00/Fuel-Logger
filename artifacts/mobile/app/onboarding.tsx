@@ -42,6 +42,9 @@ export default function OnboardingScreen() {
   const { formatUnit, code } = useMoney();
 
   const [step, setStep] = useState<Step>("welcome");
+  // Set synchronously by the first finish, so a second tap landing before
+  // the redirect unmounts this screen cannot add the first vehicle twice.
+  const finishedRef = useRef(false);
   const [name, setName] = useState("");
   const makeRef = useRef<TextInput>(null);
   const [make, setMake] = useState("");
@@ -73,6 +76,8 @@ export default function OnboardingScreen() {
   const symbol = currencySymbol(code);
 
   function finish() {
+    if (finishedRef.current) return;
+    finishedRef.current = true;
     const trimmed = name.trim();
     if (trimmed) {
       addVehicle({ name: trimmed, make: make.trim(), model: "", year: "", fuelType: "gasoline" });
@@ -105,7 +110,7 @@ export default function OnboardingScreen() {
                 { backgroundColor: theme.colors.primary, borderRadius: theme.radius.xl },
               ]}
             >
-              <Text style={[styles.markGlyph, { color: theme.colors.onPrimary }]}>⛽</Text>
+              <Text style={[styles.markGlyph, { color: theme.colors.onPrimary }]} accessible={false}>⛽</Text>
             </View>
 
             <Txt variant="title1">Know what your car really costs</Txt>
@@ -122,7 +127,7 @@ export default function OnboardingScreen() {
                 ["service", "Service history and reminders"],
               ].map(([icon, text]) => (
                 <View key={text} style={styles.point}>
-                  <Text style={[styles.pointGlyph, { color: theme.colors.primary }]}>
+                  <Text style={[styles.pointGlyph, { color: theme.colors.primary }]} accessible={false}>
                     {icon === "economy" ? "↗" : icon === "money" ? symbol : "✓"}
                   </Text>
                   <Txt variant="subhead" color="textSecondary" style={styles.pointText}>

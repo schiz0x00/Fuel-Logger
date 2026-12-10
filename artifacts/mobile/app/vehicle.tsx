@@ -379,6 +379,11 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
   };
 
   const handleSave = () => {
+    // Checked synchronously at entry: a second tap landing before the
+    // dismiss unmounts the form would otherwise save a second vehicle.
+    // The ref is set below, in the same tick as the save, so a failed
+    // validation still leaves the form free to retry.
+    if (settledRef.current) return;
     if (!persistVehicle()) return;
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     settledRef.current = true;
@@ -445,6 +450,7 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
     const isLast = vehicles.length === 1;
 
     const performDelete = () => {
+      if (settledRef.current) return;
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
       // The cascade. A vehicle and its history live in two different
       // stores, and the vehicle is the foreign key for the history — so
@@ -477,6 +483,7 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
         alternative: {
           label: "Archive instead",
           onPress: () => {
+            if (settledRef.current) return;
             // Close together with the failed save, which reveals the field
             // errors and focuses the first invalid field — closing alone
             // left an invalid form looking like nothing had happened.
@@ -552,7 +559,7 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
               <Txt variant="footnote" color="textSecondary">
                 {archived
                   ? "Archived. Its history is kept, but the vehicle is hidden from the picker."
-                  : `${fillUpCount} ${fillUpCount === 1 ? "fill-up" : "fill-ups"} recorded against this vehicle.`}
+                  : `${formatNumber(fillUpCount)} ${fillUpCount === 1 ? "fill-up" : "fill-ups"} recorded against this vehicle.`}
               </Txt>
             </View>
           </View>
@@ -724,6 +731,7 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
                 icon={sym("checkmark.circle", "check-circle")}
                 disabled={activeVehicleId === vehicle.id}
                 onPress={() => {
+                  if (settledRef.current) return;
                   // Save pending edits first: dismissing without them dropped
                   // a rename the user had just typed.
                   if (!persistVehicle()) return;
@@ -744,6 +752,7 @@ function VehicleForm({ vehicle }: { vehicle: Vehicle | null }) {
               }
               icon={sym("archivebox", "archive")}
               onPress={() => {
+                if (settledRef.current) return;
                 if (!persistVehicle()) return;
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
                 setVehicleArchived(vehicle.id, !archived);

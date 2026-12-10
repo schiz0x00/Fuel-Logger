@@ -1,3 +1,5 @@
+import { formatNumber } from "@/utils/localeNumber";
+
 /**
  * When a fill-up reminder should fire.
  *
@@ -20,4 +22,33 @@ export function reminderFireDate(
   if (notifyAt.getTime() > now) return notifyAt;
   if (dueDate.getTime() > now) return dueDate;
   return null;
+}
+
+export interface FillUpReminderBodyInput {
+  vehicleName: string;
+  reminderDaysBefore: number;
+  /** The lead already passed, so the notification fires on the due date. */
+  clampedToDue: boolean;
+  /** `` when no cost is known, else " About <formatted amount>." */
+  costSuffix: string;
+}
+
+/**
+ * The scheduled reminder's body text.
+ *
+ * The lead days go through formatNumber like every number in a message:
+ * a raw interpolation stamps "1234 days" in en-US and ASCII digits in a
+ * locale whose neighbouring figures are localized. A lead already
+ * clamped to the due date fires on the due day, so it reads "today"
+ * however many days the lead nominally was.
+ */
+export function buildFillUpReminderBody(input: FillUpReminderBodyInput): string {
+  const when = input.clampedToDue
+    ? "today"
+    : input.reminderDaysBefore <= 0
+      ? "today"
+      : input.reminderDaysBefore === 1
+        ? "tomorrow"
+        : `in ${formatNumber(input.reminderDaysBefore)} days`;
+  return `${input.vehicleName} is due for a fill-up ${when}.${input.costSuffix}`;
 }
